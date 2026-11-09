@@ -1,0 +1,160 @@
+/** Step 04：使用 mock DOM 測試實際 chat.js，不開啟瀏覽器或影音裝置。 */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import vm from "node:vm";
+
+const source = await readFile(new URL("../static/js/chat.js", import.meta.url), "utf8");
+
+function element() {
+  const node = {
+    value: "", textContent: "", hidden: false, disabled: false, dataset: {},
+    scrollHeight: 100, scrollTop: 0, clientHeight: 100, children: [], listeners: new Map(),
+    classes: new Set(),
+    addEventListener(name, handler) { this.listeners.set(name, handler); },
+    dispatch(name, extra = {}) {
+      return this.listeners.get(name)?.({ preventDefault() {}, ...extra });
+    },
+    append(...children) { this.children.push(...children); },
+    replaceChildren(fragment) { this.children = [...fragment.children]; },
+    focus() { this.focused = true; },
+  };
+  node.classList = { toggle: (name, active) => active ? node.classes.add(name) : node.classes.delete(name) };
+  Object.defineProperty(node, "innerHTML", {
+    set() { throw new Error("使用者訊息不可交給 HTML parser"); },
+  });
+  return node;
+}
+
+function withChat({ guest = false } = {}) {
+  const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
+    "character-count", "messages", "empty-chat", "chat-login-prompt"];
+  const elements = new Map(ids.map((id) => [id, element()]));
+  elements.get("chat-login-prompt").hidden = true;
+  elements.get("chat-form").requestSubmit = () => elements.get("chat-form").dispatch("submit");
+  const conversation = element();
+  const outgoing = [];
+  let ioCalls = 0;
+  const socket = {
+    connected: false, active: true, listeners: new Map(), disconnectCount: 0,
+    on(name, callback) { this.listeners.set(name, callback); return this; },
+    server(name, payload) { this.listeners.get(name)?.(payload); },
+    connect() { this.connected = true; this.server("connect"); },
+    disconnect() {
+      this.disconnectCount += 1;
+      this.connected = false;
+      this.active = false;
+      this.server("disconnect", "io client disconnect");
+    },
+    timeout(milliseconds) {
+      assert.equal(milliseconds, 7000);
+      return { emit: (name, payload, ack) => outgoing.push({ name, payload, ack }) };
+    },
+  };
+  vm.runInNewContext(source, {
+    document: {
+      getElementById(id) { return guest && id === "chat-form" ? null : elements.get(id); },
+      querySelector(selector) { assert.equal(selector, ".conversation"); return conversation; },
+      createElement: () => element(),
+      createDocumentFragment: () => element(),
+    },
+    io(namespace, settings) {
+      ioCalls += 1;
+      assert.equal(namespace, "/chat");
+      assert.equal(settings.autoConnect, false);
+      return socket;
+    },
+  }, { filename: "static/js/chat.js" });
+  return { elements, conversation, outgoing, socket, get ioCalls() { return ioCalls; } };
+}
+
+const message = (id, content = "測試訊息", nickname = "帳號甲") => ({
+  id, nickname, content, created_at: "2026-11-09T00:00:00.000+00:00",
+});
+
+test("訪客觀看頁不建立聊天室 Socket，仍保留其他頁面功能", () => {
+  const context = withChat({ guest: true });
+  assert.equal(context.ioCalls, 0);
+  assert.equal(context.socket.listeners.size, 0);
+});
+
+test("聊天紀錄依 ID 排序去重，帳號與 HTML 訊息只當作文字呈現", () => {
+  const { socket, elements } = withChat();
+  const html = '<img src=x onerror="alert(1)">';
+  socket.server("chat:history", { messages: [message(3), message(1, html, "<b>帳號</b>"), message(3, "最新內容")] });
+  const rows = elements.get("messages").children;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => row.dataset.messageId), ["1", "3"]);
+  assert.equal(rows[0].children[0].children[0].textContent, "<b>帳號</b>");
+  assert.equal(rows[0].children[1].textContent, html);
+  assert.equal(rows[1].children[1].textContent, "最新內容");
+  assert.equal(elements.get("empty-chat").hidden, true);
+});
+
+test("送出只包含 content，ACK 與廣播重複不產生第二列", () => {
+  const { socket, elements, outgoing } = withChat();
+  socket.server("chat:history", { messages: [] });
+  elements.get("content").value = "  你好  ";
+  elements.get("content").dispatch("input");
+  elements.get("chat-form").dispatch("submit");
+  assert.equal(outgoing.length, 1);
+  assert.equal(outgoing[0].name, "chat:send");
+  assert.deepEqual({ ...outgoing[0].payload }, { content: "你好" });
+  const saved = message(1, "你好", "伺服器帳號");
+  socket.server("chat:message", saved);
+  outgoing[0].ack(null, { ok: true, message: saved });
+  assert.equal(elements.get("messages").children.length, 1);
+  assert.equal(elements.get("messages").children[0].children[0].children[0].textContent, "伺服器帳號");
+  assert.equal(elements.get("content").value, "");
+});
+
+test("Unicode 訊息 200 字可送出，201 字及全空白不能送出", () => {
+  const { socket, elements, outgoing } = withChat();
+  socket.server("chat:history", { messages: [] });
+  const content = elements.get("content");
+  const form = elements.get("chat-form");
+  for (const value of ["😀".repeat(201), " \n\t "]) {
+    content.value = value;
+    content.dispatch("input");
+    assert.equal(elements.get("send-button").disabled, true);
+    form.dispatch("submit");
+  }
+  assert.equal(outgoing.length, 0);
+  content.value = "😀".repeat(200);
+  content.dispatch("input");
+  assert.equal(elements.get("character-count").textContent, "200 / 200 字");
+  assert.equal(elements.get("send-button").disabled, false);
+  form.dispatch("submit");
+  assert.equal(outgoing.length, 1);
+});
+
+test("登出或工作階段失效後停止 chat 連線、保留草稿並顯示登入提示", () => {
+  const { socket, elements, outgoing } = withChat();
+  socket.server("chat:history", { messages: [] });
+  elements.get("content").value = "未送出的草稿";
+  elements.get("chat-form").dispatch("submit");
+  outgoing[0].ack(null, { ok: false, code: "AUTH_REQUIRED", error: "登入已失效" });
+  assert.equal(socket.disconnectCount, 1);
+  assert.equal(elements.get("content").value, "未送出的草稿");
+  assert.equal(elements.get("chat-login-prompt").hidden, false);
+  assert.equal(elements.get("send-button").disabled, true);
+  assert.match(elements.get("connection-status").textContent, /登入已失效/);
+  elements.get("chat-form").dispatch("submit");
+  assert.equal(outgoing.length, 1);
+});
+
+test("網路暫斷保留草稿，namespace 拒絕則提示重新登入", () => {
+  const { socket, elements } = withChat();
+  socket.server("chat:history", { messages: [] });
+  elements.get("content").value = "保留文字";
+  socket.connected = false;
+  socket.server("disconnect", "transport close");
+  socket.server("connect_error", new Error("test-only network unavailable"));
+  assert.equal(socket.disconnectCount, 0);
+  assert.equal(elements.get("content").value, "保留文字");
+  assert.equal(elements.get("chat-login-prompt").hidden, true);
+  socket.active = false;
+  socket.server("connect_error", new Error("Connection rejected by server"));
+  assert.equal(socket.disconnectCount, 1);
+  assert.equal(elements.get("chat-login-prompt").hidden, false);
+});

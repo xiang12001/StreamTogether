@@ -1,0 +1,41 @@
+[Unit]
+Description=StreamTogether Flask-SocketIO application
+After=network-online.target mysql.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=streamtogether
+Group=streamtogether
+WorkingDirectory=/opt/streamtogether
+EnvironmentFile=/etc/streamtogether/streamtogether.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=GUNICORN_CMD_ARGS WEB_CONCURRENCY
+ExecStartPre=/opt/streamtogether/.venv/bin/python -m deploy.check_config --env-file /etc/streamtogether/streamtogether.env
+ExecStart=/opt/streamtogether/.venv/bin/gunicorn --config /opt/streamtogether/deploy/gunicorn.conf.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+KillSignal=SIGTERM
+UMask=0077
+StateDirectory=streamtogether
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

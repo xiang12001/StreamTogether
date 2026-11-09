@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>觀看直播 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
+    <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
+    <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
+  </head>
+  <body>
+    <main class="live-page">
+      {% include '_account_nav.html' %}
+      <header class="live-header">
+        <div>
+          <p class="eyebrow">StreamTogether · 觀眾頁面</p>
+          <h1>一起看直播</h1>
+        </div>
+        <nav class="live-nav" aria-label="網站導覽">
+          <a href="{{ url_for('index') }}">首頁</a>
+          <a href="{{ url_for('broadcast') }}">開始直播</a>
+          <a href="{{ url_for('chat') }}">獨立聊天室</a>
+        </nav>
+      </header>
+      <div class="watch-layout">
+        <section class="video-panel" aria-labelledby="watch-heading">
+          <h2 id="watch-heading">直播畫面</h2>
+          <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
+          <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
+          <p id="media-state" class="media-note">尚未收到主播的攝影機與麥克風狀態。</p>
+          <div class="media-controls">
+            <button id="play-media" type="button" hidden>播放影像與聲音</button>
+            <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
+          </div>
+          <p id="watch-error" class="media-error" role="alert"></p>
+          <p class="media-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
+        </section>
+        <section class="watch-chat" aria-labelledby="chat-heading">
+          <h2 id="chat-heading">即時聊天室</h2>
+          {% include '_chat_panel.html' %}
+        </section>
+      </div>
+      <noscript>請啟用 JavaScript，才能觀看直播。</noscript>
+    </main>
+  </body>
+</html>

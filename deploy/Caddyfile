@@ -1,0 +1,27 @@
+{
+	# Caddy 的獨立環境檔只放公開網域及憑證通知信箱，不放應用程式密碼。
+	email {$ACME_EMAIL}
+	# 本階段使用 TCP 443 的 HTTP/1.1、HTTP/2，無須為 HTTP/3 開放 UDP 443。
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	# 不提供專案根目錄的 file_server，原始碼與環境檔不會作為靜態檔公開。
+	@private path /.env /.env.* /.git /.git/* /deploy /deploy/* /instance /instance/*
+	respond @private 404
+
+	# 原樣保留 /socket.io/、Host 與 URI；Caddy 原生處理 WebSocket Upgrade。
+	reverse_proxy 127.0.0.1:5000 {
+		# 重載 Caddy 設定時給既有 Socket 連線緩衝；重啟應用程式仍會中斷直播。
+		stream_close_delay 5m
+	}
+}

@@ -1,0 +1,107 @@
+"""建立可供人工上傳的原始碼 ZIP；固定允許清單，不包含秘密或使用者資料。"""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import stat
+import zipfile
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "database.py",
+              "webrtc.py", "schema.sql", "schema.mysql.sql", "requirements.txt", ".env.example", ".gitignore")
+DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
+                "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
+                "caddy.service.d/streamtogether.conf", "mysql/streamtogether.cnf", "requirements.txt",
+                "wsgi.py", "check_config.py", "validate_caddy.py", "package_release.py",
+                "backup_sqlite.py", "init_mysql.py", "migrate_sqlite_to_mysql.py")
+
+# 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
+PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "webrtc.py",
+                         "schema.sql", "schema.mysql.sql", "requirements.txt")
+PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
+    "README.md", "DEPLOY.md", "package_release.py",
+))
+PRODUCTION_ASSET_FILES = (
+    "templates/index.html", "templates/chat.html", "templates/broadcast.html", "templates/watch.html",
+    "templates/login.html", "templates/register.html", "templates/logout.html",
+    "templates/_account_nav.html", "templates/_chat_panel.html",
+    "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",
+    "static/js/app.js", "static/js/chat.js", "static/js/broadcast.js", "static/js/watch.js",
+    "static/js/webrtc-common.js", "static/vendor/socket.io-4.8.4.min.js",
+    "static/vendor/socket.io-LICENSE.txt",
+)
+
+
+def release_files(root, *, production=False):
+    root = Path(root).resolve()
+    paths = [root / name for name in (PRODUCTION_ROOT_FILES if production else ROOT_FILES)]
+    paths += [root / "deploy" / name for name in (PRODUCTION_DEPLOY_FILES if production else DEPLOY_FILES)]
+    if production:
+        paths += [root / name for name in PRODUCTION_ASSET_FILES]
+    else:
+        for directory, suffixes in (("templates", {".html"}), ("static", {".css", ".js", ".md", ".txt"}),
+                                    ("tests", {".py", ".mjs"})):
+            paths += [path for path in (root / directory).rglob("*") if path.is_file() and path.suffix in suffixes]
+    for path in sorted(paths):
+        relative = path.relative_to(root)
+        linked_parent = production and any(parent.is_symlink() for parent in path.parents
+                                          if parent != root and parent.is_relative_to(root))
+        if not path.is_file() or path.is_symlink() or linked_parent or not path.resolve().is_relative_to(root):
+            raise ValueError("發佈檔案缺少、為連結或超出專案範圍：" + relative.as_posix())
+        if any(part in ("__pycache__", ".git", ".venv", "instance", "logs") for part in relative.parts):
+            continue
+        yield path, relative.as_posix()
+
+
+def build_archive(root, destination, *, production=False):
+    destination = Path(destination)
+    if destination.suffix.lower() != ".zip":
+        raise ValueError("發佈封裝必須使用新的 .zip 檔案。")
+    # 先讀完固定清單，再建立輸出；缺少檔案不留下不完整封裝。
+    payload = [(name, path.read_bytes()) for path, name in release_files(root, production=production)]
+    manifest = {"format": 1, "profile": "production" if production else "development",
+                "created_at": datetime.now(timezone.utc).isoformat(), "files": [
+        {"path": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+        for name, data in payload
+    ]}
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("xb") as output:
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in payload:
+                _write_source(archive, name, data)
+            _write_source(archive, "_release_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+    return {"files": len(payload), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()}
+
+
+def _write_source(archive, name, data):
+    # ZipFile.writestr 的預設為 0600；root 解壓後會讓服務帳號讀不到程式。
+    # 封裝只有可發佈的原始碼及空白範本，明確指定 Unix 一般檔案 0644。
+    info = zipfile.ZipInfo(name)
+    info.create_system = 3
+    info.external_attr = (stat.S_IFREG | 0o644) << 16
+    info.compress_type = zipfile.ZIP_DEFLATED
+    archive.writestr(info, data)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--production", action="store_true", help="僅封裝正式網站及部署必要檔案，排除測試與開發文件")
+    args = parser.parse_args(argv)
+    try:
+        result = build_archive(PROJECT_ROOT, args.output, production=args.production)
+    except FileExistsError:
+        print("[FAIL] 輸出已存在，不覆蓋舊封裝；請使用另一個檔名。")
+        return 1
+    except (OSError, ValueError, zipfile.BadZipFile):
+        print("[FAIL] 無法建立發佈封裝，請檢查完整檔案清單、輸出路徑與權限。")
+        return 1
+    print(json.dumps({"ok": True, **result}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

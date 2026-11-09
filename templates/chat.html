@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>聊天室 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+    <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1" defer></script>
+    <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
+  </head>
+  <body>
+    <main class="chat-page">
+      {% include '_account_nav.html' %}
+      <header class="chat-header">
+        <div>
+          <p class="eyebrow">StreamTogether · 即時聊天室</p>
+          <h1>一起聊聊</h1>
+        </div>
+        <a href="{{ url_for('index') }}">回首頁</a>
+      </header>
+      {% include '_chat_panel.html' %}
+    </main>
+  </body>
+</html>

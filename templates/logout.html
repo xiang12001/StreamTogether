@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>登出 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+  </head>
+  <body>
+    <main class="auth-page">
+      {% include '_account_nav.html' %}
+      <h1>登出</h1>
+      {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+      {% if current_user %}
+      <p>目前登入為 <strong>{{ current_user.username }}</strong>。登出後將停止此登入狀態開啟的直播。</p>
+      <form class="auth-form" action="{{ url_for('auth.logout') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">確認登出</button>
+      </form>
+      {% else %}
+      <p>目前尚未登入。</p>
+      <p><a href="{{ url_for('auth.login') }}">前往登入</a></p>
+      {% endif %}
+    </main>
+  </body>
+</html>

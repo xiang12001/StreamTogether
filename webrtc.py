@@ -1,0 +1,338 @@
+"""單一主播、多位觀眾的 WebRTC signaling；影音不經過 Flask 傳送。"""
+
+from dataclasses import dataclass, field
+from ipaddress import IPv6Address
+import re
+from threading import RLock
+from uuid import uuid4
+
+from flask import current_app, request
+
+from auth import get_current_user, session_token_hash
+from database import StorageError
+
+
+WEBRTC_NAMESPACE = "/webrtc"
+DEFAULT_STUN_URLS = "stun:stun.l.google.com:19302"
+MAX_SDP_LENGTH = 131072
+MAX_CANDIDATE_LENGTH = 8192
+
+
+def ice_servers_from_setting(value):
+    """只接受無帳密的 STUN URL；日後的短時效 TURN 憑證由後端另外加入。"""
+    if not isinstance(value, str):
+        raise RuntimeError("WEBRTC_STUN_URLS 必須是逗號分隔的 STUN URL。")
+    urls = []
+    for item in value.split(","):
+        url = item.strip()
+        if not url:
+            continue
+        match = re.fullmatch(
+            r"stuns?:([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(?::([0-9]{1,5}))?",
+            url,
+        )
+        if not match or (match.group(2) and not 1 <= int(match.group(2)) <= 65535):
+            raise RuntimeError("WEBRTC_STUN_URLS 包含不支援的 STUN URL。")
+        if match.group(1).startswith("["):
+            try:
+                IPv6Address(match.group(1)[1:-1])
+            except ValueError as error:
+                raise RuntimeError("WEBRTC_STUN_URLS 包含無效的 IPv6 位址。") from error
+        if url not in urls:
+            urls.append(url)
+    return [{"urls": urls}] if urls else []
+
+
+@dataclass
+class LiveRoom:
+    """每個應用程式一份；鎖保護同時加入、離開及換代的 signaling 狀態。"""
+
+    broadcaster_id: str | None = None
+    broadcaster_session_id: str | None = None
+    stream_id: str | None = None
+    camera_enabled: bool = False
+    mic_enabled: bool = False
+    connected: set = field(default_factory=set)
+    viewers: set = field(default_factory=set)
+    pairs: dict = field(default_factory=dict)
+    lock: RLock = field(default_factory=RLock)
+
+    def state(self):
+        return {
+            "live": self.broadcaster_id is not None,
+            "broadcaster_id": self.broadcaster_id,
+            "stream_id": self.stream_id,
+            "camera_enabled": self.camera_enabled,
+            "mic_enabled": self.mic_enabled,
+        }
+
+
+def _failure(message):
+    return {"ok": False, "error": message}
+
+
+def _valid_text(value, limit, allow_empty=False):
+    if not isinstance(value, str) or len(value) > limit or "\x00" in value:
+        return False
+    if not allow_empty and not value.strip():
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _media_flags(data):
+    return isinstance(data, dict) and all(
+        isinstance(data.get(key), bool) for key in ("camera_enabled", "mic_enabled")
+    )
+
+
+def _description(data, expected_type):
+    description = data.get("description")
+    if not isinstance(description, dict) or description.get("type") != expected_type:
+        return None
+    if not _valid_text(description.get("sdp"), MAX_SDP_LENGTH):
+        return None
+    return {"type": expected_type, "sdp": description["sdp"]}
+
+
+def _candidate(data):
+    """保留 null / 空 candidate 的 end-of-candidates 語意，拒絕無效欄位。"""
+    if "candidate" not in data:
+        raise ValueError("缺少 ICE candidate。")
+    candidate = data["candidate"]
+    if candidate is None:
+        return None
+    if not isinstance(candidate, dict) or not _valid_text(
+        candidate.get("candidate"), MAX_CANDIDATE_LENGTH, allow_empty=True
+    ):
+        raise ValueError("ICE candidate 格式不正確。")
+    mid, index = candidate.get("sdpMid"), candidate.get("sdpMLineIndex")
+    if mid is not None and not _valid_text(mid, 256, allow_empty=True):
+        raise ValueError("ICE sdpMid 格式不正確。")
+    if index is not None and (type(index) is not int or not 0 <= index <= 65535):
+        raise ValueError("ICE sdpMLineIndex 格式不正確。")
+    if candidate["candidate"] and mid is None and index is None:
+        raise ValueError("ICE candidate 必須指定媒體項目。")
+    clean = {"candidate": candidate["candidate"], "sdpMid": mid, "sdpMLineIndex": index}
+    if "usernameFragment" in candidate:
+        fragment = candidate["usernameFragment"]
+        if fragment is not None and not _valid_text(fragment, 256, allow_empty=True):
+            raise ValueError("ICE usernameFragment 格式不正確。")
+        clean["usernameFragment"] = fragment
+    return clean
+
+
+def register_webrtc_handlers(socketio):
+    """只傳送已配對的 signaling；SID 以伺服器 request.sid 為準。"""
+
+    def room():
+        return current_app.extensions["webrtc_room"]
+
+    def emit(event, payload, target=None):
+        socketio.emit(event, payload, to=target, namespace=WEBRTC_NAMESPACE)
+
+    def emit_state(live_room):
+        emit("stream:state", live_room.state())
+
+    def pair(live_room, viewer_id):
+        connection_id = str(uuid4())
+        live_room.pairs[viewer_id] = connection_id
+        generation = {"stream_id": live_room.stream_id, "connection_id": connection_id}
+        # 觀眾先準備好，才通知主播建立 offer；兩端用雙重世代識別過期封包。
+        emit("peer:prepare", {"peer_id": live_room.broadcaster_id, **generation}, viewer_id)
+        emit("viewer:joined", {"viewer_id": viewer_id, **generation}, live_room.broadcaster_id)
+
+    def remove_pair(live_room, viewer_id):
+        connection_id = live_room.pairs.pop(viewer_id, None)
+        if connection_id and live_room.broadcaster_id:
+            emit("viewer:left", {
+                "viewer_id": viewer_id, "stream_id": live_room.stream_id,
+                "connection_id": connection_id,
+            }, live_room.broadcaster_id)
+
+    def stop(live_room):
+        live_room.broadcaster_id = None
+        live_room.broadcaster_session_id = None
+        live_room.stream_id = None
+        live_room.camera_enabled = False
+        live_room.mic_enabled = False
+        live_room.pairs.clear()
+        # 觀眾註冊保留；下次開播自動重新配對。
+        emit_state(live_room)
+
+    def publisher_authorization(live_room, require_owner=False):
+        # 在房間鎖內驗證：登出先撤銷資料庫 token，再取得此鎖停止直播。
+        # 如此即使 HTTP 與 Socket.IO 同時執行，登出完成後也不會留下新直播。
+        try:
+            user = get_current_user()
+        except StorageError:
+            current_app.logger.error("無法驗證主播登入狀態。")
+            return _failure("暫時無法驗證登入，請稍後再試。")
+        token_hash = session_token_hash()
+        if user is None or (require_owner and token_hash != live_room.broadcaster_session_id):
+            if live_room.broadcaster_id == request.sid:
+                stop(live_room)
+            return {"ok": False, "code": "AUTH_REQUIRED", "error": "請登入後開始直播。"}
+        return None
+
+    def connect(auth=None):
+        live_room = room()
+        with live_room.lock:
+            live_room.connected.add(request.sid)
+            emit("stream:state", live_room.state(), request.sid)
+
+    def broadcast_start(data=None):
+        if not _media_flags(data):
+            return _failure("請提供攝影機與麥克風狀態。")
+        live_room = room()
+        with live_room.lock:
+            failure = publisher_authorization(live_room)
+            if failure:
+                return failure
+            if request.sid not in live_room.connected:
+                return _failure("此連線已離線，請重新連線。")
+            if live_room.broadcaster_id:
+                if live_room.broadcaster_id == request.sid:
+                    return {"ok": True, "state": live_room.state()}
+                return _failure("目前已有主播正在直播。")
+            live_room.viewers.discard(request.sid)
+            live_room.broadcaster_id = request.sid
+            live_room.broadcaster_session_id = session_token_hash()
+            live_room.stream_id = str(uuid4())
+            live_room.camera_enabled = data["camera_enabled"]
+            live_room.mic_enabled = data["mic_enabled"]
+            emit_state(live_room)
+            for viewer_id in sorted(live_room.viewers):
+                pair(live_room, viewer_id)
+            return {"ok": True, "state": live_room.state()}
+
+    def broadcaster_matches(live_room, data):
+        return (
+            isinstance(data, dict) and live_room.broadcaster_id == request.sid
+            and live_room.stream_id is not None and data.get("stream_id") == live_room.stream_id
+        )
+
+    def broadcast_stop(data=None):
+        live_room = room()
+        with live_room.lock:
+            failure = publisher_authorization(live_room, require_owner=True)
+            if failure:
+                return failure
+            if not broadcaster_matches(live_room, data):
+                return _failure("直播已結束，或此連線不是目前主播。")
+            stop(live_room)
+            return {"ok": True}
+
+    def broadcast_media(data=None):
+        if not _media_flags(data):
+            return _failure("請提供攝影機與麥克風狀態。")
+        live_room = room()
+        with live_room.lock:
+            failure = publisher_authorization(live_room, require_owner=True)
+            if failure:
+                return failure
+            if not broadcaster_matches(live_room, data):
+                return _failure("直播已結束，或此連線不是目前主播。")
+            live_room.camera_enabled = data["camera_enabled"]
+            live_room.mic_enabled = data["mic_enabled"]
+            emit_state(live_room)
+            return {"ok": True}
+
+    def viewer_join(data=None):
+        live_room = room()
+        with live_room.lock:
+            if request.sid not in live_room.connected:
+                return _failure("此連線已離線，請重新連線。")
+            if live_room.broadcaster_id == request.sid:
+                return _failure("主播不能使用相同連線加入觀眾。")
+            live_room.viewers.add(request.sid)
+            if live_room.broadcaster_id and request.sid not in live_room.pairs:
+                pair(live_room, request.sid)
+            return {"ok": True, "state": live_room.state()}
+
+    def viewer_retry(data=None):
+        live_room = room()
+        with live_room.lock:
+            if request.sid not in live_room.viewers:
+                return _failure("請先加入觀眾。")
+            remove_pair(live_room, request.sid)
+            if live_room.broadcaster_id:
+                pair(live_room, request.sid)
+            return {"ok": True, "state": live_room.state()}
+
+    def relay(event, data, direction=None):
+        if not isinstance(data, dict):
+            return _failure("WebRTC 訊號格式不正確。")
+        target = data.get("target_id")
+        if not _valid_text(target, 128):
+            return _failure("WebRTC 目標格式不正確。")
+        payload = {}
+        if direction:
+            description = _description(data, direction)
+            if description is None:
+                return _failure("WebRTC SDP 格式不正確。")
+            payload["description"] = description
+        else:
+            try:
+                payload["candidate"] = _candidate(data)
+            except ValueError as error:
+                return _failure(str(error))
+        live_room = room()
+        with live_room.lock:
+            sender = request.sid
+            if sender == live_room.broadcaster_id:
+                failure = publisher_authorization(live_room, require_owner=True)
+                if failure:
+                    return failure
+                viewer_id = target
+                allowed = direction != "answer"
+            elif target == live_room.broadcaster_id:
+                viewer_id = sender
+                allowed = direction != "offer"
+            else:
+                return _failure("WebRTC 訊號只能傳給已配對的另一端。")
+            connection_id = live_room.pairs.get(viewer_id)
+            if (
+                not allowed or not live_room.stream_id or not connection_id
+                or data.get("stream_id") != live_room.stream_id
+                or data.get("connection_id") != connection_id
+            ):
+                return _failure("WebRTC 連線已過期或傳送方向不正確。")
+            emit(event, {
+                "sender_id": sender, "stream_id": live_room.stream_id,
+                "connection_id": connection_id, **payload,
+            }, target)
+            return {"ok": True}
+
+    def disconnect(reason=None):
+        live_room = room()
+        with live_room.lock:
+            live_room.connected.discard(request.sid)
+            if request.sid == live_room.broadcaster_id:
+                stop(live_room)
+            else:
+                live_room.viewers.discard(request.sid)
+                remove_pair(live_room, request.sid)
+
+    def revoke_broadcast(token_hash):
+        live_room = room()
+        with live_room.lock:
+            if live_room.broadcaster_session_id == token_hash:
+                stop(live_room)
+
+    # 發送端的登入驗證在鎖內完成；資料庫連線有 timeout，影音資料不經過這裡。
+    handlers = {
+        "connect": connect, "disconnect": disconnect,
+        "broadcast:start": broadcast_start, "broadcast:stop": broadcast_stop,
+        "broadcast:media": broadcast_media,
+        "viewer:join": viewer_join, "viewer:retry": viewer_retry,
+        "webrtc:offer": lambda data=None: relay("webrtc:offer", data, "offer"),
+        "webrtc:answer": lambda data=None: relay("webrtc:answer", data, "answer"),
+        "webrtc:ice": lambda data=None: relay("webrtc:ice", data),
+    }
+    for event, handler in handlers.items():
+        socketio.on_event(event, handler, namespace=WEBRTC_NAMESPACE)
+    return revoke_broadcast

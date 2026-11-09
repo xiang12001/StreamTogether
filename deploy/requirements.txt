@@ -1,0 +1,4 @@
+# Ubuntu 專用依賴；Windows 本機維持根目錄 requirements.txt。
+-r ../requirements.txt
+# 2026-11-09 由官方 PyPI 確認的穩定版；Gunicorn 只在 Unix 上執行。
+gunicorn==26.2.0

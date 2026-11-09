@@ -1,0 +1,8 @@
+# 保持 Windows 與 Ubuntu 的文字檔一致，尤其是 deploy/setup.sh。
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary

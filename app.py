@@ -1,0 +1,113 @@
+"""StreamTogether 本機網站、即時聊天室與 WebRTC signaling。"""
+
+import os
+from datetime import timedelta
+from pathlib import Path
+
+from dotenv import dotenv_values
+from flask import Flask, jsonify, render_template
+from flask_socketio import SocketIO
+
+from auth import login_required, register_auth
+from chat import register_chat_handlers
+from database import create_store
+from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
+
+
+BASE_DIR = Path(__file__).resolve().parent
+# 固定 threading，避免本機額外安裝的非同步套件改變執行模式。
+socketio = SocketIO(async_mode="threading")
+
+
+def create_app(test_config=None):
+    """建立 Flask 與 Socket.IO；系統環境變數優先於專案的 .env。"""
+    settings = {**dotenv_values(BASE_DIR / ".env"), **os.environ}
+    app = Flask(__name__)
+    app.config.from_mapping(
+        SECRET_KEY=settings.get("SECRET_KEY"),
+        PORT=int(settings.get("PORT") or "5000"),
+        DEBUG=settings.get("FLASK_DEBUG", "0") == "1",
+        DATABASE_BACKEND=settings.get("DATABASE_BACKEND") or "sqlite",
+        SQLITE_PATH=settings.get("SQLITE_PATH") or "instance/streamtogether.sqlite3",
+        MYSQL_HOST=settings.get("MYSQL_HOST") or "127.0.0.1",
+        MYSQL_PORT=int(settings.get("MYSQL_PORT") or "3306"),
+        MYSQL_DATABASE=settings.get("MYSQL_DATABASE") or "streamtogether",
+        MYSQL_USER=settings.get("MYSQL_USER") or "",
+        MYSQL_PASSWORD=settings.get("MYSQL_PASSWORD") or "",
+        SESSION_HOURS=int(settings.get("SESSION_HOURS") or "12"),
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=settings.get("SESSION_COOKIE_SECURE", "0") == "1",
+        WEBRTC_STUN_URLS=settings.get("WEBRTC_STUN_URLS", DEFAULT_STUN_URLS),
+    )
+    if test_config is not None:
+        app.config.update(test_config)
+
+    if not app.config["SECRET_KEY"] or not app.config["SECRET_KEY"].strip():
+        raise RuntimeError("請依 README 在 .env 或環境變數設定 SECRET_KEY。")
+
+    if not 1 <= app.config["SESSION_HOURS"] <= 168:
+        raise RuntimeError("SESSION_HOURS 必須介於 1 至 168 小時。")
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=app.config["SESSION_HOURS"])
+    app.config["WEBRTC_ICE_SERVERS"] = ice_servers_from_setting(app.config["WEBRTC_STUN_URLS"])
+    app.extensions["webrtc_room"] = LiveRoom()
+    store = create_store(app.config, BASE_DIR)
+    app.extensions["db_store"] = store
+    app.extensions["chat_store"] = store
+    register_auth(app)
+
+    socketio.init_app(app)
+    revoke_chat = register_chat_handlers(socketio)
+    revoke_broadcast = register_webrtc_handlers(socketio)
+
+    def revoke_live_connections(token_hash):
+        # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
+        revoke_chat(token_hash)
+        revoke_broadcast(token_hash)
+
+    app.extensions["auth_revoked_callback"] = revoke_live_connections
+
+    @app.get("/")
+    def index():
+        return render_template("index.html")
+
+    @app.get("/chat")
+    @login_required
+    def chat():
+        return render_template("chat.html")
+
+    @app.get("/broadcast")
+    @login_required
+    def broadcast():
+        return render_template("broadcast.html")
+
+    @app.get("/watch")
+    def watch():
+        return render_template("watch.html")
+
+    @app.get("/api/ice")
+    def ice_configuration():
+        # 統一前端取得 ICE 的入口；未來可於此加入後端產生的短時效 TURN 憑證。
+        response = jsonify(iceServers=app.config["WEBRTC_ICE_SERVERS"], iceTransportPolicy="all")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/health")
+    def health():
+        # 僅檢查應用程式存活，不回傳環境設定、憑證或資料庫資訊。
+        return jsonify(status="ok", service="streamtogether")
+
+    return app
+
+
+if __name__ == "__main__":
+    app = create_app()
+    # 僅供本機開發，固定綁定 loopback；正式服務會另以部署設定啟動。
+    socketio.run(
+        app,
+        host="127.0.0.1",
+        port=app.config["PORT"],
+        debug=app.debug,
+        use_reloader=False,
+        allow_unsafe_werkzeug=True,
+    )

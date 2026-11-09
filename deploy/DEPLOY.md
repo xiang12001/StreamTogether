@@ -1,0 +1,449 @@
+# StreamTogether：Azure Ubuntu 24.04 部署作業手冊
+
+## 最新狀態（2026/11/10）
+
+L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成；B10～B11 的 Caddyfile 備份、設定原生驗證、MySQL／StreamTogether／Caddy active／enabled 及管理連接埠僅監聽 loopback，有終端機截圖確認。B12 外部檢查為 **34 通過、0 失敗**，私有紀錄在本機被 Git 忽略的 `instance/deployment-checks/l12-b12-20261110-4497880897c2.json`。使用者已人工確認既有帳號登入狀態、舊訊息載入、雙向聊天同步、重整後保留及 Azure 觀眾基本影像／聲音正常。
+
+使用者回報 **VM 現已停止並解除配置**；這是最近一次回報，不代表本次已遠端複核，也不代表網站目前在線。本階段只準備 GitHub 私有協作，不連線、啟動或部署 Azure，不改動正式 MySQL。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
+
+靜音、鏡頭開關、停重播、重連、多觀眾、跨裝置／跨網路、登出撤銷、VM 重開機恢復及有效 NSG 複核，仍待逐項驗收；TURN 尚未部署。下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。
+
+## 0. 原始準備階段的範圍與執行界線
+
+原始 Step 05 準備階段只準備檔案、資料保護流程及本機檢查，當時**沒有實際部署**。第 3 節之後的 SSH、Ubuntu、MySQL、Caddy、systemd、DNS 與 NSG 操作，是 VM 資訊及部署範圍另經確認後才執行的作業手冊，不是準備階段已執行的紀錄。後續實際進度以本文頂端為準。不要整份貼入終端機執行。
+
+保留原有 SQLite、帳號雜湊、聊天紀錄、首頁、健康檢查與 WebRTC。不要刪除、重建或以範例資料取代目前資料庫。帳號／聊天／影音已完成基本本機測試；靜音、關鏡頭、斷線重連及跨網路等情境仍須逐項人工記錄，不能因部署設定或模擬測試通過就標記通過。
+
+## 1. 架構及正式執行方式
+
+```text
+Chrome ── HTTPS / WSS :443 ──> Caddy（systemd、公開憑證）
+                                  │ HTTP / WebSocket，保留 Host
+                                  ▼
+                         127.0.0.1:5000
+                         Gunicorn：1 個 gthread worker，100 threads
+                         Flask + Flask-SocketIO + simple-websocket
+                                  │ PyMySQL、utf8mb4
+                                  ▼
+                         MySQL 8，127.0.0.1:3306
+
+主播 Chrome <── WebRTC 影音 ──> 各觀眾 Chrome
+      signaling 經上述 Socket.IO；影音不經 Flask 或 Caddy 轉送
+```
+
+選用 Ubuntu Server 24.04 單一 VM，起始以 2 vCPU／4 GB 等級評估，例如說明書的 B2s；規格、區域、學生額度與費用須先確認。建議固定公用 IP 與可管理的 DNS 名稱。本階段不建立 VM、MySQL 雲端服務或其他付費資源。
+
+保留既有 `async_mode="threading"`，搭配 Linux Gunicorn gthread 與已使用的 simple-websocket，符合 [Flask-SocketIO 部署方式](https://flask-socketio.readthedocs.io/en/latest/deployment.html)。固定 **1 worker**：直播配對及聊天室連線狀態在單一程序記憶體，不能直接增加 workers、開第二份 app 或使用自動重載。100 threads 是起始設定，不是同時在線人數或負載保證；擴充需要另行設計跨程序狀態、訊息佇列及負載測試。
+
+| 路徑／身分 | 規劃 |
+| --- | --- |
+| `/opt/streamtogether` | 程式碼與 `.venv`；管理者維護，服務帳號不可改寫原始碼 |
+| `streamtogether` | 無互動登入的 systemd app 帳號，不用 root 執行網站 |
+| `/var/lib/streamtogether` | 私有狀態、SQLite 備份與遷移來源；不作公開靜態目錄 |
+| `/etc/streamtogether/streamtogether.env` | app 正式環境檔，`root:streamtogether`、`0640` |
+| `/etc/caddy/streamtogether.env` | 只有 `APP_DOMAIN`、`ACME_EMAIL`，`root:caddy`、`0640` |
+| `journalctl -u streamtogether`／`-u caddy` | 作業日誌；不輸出完整環境或連線字串 |
+
+Caddy 代理全部路徑，包括 `/socket.io/`；不把 Socket.IO namespace 改成 URL 子路徑。保留同源政策，不把 CORS 改成 `*`。[Caddy reverse_proxy 原生支援 WebSocket](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)，不需貼 nginx 的 Upgrade 範例。正式入口只有 Caddy；Gunicorn 與 MySQL 不對公網監聽。
+
+## 2. Windows 可先執行的準備
+
+在專案根目錄執行。這些命令不接觸 Azure，不改寫現有 SQLite；備份／ZIP 必須使用尚未存在的新目的檔。
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\user\OneDrive\桌面\streamtogether'
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m deploy.check_config --help
+New-Item -ItemType Directory -Path instance/backups -Force | Out-Null
+.\.venv\Scripts\python.exe -m deploy.package_release --output instance/backups/step05-release.zip
+Get-FileHash -LiteralPath instance/backups/step05-release.zip -Algorithm SHA256
+```
+
+`check_config` 不連資料庫、不啟動 Flask。正式檢查應使用另行填妥的私有部署設定；範本有空白密鑰時應拒絕，這是預期保護。日常 Windows `.env` 保持 `DATABASE_BACKEND=sqlite`、`SESSION_COOKIE_SECURE=0`。
+
+備份透過 SQLite backup API 取得一致快照，不只複製運作中的主檔；已提交資料可能仍在 WAL。正式切換前仍要停止舊寫入並重做最後一份備份，避免快照之後的新資料遺漏。[SQLite 備份原理](https://www.sqlite.org/backup.html)。
+
+```powershell
+$BackupStamp = Get-Date -Format 'yyyyMMdd-HHmmss-ffff'
+$SqliteBackup = "instance/backups/cutover-$BackupStamp.sqlite3"
+.\.venv\Scripts\python.exe -m deploy.backup_sqlite --source instance/streamtogether.sqlite3 --destination $SqliteBackup
+Get-FileHash -LiteralPath $SqliteBackup -Algorithm SHA256
+```
+
+如果 `SQLITE_PATH` 不是預設值，`--source` 改成實際路徑。備份含帳號密碼雜湊及聊天內容，限組員私有保管，與 ZIP 分開傳送。不把本機 `.env`、`.venv`、原始 SQLite 或 PDF 打包。ZIP 使用原始碼允許清單，包含尚未 commit 的工作檔，不依賴 `git archive` 或不存在的 GitHub 版本。
+
+提交前檢查：
+
+```powershell
+git check-ignore -v .env .env.local .venv/Scripts/python.exe instance/streamtogether.sqlite3 instance/streamtogether.sqlite3-wal instance/backups/example.sqlite3 example.env example.pem example.key
+git status --short --untracked-files=all
+git ls-files --cached --ignored --exclude-standard
+```
+
+最後一項應沒有輸出。若查出已追蹤私密檔，先處理追蹤與憑證狀態，不直接刪資料。本階段不 commit 或 push。
+
+## 3. 待確認的 VM、DNS 與 NSG
+
+遠端作業前確認：訂閱／額度、資源群組、Ubuntu 24.04、規格／區域、公用 IP／DNS、SSH 使用者、私鑰位置、可信管理來源 IP/CIDR、網域與 ACME email、現有 NSG／服務／資料庫狀態、可接受維護時段及是否允許安裝／啟動。現有 VM 先盤點，不套用新機流程覆蓋既有部署。
+
+以下是**建議規則**，本階段不套用。來源埠通常為 `*`；表內為 VM **目的埠**。檢查 NIC 與 subnet 有效 NSG，以及衝突的既有 Allow。較小 priority 先比對，命中即停止，詳見 [Azure NSG 規則](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview)。
+
+| 建議 priority | 方向／協定 | 來源 | 目的埠 | 動作／目的 |
+| --- | --- | --- | --- | --- |
+| 100 | Inbound TCP | 組員可信公網 IP `/32` 或核准管理 CIDR | 22 | Allow SSH；可另規劃 Bastion，不改成全網 `0.0.0.0/0` |
+| 110 | Inbound TCP | Internet | 80 | Allow HTTP 轉 HTTPS、ACME challenge |
+| 120 | Inbound TCP | Internet | 443 | Allow HTTPS 與 WSS |
+| 200 | Inbound Any | Any | 22,3306,33060,5000,2019 | Deny；優先於預設 VNet allow，核准 SSH 先命中 100 |
+| 預設 | 其餘 Inbound | Any | 其餘 | 維持預設拒絕，檢查廣泛 Allow 規則 |
+
+Caddy 範本只使用 HTTP/1.1、HTTP/2，不需 UDP 443／HTTP/3。MySQL 3306、X Protocol 33060、Gunicorn 5000、Caddy 管理 API 2019 不需公開。MySQL 同時設定 `bind-address`、`mysqlx-bind-address` 為 `127.0.0.1`；NSG 與 loopback 分別檢查。
+
+外連須容許 DNS、套件 HTTPS、ACME HTTPS 與預定 STUN，不直接套用不明的全部封鎖規則。變更 SSH 規則前保留可驗證的管理連線及救援方式，用另一個終端確認新連線。
+
+**不開 TURN 3478／5349 或 relay UDP 範圍，不安裝 coturn。** 影音可能直接在兩個瀏覽器之間傳送；80／443 通了不代表所有 NAT 都能傳影音。後續明確規劃 TURN 後才設定、開埠與實測，不能預先開放整段高位埠。
+
+DNS A 記錄指向已確認的固定 IPv4；只有真的配置且可達的 IPv6 才加 AAAA。Caddy 公開憑證需要正確 DNS、可達的 80／443 及可寫入的持久憑證目錄，參考 [Automatic HTTPS](https://caddyserver.com/docs/automatic-https)。
+
+## 4. Windows PowerShell SSH 與上傳（確認後）
+
+私鑰留在使用者 `.ssh` 或其他私有位置，不放專案、ZIP、Git 或聊天。換成已確認的值，保留主機金鑰驗證：
+
+```powershell
+$VmAddress = 'VM_PUBLIC_IP_OR_DNS'
+$VmUser = 'AZURE_SSH_USERNAME'
+$VmTarget = "$VmUser@$VmAddress"
+$SshKey = Join-Path $env:USERPROFILE '.ssh/streamtogether_ed25519'
+Get-Command ssh, scp
+ssh -i $SshKey -o IdentitiesOnly=yes $VmTarget
+```
+
+首次 SHA256 主機指紋先與可信 Azure console／管理員確認值比對，可由可信主控台讀取 `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`，相符才接受。不要使用 `StrictHostKeyChecking=no`；指紋變更先查原因，不直接清除警告。
+
+確認後建立私有上傳目錄，分開上傳原始碼與備份：
+
+```powershell
+ssh -i $SshKey -o IdentitiesOnly=yes $VmTarget 'umask 077; mkdir -p ~/streamtogether-upload'
+scp -i $SshKey -o IdentitiesOnly=yes instance/backups/step05-release.zip "${VmTarget}:streamtogether-upload/step05-release.zip"
+scp -i $SshKey -o IdentitiesOnly=yes $SqliteBackup "${VmTarget}:streamtogether-upload/cutover.sqlite3"
+```
+
+不傳專案 `.env`。遠端以 `sha256sum ~/streamtogether-upload/step05-release.zip ~/streamtogether-upload/cutover.sqlite3` 對照 Windows `Get-FileHash`。
+
+## 5. Ubuntu 前置準備（確認後，新機流程）
+
+以下在 SSH 的 Ubuntu shell 執行，不能直接貼進 PowerShell。先確認不是其他既有網站：
+
+```bash
+cat /etc/os-release
+uname -m
+python3 --version
+sudo ss -ltnp
+systemctl status mysql caddy streamtogether --no-pager
+```
+
+未安裝服務顯示 not found 是正常盤點結果。首次原始碼解壓到新目錄；`unzip -n` 不覆蓋已有檔案，若已有部署改走第 12 節。
+
+```bash
+sudo apt-get update
+sudo apt-get install -y unzip
+sudo install -d -m 0755 /opt/streamtogether
+sudo unzip -n ~/streamtogether-upload/step05-release.zip -d /opt/streamtogether
+cd /opt/streamtogether
+bash deploy/setup.sh --plan
+sudo bash deploy/setup.sh --apply
+```
+
+`setup.sh` 預設僅顯示計畫；`--apply` 檢查 Ubuntu 24.04／root 後才安裝 Python／建置依賴、建立帳號／私有目錄及虛擬環境、安裝固定 Python 套件。它不安裝 MySQL／Caddy、不執行 systemctl、不開埠、不建立雲端資源、不初始化資料庫。
+
+## 6. MySQL 與 Caddy 安裝（確認後）
+
+這一節安裝正式服務，**本階段尚未執行**。Caddy 的 Ubuntu 套件通常會自動啟動，因此先防止安裝期間提早啟動，再放正式設定。
+
+先加 [Caddy 官方 stable 套件來源](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)，不直接執行網路 shell：
+
+```bash
+sudo apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl gnupg
+curl --fail --silent --show-error --location https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o /tmp/streamtogether-caddy-gpg.key
+curl --fail --silent --show-error --location https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /tmp/streamtogether-caddy-stable.list
+sudo gpg --dearmor --output /usr/share/keyrings/caddy-stable-archive-keyring.gpg /tmp/streamtogether-caddy-gpg.key
+sudo install -m 0644 /tmp/streamtogether-caddy-stable.list /etc/apt/sources.list.d/caddy-stable.list
+sudo chmod 0644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+sudo apt-get update
+```
+
+新機用暫時 Debian service-start policy 延後啟動。若已有 `/usr/sbin/policy-rc.d`，會停止並保留，改由管理員檢查，不覆蓋：
+
+```bash
+sudo bash <<'SH'
+set -euo pipefail
+policy=/usr/sbin/policy-rc.d
+if [ -e "$policy" ] || [ -L "$policy" ]; then
+    printf '%s\n' '已有 policy-rc.d；保留原檔，請管理員先檢查。' >&2
+    exit 1
+fi
+(set -o noclobber; printf '#!/bin/sh\nexit 101\n' > "$policy")
+trap 'rm -f -- /usr/sbin/policy-rc.d' EXIT
+chmod 0755 "$policy"
+apt-get install -y mysql-server caddy
+SH
+```
+
+只移除此流程新建的暫時 policy。安裝後仍檢查 `sudo ss -ltnp`，不先啟動 Caddy；MySQL 先放 loopback 設定。
+
+## 7. 正式環境檔與資料庫帳號（確認後）
+
+密碼／SECRET_KEY 存 VM 私有環境檔，由 systemd 載入。不使用 `source` 載入 dotenv、全量 `env`、`set -x` 或 `--password=...`。不要把 Windows HTTP `.env` 上傳。
+
+`setup.sh --apply` 只在正式環境檔不存在時從 `deploy/.env.example` 建立範本，不覆蓋現有值。用 editor 補妥設定，不顯示真實密鑰：
+
+```bash
+sudoedit /etc/streamtogether/streamtogether.env
+```
+
+設定 `APP_DOMAIN`、`ACME_EMAIL`、`DATABASE_BACKEND=mysql`、`MYSQL_HOST=127.0.0.1`、`MYSQL_PORT=3306`、`MYSQL_DATABASE=streamtogether`、`MYSQL_USER=streamtogether`、`SESSION_COOKIE_SECURE=1`、`FLASK_DEBUG=0`。新機 SECRET_KEY／MYSQL_PASSWORD 留空後用下段產生；正式更新保留既有值，不每次重產。
+
+```bash
+sudo /opt/streamtogether/.venv/bin/python - <<'PY'
+import secrets
+from dotenv import dotenv_values, set_key
+path = '/etc/streamtogether/streamtogether.env'
+settings = dotenv_values(path, interpolate=False)
+for key in ('SECRET_KEY', 'MYSQL_PASSWORD'):
+    if not settings.get(key):
+        set_key(path, key, secrets.token_hex(32), quote_mode='never')
+print('缺少的密鑰已寫入私有設定；未顯示數值。')
+PY
+sudo chown root:streamtogether /etc/streamtogether/streamtogether.env
+sudo chmod 0640 /etc/streamtogether/streamtogether.env
+sudo -u streamtogether /opt/streamtogether/.venv/bin/python -m deploy.check_config --env-file /etc/streamtogether/streamtogether.env
+```
+
+`TURN_SHARED_SECRET` 暫留空且程式目前不使用。後續 coturn 階段才在私有設定產生共用金鑰、由後端產生短效憑證，不把共用金鑰傳給瀏覽器或放靜態 JS。
+
+先放 loopback 設定再啟動 MySQL：
+
+```bash
+sudo install -m 0644 /opt/streamtogether/deploy/mysql/streamtogether.cnf /etc/mysql/mysql.conf.d/streamtogether.cnf
+sudo systemctl enable --now mysql
+sudo ss -ltnp
+```
+
+若已有 MySQL 設定先比較、備份，不能直接覆蓋。確認 3306 與可能啟用的 33060 僅在 loopback。由 root 經本機 Unix socket 建立專用 DB／帳號，密碼讀自私有環境檔，帳號已存在就停止、不暗中重設。DDL 會隱式 commit，不宣稱整段可回滾：
+
+```bash
+sudo /opt/streamtogether/.venv/bin/python - <<'PY'
+import re
+import pymysql
+from dotenv import dotenv_values
+cfg = dotenv_values('/etc/streamtogether/streamtogether.env', interpolate=False)
+db = cfg.get('MYSQL_DATABASE', '')
+user = cfg.get('MYSQL_USER', '')
+password = cfg.get('MYSQL_PASSWORD', '')
+if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', db):
+    raise SystemExit('MYSQL_DATABASE 名稱無效。')
+if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,31}', user) or not password:
+    raise SystemExit('MYSQL_USER 或 MYSQL_PASSWORD 未妥善設定。')
+if user.lower() in ('root', 'mysql', 'admin'):
+    raise SystemExit('不可使用管理員帳號作為 app 帳號。')
+if cfg.get('MYSQL_HOST') != '127.0.0.1':
+    raise SystemExit('此流程只允許 loopback MySQL。')
+conn = pymysql.connect(user='root', unix_socket='/var/run/mysqld/mysqld.sock', autocommit=True)
+try:
+    with conn.cursor() as cur:
+        cur.execute('SELECT 1 FROM mysql.user WHERE User=%s AND Host=%s', (user, '127.0.0.1'))
+        if cur.fetchone():
+            raise SystemExit('帳號已存在；保留原設定，請管理員確認權限與密碼。')
+        cur.execute(f'CREATE DATABASE IF NOT EXISTS `{db}` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin')
+        cur.execute('CREATE USER %s@%s IDENTIFIED BY %s', (user, '127.0.0.1', password))
+        grant_db = db.replace('_', '\\_')
+        cur.execute(f'GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON `{grant_db}`.* TO %s@%s', (user, '127.0.0.1'))
+except pymysql.MySQLError:
+    raise SystemExit('資料庫／帳號建立未完成；請管理員檢查私有設定，未顯示原始錯誤。') from None
+finally:
+    conn.close()
+print('指定資料庫與專用帳號已準備；未顯示密碼。')
+PY
+```
+
+不授權 `*.*`、`GRANT OPTION`、`DROP` 或 `DELETE`。現行 app 啟動仍會檢查結構、執行 `CREATE TABLE IF NOT EXISTS`，因此需指定 schema 的 CREATE／ALTER／INDEX／REFERENCES；不能只給 SELECT／INSERT 並假設可啟動。若要分離 schema 管理與執行帳號，須另外修改、測試啟動行為。參考 [MySQL 權限](https://dev.mysql.com/doc/refman/8.0/en/privileges-provided.html)。
+
+## 8. SQLite 到 MySQL 遷移（確認後）
+
+首次遷移只允許**全新空白目標資料表**，不合併已運作的 MySQL，不覆蓋既有資料。原始 SQLite 留在 Windows；VM 處理私有備份。
+
+1. 正式切換當下告知組員暫停註冊、聊天及其他寫入，停止舊 Flask。這是後續步驟，本階段不停止目前本機服務。
+2. 用第 2 節產生最後備份，核對 integrity、帳號／聊天筆數與摘要，確認快照後無新寫入。原 SQLite 不刪除、不改路徑、不重建。
+3. 上傳並核對 SHA-256，存於私有 `/var/lib/streamtogether/backups/`。
+4. `init_mysql` 預設唯讀檢查；確認目標後才明確 `--apply` 建立／補齊表。DDL 與資料 INSERT 交易分開，失敗不刪表重試。
+5. `migrate_sqlite_to_mysql` 預設只讀來源、不連 MySQL，提出 users／messages 筆數及摘要；確認後才 `--apply`。保留帳號 ID、名稱、username_key、password_hash、created_at，與訊息 ID、暱稱、內容、時間、user_id；舊匿名 NULL user_id 保留。
+6. 匯入與逐欄摘要核對成功才 commit。不相容結構、非空目標、重複名稱、孤立 user_id 或一般中途失敗即停止／嘗試回滾資料交易。若連線在 COMMIT 回應階段中斷，提交結果可能不明，先核對目標筆數與摘要，不能盲目重跑或清空。不使用 TRUNCATE、DROP、INSERT IGNORE 或 REPLACE，不略過壞列當成功。
+7. 不搬 `auth_sessions`，所有人重新登入。既有密碼雜湊保留，可用原密碼登入；不是明文匯出。
+8. 報告摘要、原帳號登入與歷史訊息核對正確，才啟動新網站。失敗保留兩端、備份與報告，由組員決定修正或另建全新目標，不清空任何一端。
+
+私有安裝已核對的備份，若目的檔存在先改成新檔名、不覆蓋：
+
+```bash
+sudo /opt/streamtogether/.venv/bin/python -m deploy.backup_sqlite --source "$HOME/streamtogether-upload/cutover.sqlite3" --destination /var/lib/streamtogether/backups/cutover.sqlite3
+sudo chown root:streamtogether /var/lib/streamtogether/backups/cutover.sqlite3
+sudo chmod 0640 /var/lib/streamtogether/backups/cutover.sqlite3
+cd /opt/streamtogether
+sudo -u streamtogether .venv/bin/python -m deploy.init_mysql --env-file /etc/streamtogether/streamtogether.env --check
+sudo -u streamtogether .venv/bin/python -m deploy.init_mysql --env-file /etc/streamtogether/streamtogether.env --apply
+sudo -u streamtogether .venv/bin/python -m deploy.migrate_sqlite_to_mysql --source /var/lib/streamtogether/backups/cutover.sqlite3
+sudo -u streamtogether .venv/bin/python -m deploy.migrate_sqlite_to_mysql --source /var/lib/streamtogether/backups/cutover.sqlite3 --env-file /etc/streamtogether/streamtogether.env --apply
+```
+
+第一個備份命令使用 exclusive create，目的已存在就停止；失敗後不要繼續後面步驟。備份 API 可能改變 SQLite 實體檔案排列，遠端新備份以 integrity、逐欄 count／摘要驗證，而不是要求它與上傳檔的實體 SHA-256 相同。`--check` 對尚未初始化的新庫可能指出缺表，這是預期；確認它確實是新空白目標才 `--apply`。命令不接受密碼參數。遷移輸出的 count／SHA-256 報告也私有保存，不放 Git；`--apply` 已含 commit 前驗證，不需用清空重跑來檢查。
+
+## 9. Caddy、systemd 與正式啟動（確認後）
+
+先完成環境檔、遷移與 DNS，再裝服務範本。以下為新機；已有設定先備份、比較，不覆蓋未知 Caddyfile／drop-in：
+
+```bash
+cd /opt/streamtogether
+sudo -u streamtogether .venv/bin/python -m deploy.check_config --env-file /etc/streamtogether/streamtogether.env
+sudo install -m 0644 deploy/streamtogether.service /etc/systemd/system/streamtogether.service
+sudo install -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
+sudo install -d -m 0755 /etc/systemd/system/caddy.service.d
+sudo install -m 0644 deploy/caddy.service.d/streamtogether.conf /etc/systemd/system/caddy.service.d/streamtogether.conf
+```
+
+Caddy 環境檔只含兩個公用欄位，不能整份複製 app 密碼。新機使用 exclusive create，檔案已存在會停止，不覆蓋：
+
+```bash
+sudo /opt/streamtogether/.venv/bin/python - <<'PY'
+import os
+from dotenv import dotenv_values
+cfg = dotenv_values('/etc/streamtogether/streamtogether.env', interpolate=False)
+fields = {}
+for key in ('APP_DOMAIN', 'ACME_EMAIL'):
+    value = cfg.get(key, '')
+    if not value or any(ch in value for ch in '\r\n'):
+        raise SystemExit('網域／email 未正確設定。')
+    fields[key] = value
+os.umask(0o077)
+with open('/etc/caddy/streamtogether.env', 'x', encoding='utf-8') as output:
+    for key, value in fields.items():
+        output.write(f'{key}={value}\n')
+print('已建立 Caddy 公用設定；未複製 app 密碼。')
+PY
+sudo chown root:caddy /etc/caddy/streamtogether.env
+sudo chmod 0640 /etc/caddy/streamtogether.env
+sudo -u caddy -H .venv/bin/python -m deploy.validate_caddy --env-file /etc/caddy/streamtogether.env --config /etc/caddy/Caddyfile
+sudo systemd-analyze verify /etc/systemd/system/streamtogether.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now streamtogether
+curl --fail http://127.0.0.1:5000/health
+sudo systemctl enable --now caddy
+```
+
+`validate_caddy` 以已安裝的 Caddy 原生驗證，不啟動網站或申請實際憑證；Windows 未裝 Caddy 的靜態測試不能冒稱原生檢查通過。不執行 `caddy environ`、`caddy run --environ` 或全量環境列印。官方 systemd 操作見 [Keep Caddy Running](https://caddyserver.com/docs/running)。
+
+正式入口為 `deploy/wsgi.py`；由 systemd 載入外部設定，只信任 loopback Caddy 的代理資訊，Cookie 設 Secure。不用 `flask run`、本機 `allow_unsafe_werkzeug` 或公開 `python app.py` 來提供正式網站。
+
+## 10. 部署後檢查與人工驗收（尚未執行）
+
+```bash
+sudo systemctl status mysql streamtogether caddy --no-pager
+sudo journalctl -u streamtogether -n 100 --no-pager
+sudo journalctl -u caddy -n 100 --no-pager
+sudo ss -ltnp
+curl --fail http://127.0.0.1:5000/health
+curl --head http://YOUR_CONFIRMED_DOMAIN/
+curl --fail https://YOUR_CONFIRMED_DOMAIN/health
+```
+
+換成真實 domain；不用 `curl -k` 跳過驗證。預期 HTTP 轉 HTTPS、受信有效憑證、3306／33060／5000／2019 只在 loopback、SSH 僅核准來源可達。`/health` 只驗證 app 回應，不能代表資料庫或影音成功。
+
+| 驗收範圍 | 要記錄的結果 |
+| --- | --- |
+| HTTPS／Cookie | 無憑證警告、HTTP 轉 HTTPS、Cookie 有 Secure／HttpOnly／SameSite=Lax，登出後原分頁不能聊天／開播 |
+| WebSocket | Chrome DevTools → Network → WS 的 `/socket.io/?EIO=4&transport=websocket...` 有 101 及持續 frames；僅 polling 不能記為 WebSocket 通過 |
+| 聊天／資料 | 一般及無痕／不同設定檔登入兩個帳號，兩頁即時同步；原帳號可登入、舊訊息與最新 50 則保留，重啟後仍存在；空白／201 字拒絕、HTML 顯示原文 |
+| 權限 | 訪客可 watch、不能聊天，broadcast 導向登入；偽造暱稱無效，登出撤銷該次連線 |
+| Signaling | offer／answer／ICE 各送到對應觀眾，兩觀眾配對獨立；HTTPS 無 mixed content |
+| 影音 | 組員授權裝置，同裝置／跨裝置／跨網路看影像聽聲音；逐項測靜音、關鏡頭、停／重開播、主播／觀眾斷線重連 |
+| STUN／TURN | 現在僅 STUN，對稱 NAT／學校網路不保證成功；記錄網路與 ICE 狀態，TURN 後續，不能宣稱 HTTPS 解決所有穿透 |
+| 自動啟動 | 維護時段驗證重開 VM 後 MySQL、app、Caddy 回復；重啟會中斷直播及 Socket.IO，需重新開播 |
+
+公開 HTTP IP 不能替代正式 HTTPS 的 Camera／Mic 驗收。RTT／getStats 不等於端到端影音延遲，另用共同畫面碼表等實際方法量測。
+
+## 11. 備份與故障排查
+
+MySQL 定期備份需私有權限，後續另規劃加密且與 VM 故障隔離的保存。先使用本機 Unix socket 管理權限建立 logical dump，不在參數放密碼、不放 Git：
+
+```bash
+sudo install -d -m 0700 /var/lib/streamtogether/mysql-backups
+sudo bash <<'SH'
+set -euo pipefail
+umask 077
+target="/var/lib/streamtogether/mysql-backups/streamtogether-$(date -u +%Y%m%dT%H%M%SZ).sql"
+set -o noclobber
+mysqldump --single-transaction --routines --triggers --databases streamtogether > "$target"
+printf '%s\n' 'MySQL 私有備份已建立；還原須另經確認。'
+SH
+```
+
+備份成功不等於還原通過；在獨立測試庫演練核對，不能對正式庫直接匯回。InnoDB 的 `--single-transaction` 備份期間避免 schema DDL。
+
+- 502：查 app 日誌、loopback 5000、環境檔權限與 MySQL，不因此開放 5000。
+- 憑證失敗：查 DNS A／AAAA、80／443、Caddy 日誌與時間同步，不停用 TLS。
+- 只有 polling／重複斷線：查單 worker、只有一份 app、代理全部路徑、同源 Host／HTTPS 與 101。
+- 登入失效：查 Secure Cookie、固定 SECRET_KEY、時間與 DB；不列印 Cookie／token。
+- 有聊天沒影音：查裝置權限、自動播放與 ICE／NAT；網站正常不等於 WebRTC 直連成功。
+
+## 12. 更新、停止與回復
+
+更新先約維護時段，記錄原始碼版本／release SHA-256、私有備份環境檔與 MySQL、保留 SQLite 備份。停 app 寫入後做最後快照，不一邊寫 SQLite 一邊切 MySQL。
+
+```bash
+sudo systemctl stop streamtogether
+sudo install -d -m 0700 /var/lib/streamtogether/releases
+sudo bash <<'SH'
+set -euo pipefail
+umask 077
+target="/var/lib/streamtogether/releases/source-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+tar --exclude=.venv --exclude=.env --exclude=instance --exclude=logs --exclude=.git -czf "$target" -C /opt streamtogether
+SH
+```
+
+核對新 ZIP 允許清單與 hash，先解到另一個目錄比較，才按核准檔案清單更新；不刪整個專案目錄。更新固定依賴、測試及設定檢查，確認 schema 相容後 `sudo systemctl start streamtogether`。app 沒有無中斷 reload：避免 Gunicorn HUP 讓新舊 worker 暫時各有獨立直播狀態；維護時段先停播，再 stop／start 或 `restart`，預期所有 Socket.IO／影音重連。
+
+Caddy 有變更則先原生驗證再 `sudo systemctl reload caddy`。其 WebSocket 延後關閉設定不代表 app 重啟時也能不中斷。
+
+回復優先恢復上一份相容程式與依賴，保留正式 SECRET_KEY 和目前 MySQL；先停寫並另備份當下資料。**不自動匯入舊 dump、不用舊 SQLite 覆蓋 MySQL、不刪表、不清空重跑。** 已有新資料或 schema 不相容時先比對，由組員確認修復方案。首次遷移失敗可暫回 Windows SQLite，前提是新庫尚未接受新寫入；否則不能無聲切回丟資料。
+
+停站維護用 `sudo systemctl stop streamtogether`；Caddy／MySQL 視範圍保留。不要以刪除 VM、磁碟、DB 或備份達成停止。
+
+## 13. 階段驗收與待確認事項
+
+| 階段 | 驗收標準 | 本次狀態 |
+| --- | --- | --- |
+| 本機材料 | 設定／腳本靜態檢查、封裝排除私密檔、備份與遷移保護測試；原功能測試不退步 | 下方紀錄已通過，原生 Linux 檢查列為待驗證 |
+| VM／網路 | Ubuntu、SSH 指紋／來源、有效 NSG、DNS、套件與權限確認 | 未執行，等 VM 資訊及授權 |
+| MySQL 遷移 | 來源保留、目標空白、筆數／摘要一致，原帳號登入及歷史正確 | 真實 MySQL 未執行 |
+| HTTPS／WebSocket | 受信憑證、80 轉 443、Secure Cookie、101、管理埠不公開 | 未實際驗收 |
+| 影音／維運 | 跨裝置／網路、邊界情境、重啟與回復有紀錄 | 未實際驗收；TURN 後續處理 |
+
+實際部署前須確認 VM 位址／SSH 使用者、可信來源 IP、主機指紋、網域／DNS、ACME email、現有服務／資料狀態及維護時段。不要傳私鑰、密碼或完整 `.env` 到聊天。本階段準備完畢即停止，等待 VM 資訊確認。
+
+### 本次本機驗證紀錄（2026/11/9）
+
+- Python 完整測試：**117 項，114 通過、0 失敗／錯誤、3 跳過**；其中部署設定 20 項（含 2 跳過）、部署備份／遷移 20 項，其餘為原功能回歸。
+- 跳過項目：真實 MySQL 引擎整合、Bash 原生語法／plan、Caddy 原生 adapt。本機未提供這些服務／工具，不能標記為通過。
+- JavaScript 原有聊天室／影音模擬回歸：**21 通過、0 失敗**；不開啟實際 Camera／Mic。
+- `pip check` 通過；沒有安裝 Gunicorn、Caddy、MySQL 或其他正式伺服器服務到本機。
+- 驗證內容包含：正式入口的 HTTPS 代理 scheme／Socket.IO Origin、單 worker 設定、預檢不連資料庫、不啟動程序、秘密不傳 Caddy、空白範本拒絕上線、ZIP 排除私密資料及解壓權限、WAL 備份、非空目標拒絕、保留 ID／雜湊／歷史 NULL、摘要差異及網路中斷處理。
+- 指南中的三段 Python 程式已通過語法解析，遠端命令尚未執行。
+- 本機原有 1 個帳號、1 筆登入工作階段、3 則訊息的全部資料列摘要與準備前一致，`.env` 位元組摘要相同，仍使用 SQLite。核對紀錄位於私有 `instance/backups/step05-data-verification.json`。
+- **尚未驗收：**Ubuntu 24.04 套件安裝、Gunicorn 真實執行、Caddy 公開憑證／101、systemd 原生服務、NSG／DNS、真實 MySQL 遷移、跨裝置／網路影音與重開機恢復。
+
+測試指令：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pip check
+```
+
+若有 Node.js：`node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs`。本次使用工具內建 Node runtime 執行，沒有安裝全機 Node.js。

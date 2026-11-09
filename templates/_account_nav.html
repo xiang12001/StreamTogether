@@ -1,0 +1,16 @@
+<nav class="account-nav" aria-label="帳號與主要頁面">
+  <a href="{{ url_for('index') }}">首頁</a>
+  <a href="{{ url_for('watch') }}">觀看直播</a>
+  {% if current_user %}
+  <a href="{{ url_for('broadcast') }}">主播頁面</a>
+  <a href="{{ url_for('chat') }}">聊天室</a>
+  <span>登入帳號：<strong>{{ current_user.username }}</strong></span>
+  <form action="{{ url_for('auth.logout') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">登出</button>
+  </form>
+  {% else %}
+  <a href="{{ url_for('auth.login', next=request.path) }}">登入</a>
+  <a href="{{ url_for('auth.register', next=request.path) }}">註冊</a>
+  {% endif %}
+</nav>

@@ -1,0 +1,261 @@
+# StreamTogether
+
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；目前準備 GitHub 私有儲存庫與三人協作。coturn、禮物及表情尚未實作。
+
+## 目前範圍與驗收狀態
+
+截至 **2026/11/10**，Step 04 已加入註冊、登入、登出、帳號權限及可切換的資料層。Step 05 的 `deploy/` 提供正式入口、Gunicorn／Caddy／systemd 範本、唯讀檢查、備份與遷移工具，以及 [部署指南](deploy/DEPLOY.md)。Windows 本機繼續使用下方的啟動方法與現有 SQLite。
+
+**使用者回報 Azure L12 目前已停止並解除配置**，此為最近一次回報狀態，本次沒有連線複核。以下雲端結果為停止前的驗收紀錄，不代表網站目前在線。既有正式 MySQL 遷移已完成，不得重跑遷移或以新庫取代舊資料。
+
+| 功能 | 狀態 |
+| --- | --- |
+| Step 01 首頁／健康檢查、Step 02 基本聊天 | 使用者已通過基本驗收 |
+| Step 03 Camera／Voice 實際影音傳輸 | 使用者確認本機與 Azure 觀眾基本影像／聲音正常 |
+| 影音邊界與權限清理 | 靜音、鏡頭開關、停重播、重連、多觀眾、登出撤銷**尚未完成人工驗收** |
+| Step 04 帳號／權限／SQLite | 已通過基本本機測試；Azure 已確認既有帳號登入狀態，完整回歸依第 5 節執行 |
+| Azure 聊天人工驗收 | 舊三則訊息顯示、雙向即時同步、重新整理後保留，使用者均回報通過 |
+| Step 05 B1～B9 | 使用者回報完成，包含 SQLite → MySQL 正式遷移及資料驗證 |
+| Step 05 B10～B11 | 截圖確認 Caddyfile 備份／原生驗證、三服務 active／enabled，管理連接埠僅監聽 loopback |
+| Step 05 B12 外部自動檢查 | 34 通過、0 失敗，包含 HTTPS、HTTP 轉址、WebSocket、訪客權限與私密路徑封鎖 |
+| 跨裝置／跨網路、TURN、NSG 複核、VM 重開機恢復 | **尚未完成本輪驗收**；TURN 尚未部署 |
+
+`/health` 只代表程式可回應，不能代表資料庫、影音或 TURN 已通過驗收。組員分工：林鼎翔負責前端與影音介面，吳建鄅負責後端／帳號／資料庫，葉典其負責部署與環境。協作方式請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 與 [CLAUDE.md](CLAUDE.md)。
+
+## 1. Windows 環境與依賴
+
+從 PowerShell 或 VS Code Terminal 執行，需 Python 3.11 以上；不必啟用虛擬環境或變更 PowerShell 執行原則。
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\user\OneDrive\桌面\streamtogether'
+python --version
+```
+
+首次使用才建立 `.venv`；已有 `.venv` 請跳過建立命令，直接安裝依賴。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+```
+
+若找不到 `python`，可試 `py -3`。這台電腦已安裝 Python 3.14.5，可用以下完整路徑建立環境：
+
+```powershell
+& 'C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe' -m venv .venv
+```
+
+SQLite、unittest 是 Python 內建模組。本機啟動不需要安裝 MySQL 伺服器、Node.js 或 npm。`PyMySQL[rsa]` 同時安裝 MySQL 安全登入方式所需的 cryptography。Socket.IO 瀏覽器端程式已放在 `static/vendor/`，不依賴外部 CDN。
+
+## 2. 環境設定與資料保護
+
+以下命令只在 `.env` 不存在時複製範本，已有 SECRET_KEY 時保留原值；不顯示密鑰。
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
+}
+.\.venv\Scripts\python.exe -c "import secrets; from dotenv import dotenv_values, set_key; dotenv_values('.env').get('SECRET_KEY') or set_key('.env', 'SECRET_KEY', secrets.token_hex(32))"
+```
+
+系統環境變數優先於專案根目錄 `.env`，不讀取父資料夾的設定。不要把 `.env` 放入 Git、截圖或報告，範本 `.env.example` 不含真實憑證。
+
+| 設定 | 用途 |
+| --- | --- |
+| `SECRET_KEY` | 必須自行設定；用於 Flask session 簽章，沒有內建預設值 |
+| `PORT`／`FLASK_DEBUG` | 預設 `5000`／`0` |
+| `DATABASE_BACKEND` | `sqlite` 或 `mysql`；本機維持 `sqlite` |
+| `SQLITE_PATH` | 預設 `instance/streamtogether.sqlite3`，相對於專案根目錄 |
+| `MYSQL_HOST`／`MYSQL_PORT` | MySQL 主機與連接埠，預設 `127.0.0.1`／`3306` |
+| `MYSQL_DATABASE`／`MYSQL_USER`／`MYSQL_PASSWORD` | MySQL 模式必須設定資料庫、專用帳號與密碼；不寫入程式碼 |
+| `SESSION_HOURS` | 登入有效期，預設 12 小時，可設 1～168 |
+| `SESSION_COOKIE_SECURE` | 本機 HTTP 設 `0`；正式 HTTPS 使用 `1` |
+| `WEBRTC_STUN_URLS` | 逗號分隔 STUN URL，預設 `stun:stun.l.google.com:19302`；空值只嘗試 host candidates |
+
+登入 Cookie 使用 HttpOnly、SameSite=Lax。註冊／登入／登出 POST 都驗證 CSRF token；登出網址的 GET 只顯示確認頁，不改變狀態。密碼使用 Werkzeug scrypt 加鹽雜湊，資料庫不保存明文密碼。資料庫只保存登入 token 的 SHA-256 摘要；HTTP 登出後撤銷該 token 並清理該次登入的聊天室／直播。Socket.IO 每次聊天或主播操作也會向資料庫驗證登入，不能沿用已登出的 session 副本。有效期到期會拒絕後續受保護操作；沒有計時器主動切斷已建立且閒置的影音連線，登出則會即時停止直播。
+
+啟動時會以只增不刪的方式建立 `users`、`auth_sessions`、`messages`，舊 `messages` 補上可為 NULL 的 `user_id`。舊訊息的 ID、暱稱、內容與時間保持原值，不自動將歷史匿名暱稱歸屬給後來註冊的同名帳號。SQLite 結構遷移使用交易；遇到不相容結構或重複資料會報錯，不刪表重建。最近 50 則只是顯示上限，較舊資料仍保留。
+
+Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 Git 忽略。資料庫備份透過 SQLite `Connection.backup()` 建立，包含已提交的 WAL 資料；請勿在服務運行時只複製 `.sqlite3` 主檔。可用下列命令再次建立備份（專案根目錄執行，不覆蓋舊備份）：
+
+```powershell
+.\.venv\Scripts\python.exe -c "from pathlib import Path; import sqlite3; from datetime import datetime; from dotenv import dotenv_values; p=Path(dotenv_values('.env').get('SQLITE_PATH') or 'instance/streamtogether.sqlite3'); d=Path('instance/backups'); d.mkdir(parents=True,exist_ok=True); target=d/('manual-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.sqlite3'); source=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True); dest=sqlite3.connect(target); source.backup(dest); dest.close(); source.close(); print(target)"
+```
+
+備份包含聊天內容與帳號雜湊，請留在本機私有位置。還原前必須停止服務，保留當下資料的另一份備份，再由組員確認要還原的版本；本次沒有執行還原或清空資料。
+
+## 3. 啟動、網址與停止
+
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+| 頁面 | 本機網址／權限 |
+| --- | --- |
+| 首頁 | <http://127.0.0.1:5000/> |
+| 註冊 | <http://127.0.0.1:5000/register> |
+| 登入／登出確認 | <http://127.0.0.1:5000/login>、<http://127.0.0.1:5000/logout> |
+| 主播 | <http://127.0.0.1:5000/broadcast>，需登入 |
+| 觀眾 | <http://127.0.0.1:5000/watch>，訪客可看，登入才能聊天 |
+| 獨立聊天室 | <http://127.0.0.1:5000/chat>，需登入 |
+| 健康檢查 | <http://127.0.0.1:5000/health> |
+| ICE 設定 | <http://127.0.0.1:5000/api/ice> |
+
+`/health` 預期回傳 `{"service":"streamtogether","status":"ok"}`。伺服器若已在執行，直接開啟網址，不要重複啟動。在啟動服務的終端機按 Ctrl+C 停止；本機不使用自動重載，修改程式後要重新啟動。
+
+固定監聽 `127.0.0.1`，請用 `python app.py` 啟動 Flask-SocketIO，勿用 `flask run`。Port 5000 若由其他服務占用，不要隨意停止未知程序；可在 `.env` 改 `PORT=5001`，重啟後使用相應網址。正式環境使用第 8 節的 Gunicorn／Caddy／systemd 架構。
+
+## 4. 帳號規則與聊天事件
+
+- 帳號為 1～30 字，只能使用 Unicode 文字／數字／底線；移除前後空白並做 NFKC 正規化。比較名稱時使用 casefold，同名、英文大小寫或全形等正規化後重複帳號會被拒絕。
+- 密碼為 8～128 字，不可全空白；註冊需再次確認。成功註冊會自動登入，不提供預設帳號或密碼。
+- `/broadcast` 網頁與 `broadcast:start/stop/media` 事件都檢查登入。訪客仍可連 `/webrtc` 當觀眾，不能透過直接送事件繞過開播限制。
+- `/chat` 網頁及 `/chat` Socket.IO namespace 需登入；訪客觀看頁只顯示登入提示，登入後重整才載入歷史／聊天。
+- 訊息顯示資料庫帳號名稱、純文字內容及時間。後端忽略客戶端傳來的 `nickname`，使用參數化 SQL；前端以 `textContent` 顯示舊暱稱與內容，避免 HTML 注入。
+- 訊息去除前後空白後為 1～200 個 Unicode 字元。Enter 送出、Shift+Enter 換行；emoji 以前後端一致的 code point 計數。
+
+| namespace | 事件 | 資料／行為 |
+| --- | --- | --- |
+| `/chat` | `chat:history` | 登入連線取得 `{messages}`，最近 50 則由舊到新 |
+| `/chat` | `chat:send` | 客戶端只送 `{content}`，資料庫 commit 後才廣播 |
+| `/chat` | `chat:message` | `{id,nickname,content,created_at}`，時間為 UTC，頁面顯示裝置時間 |
+| `/chat` | `chat:auth_required` | 登出後顯示重新登入提示並關閉該聊天室連線 |
+| `/webrtc` | `broadcast:start/stop/media` | 登入主播管理直播；登出會停止該次登入的直播 |
+| `/webrtc` | `viewer:join/retry` | 訪客也可加入；每位觀眾獨立配對 |
+| `/webrtc` | `webrtc:offer/answer/ice` | 驗證 SID、stream_id、connection_id 與方向，僅轉送對應的另一端 |
+
+同一 Chrome 一般視窗的分頁共用 Cookie，登入／登出會影響同一瀏覽器工作階段。測試不同帳號或訪客，請使用一般視窗加無痕視窗，或兩個不同 Chrome 設定檔。登出另一個獨立登入工作階段不會停止本次登入的直播。
+
+## 5. Windows 帳號與雙分頁人工驗收
+
+以下是完整的**人工回歸清單**，不是整份已通過紀錄；已知結果見文件開頭的狀態表。每次改版仍應記錄操作、預期與實際結果，不能由基本影音／聊天成功推定其他情境通過。
+
+1. 在一般 Chrome 開 `/register`，填入新帳號與兩次相同密碼。成功後導回網站並顯示登入帳號。登出，再以 `/login` 登入，應恢復登入狀態。錯誤密碼、重複帳號、空白及過短密碼應顯示錯誤；註冊失敗不應自動登入。
+2. 以無痕視窗開 `/broadcast`，應導向登入；開 `/watch` 可看直播區，但聊天區顯示登入提示、不能送訊息。
+3. 一般視窗開分頁 A `/chat`，分頁 B `/watch`。兩頁應看到原本保留的歷史訊息；從任一頁送訊息，另一頁無須重整即時收到，名稱為帳號且不可編輯。
+4. 送出 `<b>test</b>`、`<img src=x onerror="alert(1)">`，應顯示原文、不執行程式。空白及 201 字應拒絕，200 字可送出。測試文字也會存入聊天紀錄，本程式不自動清除。
+5. 重整分頁，應保留訊息。超過 50 則時，新分頁顯示最新 50 則，由舊到新；舊資料仍在 SQLite。可重啟服務後重查，資料不應消失。
+6. 一般視窗開 `/broadcast` 開播，由你授權 Camera／Mic；無痕 `/watch` 應可看見並聽見影音。若 Chrome 阻擋聲音，按「播放影像與聲音」並確認音量；使用耳機避免回授。
+7. 保持聊天室與直播開著，在同一一般視窗的另一分頁按「登出」。原聊天室應停止連線、觀眾應回到等待狀態，主播應停止並釋放 tracks。舊頁不能再次送訊息或開播，登入後請重整再用。無痕觀眾仍可觀看區域但不會取得聊天權限。
+8. 重新登入開播，另行驗收靜音／取消靜音、關閉／開啟鏡頭、停止／重開播、主播分頁關閉、觀眾離開與重新連線。這些尚未完成的實體測試請逐一紀錄，不能以自動測試結果代替。
+
+本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
+
+本機使用 `127.0.0.1` 或 `localhost`，不要直接將本機 HTTP 改成區域網路 IP 進行跨裝置驗收；跨裝置測試須使用可用的 HTTPS 部署。Azure HTTPS 已完成基本驗收，但 VM 目前已停止；TURN 尚未部署，STUN 無法保證所有網路可直連。本程式未顯示端到端延遲數字，不能把 RTT 或 getStats 當作真實影音延遲；實體碼表同框量測另行記錄。
+
+## 6. SQLite／MySQL 資料庫測試
+
+日常本機使用 `DATABASE_BACKEND=sqlite`，不需安裝 MySQL。自動測試建立隔離的暫存 SQLite，不碰你的 `instance/streamtogether.sqlite3`，涵蓋：舊四欄資料遷移、重複啟動、失敗回滾、帳號唯一性、密碼雜湊、登入撤銷、參數化 SQL、Unicode 與最近 50 則。
+
+需要另設獨立 MySQL 8 開發資料庫時，才於私有 `.env` 設定 `DATABASE_BACKEND=mysql` 與全部 `MYSQL_*`，然後重啟本機網站；不要把正式資料庫憑證用於測試。使用 PyMySQL、utf8mb4 及 `schema.mysql.sql`；資料庫須由管理者事先建立，程式只建立／補齊資料表，不建立伺服器或雲端資源。設定錯誤會報錯，不會自動改用 SQLite。
+
+**切換連線不等於搬移資料。** SQLite 與 MySQL 是各自的儲存庫；切換前須備份並規劃使用者／聊天資料的匯入與核對，不能讓缺少舊紀錄的新庫取代原資料。Azure 的 SQLite → MySQL 正式遷移已由使用者回報完成，**不得重新執行**；本機 SQLite 原檔與私有備份繼續保留。MySQL DDL 會隱式 commit，結構調整雖只增不刪，仍須事先備份並在獨立測試庫驗證。
+
+Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷移分支；本輪沒有提供獨立 MySQL 測試服務，因此該選用整合測試仍跳過。這與 Azure 正式 MySQL 曾通過連線／結構檢查及聊天人工驗收是不同證據。選用整合測試只有在 `STREAMTOGETHER_TEST_MYSQL=1` 時執行，且 `TEST_MYSQL_DATABASE` 必須以 `streamtogether_test_` 開頭。另需用環境變數設定 `TEST_MYSQL_HOST`、`TEST_MYSQL_PORT`、`TEST_MYSQL_USER`、`TEST_MYSQL_PASSWORD`；不要把密碼直接寫進報告或 shell 歷史。此測試會在獨立測試庫新增並保留測試紀錄，不刪表。
+
+## 7. 自動測試與紀錄
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pip check
+```
+
+若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
+
+```powershell
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs
+```
+
+前端測試使用假的 Socket／RTCPeerConnection／裝置，不會要求真實鏡頭或麥克風。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過。
+
+GitHub 匯入前本機驗證（2026/11/10）：
+
+- Python unittest：共 **120 項，117 通過、0 失敗／錯誤、3 跳過**。跳過項目為選用真實 MySQL、Bash 與 Caddy 原生檢查；不連正式資料庫。
+- JavaScript node:test：**21 通過、0 失敗**；使用工具內建 Node runtime，測試不開啟實體鏡頭或麥克風。
+- `pip check` 通過：`No broken requirements found.`
+- Azure 停機前 B12 外部檢查：**34 通過、0 失敗**。本機私有紀錄為 `instance/deployment-checks/l12-b12-20261110-4497880897c2.json`，不提交 Git；不能據此推定完整影音邊界測試或重開機恢復通過。
+
+Step 04 驗證紀錄（2026/11/9）：
+
+- Python unittest：共 77 項，**76 通過、0 失敗／錯誤、1 跳過**。跳過的是真實 MySQL 整合；涵蓋帳號 15 項、帳號整合 8 項、資料層 20 項（含跳過）、聊天 12 項、骨架 5 項、WebRTC signaling 17 項。
+- JavaScript node:test：**21 通過、0 失敗**（PeerSession 9、影音頁控制器 6、帳號聊天室前端 6）；透過工具內建 Node runtime 執行，沒有安裝全機 Node.js。
+- `pip check`：`No broken requirements found.`
+- 本機 HTTP：首頁、帳號頁、觀眾頁、health、ICE、主要靜態檔正常；訪客 `/broadcast`、`/chat` 回 302 導向登入。
+- 實際 Socket.IO HTTP polling 連線：訪客可加入觀眾、不能開播、不能連入聊天室。這是傳輸／權限檢查，不是影音裝置驗收。
+- 原 SQLite 遷移前後均為 3 則訊息，四個既有欄位的 SHA-256 摘要一致，`integrity_check` 正常，沒有建立測試帳號或寫入測試訊息到本機資料庫。核對記錄在 `instance/backups/step04-migration-verification.json`。
+- 初次測試發現測試程式未關閉 SQLite 連線，造成 Windows 暫存檔清理錯誤；已修正並完整重跑，以上為修正後結果。
+- **當時仍待人工驗收：**新版帳號／聊天室／影音回歸；Step 03 靜音、關鏡頭、斷線重連；真實 MySQL 服務及跨網路測試。後續已確認項目以文件開頭的最新狀態表為準。
+
+歷史紀錄：Step 02 Python 16 項通過；Step 03 Python 33 項與 JavaScript 15 項通過，0 失敗。這些是當時程式版本的自動測試，不是目前版本的人工驗收。
+
+## 8. Step 05 部署材料與已完成紀錄
+
+完整遠端操作步驟、NSG 規則、資料遷移、更新與回滾請閱讀 [deploy/DEPLOY.md](deploy/DEPLOY.md) 與 [L12 清單](deploy/L12-CHECKLIST.md)。L12 已完成 B1～B11 及 B12 基本驗收，VM 現已由使用者停止並解除配置。這些文件保留原始新機流程供參考，**不得對既有 VM 重跑安裝、遷移或覆寫設定**；重新啟動、更新、回滾及未完成驗收須另確認範圍。
+
+正式服務架構為 Caddy（TCP 80／443）→ Gunicorn（1 worker、100 threads，`127.0.0.1:5000`）→ Flask-SocketIO → 同機 loopback MySQL。正式入口為 `deploy.wsgi:create_application()`，包含單一代理的 HTTPS scheme 處理。Gunicorn 是 Ubuntu 專用依賴，不安裝到目前 Windows 環境，不使用 Werkzeug 開發伺服器上線。
+
+本機可安全執行的準備命令：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m deploy.check_config --env-file deploy/.env.example --json
+.\.venv\Scripts\python.exe -m deploy.migrate_sqlite_to_mysql --source instance/streamtogether.sqlite3
+.\.venv\Scripts\python.exe -m deploy.package_release --output instance/backups/step05-release.zip
+```
+
+空白環境範本的檢查應回傳失敗，指出尚未填寫的網域、密鑰與資料庫密碼；這是預期的安全拒絕，不是上線成功。資料遷移工具沒有 `--apply` 時只讀取來源與列出筆數／摘要，不連線 MySQL。封裝工具使用固定清單，只包含程式及空白範本，不包含 `.env`、SQLite、備份、虛擬環境或 PDF；已有輸出會拒絕覆寫。
+
+`setup.sh` 預設 `--plan`；`--apply` 是已確認新機的初始化工具，以 root 在 `/opt/streamtogether` 執行，只準備 Python／依賴及目錄，並非既有 L12 的更新命令。MySQL、Caddy 套件安裝和服務啟動由指南分開列出。NSG 原始規劃僅公開 TCP 80／443，SSH 限管理者 IP；MySQL、Gunicorn、Caddy 管理介面不公開。有效 NSG 尚待本輪另行複核。TURN 設定僅預留，不能將 HTTPS 通過當作跨網路影音已通過。
+
+Step 05 準備階段歷史結果：Python **114 通過、0 失敗／錯誤、3 跳過**（共 117 項），JavaScript **21 通過、0 失敗**，`pip check` 通過。當時跳過項目是真實 MySQL、Bash、Caddy 原生檢查；後續 Caddy／systemd 實機及基本影音／聊天驗收見文件開頭，最新本機測試見第 7 節。
+
+## 9. Git 保護與主要檔案
+
+`.gitignore` 排除 `.env` 及其他私有環境檔、`.venv`、`instance/`、SQLite 主檔與 WAL／SHM／journal、資料備份、日誌及快取；只允許 `.env.example`。提交前必須確認沒有忽略檔已被追蹤：
+
+```powershell
+git check-ignore -v .env .env.local .venv/Scripts/python.exe instance/streamtogether.sqlite3 instance/streamtogether.sqlite3-wal instance/streamtogether.sqlite3-shm instance/backups/example.sqlite3 sample.db
+git status --short --untracked-files=all
+git ls-files --cached --ignored --exclude-standard
+```
+
+第一個命令應列出忽略規則，最後一個應沒有輸出；`git status` 不應列出真實密鑰、資料庫或虛擬環境。`.gitignore` 不能移除已在歷史裡的憑證，若查出歷史含機密，停止發布，先規劃憑證撤銷／輪替及歷史處理，不刪除本機資料，也不自行改寫歷史。組員新機請安裝 [Git for Windows](https://git-scm.com/install/windows)；本機檢查工具若位於被忽略的 `instance/tools/`，不隨專案提交，其他組員不應依賴該路徑。
+
+本次目標是建立名為 `StreamTogether` 的 **Private Repository**。安全檢查與本機 commit 可先準備；**Push 前必須先列出提交檔案及安全檢查結果，取得使用者確認**。不使用 force push，不在 Git remote URL、命令或文件放入存取權杖。GitHub 登入與授權透過官方登入流程完成，不提供密碼或權杖給 AI。
+
+```text
+streamtogether/
+├── app.py                       Flask 工廠、設定、頁面、ICE、health
+├── auth.py                      註冊／登入／登出、CSRF、session 權限
+├── database.py                  SQLite／MySQL 資料層與非破壞性遷移
+├── chat.py                      登入聊天室、輸入驗證與即時事件
+├── webrtc.py                    主播權限、逐觀眾 signaling、登出清理
+├── schema.sql                   SQLite users／auth_sessions／messages
+├── schema.mysql.sql             MySQL 對應結構
+├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
+├── static/css/                  style、chat、media、auth
+├── static/js/                   app、chat、broadcast、watch、webrtc-common
+├── static/vendor/               Socket.IO 固定版本、授權及來源
+├── tests/                       帳號、資料、聊天、影音、首頁與 JS 模擬測試
+├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南
+├── deploy/                      正式入口、設定範本、檢查／備份／封裝／遷移工具
+├── requirements.txt
+├── .env.example
+├── .gitignore
+├── AGENTS.md
+├── CLAUDE.md                     Claude 協作入口與驗收界線
+├── CONTRIBUTING.md              三人分支、PR 與安全協作流程
+└── README.md
+```
+
+`.env`、`.venv/`、`instance/`、`logs/` 與快取只存在本機，不列入版本控制。
+
+## 官方參考
+
+- [Flask session](https://flask.palletsprojects.com/en/stable/quickstart/#sessions)
+- [Werkzeug 密碼雜湊](https://werkzeug.palletsprojects.com/en/stable/utils/#module-werkzeug.security)
+- [Flask-SocketIO 的 session 副本行為](https://flask-socketio.readthedocs.io/en/latest/implementation_notes.html)
+- [PyMySQL 連線設定](https://pymysql.readthedocs.io/en/latest/modules/connections.html)
+- [SQLite 一致性備份介面](https://www.sqlite.org/backup.html)
+- [getUserMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
+- [MediaStreamTrack.enabled](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/enabled)

@@ -1,0 +1,65 @@
+"""骨架整合測試，使用暫存 SQLite，不需鏡頭、MySQL 服務或 Azure。"""
+
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app import create_app, socketio
+
+
+class ScaffoldTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.database_path = str(Path(directory.name) / "scaffold.sqlite3")
+        # 虛構測試設定，不是可供正式使用的憑證。
+        self.app = create_app({
+            "TESTING": True, "SECRET_KEY": "test-only-dummy-key",
+            "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": self.database_path,
+        })
+        self.client = self.app.test_client()
+
+    def test_home_and_static_assets_are_served(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("StreamTogether", response.get_data(as_text=True))
+        for path in ("/static/css/style.css", "/static/css/auth.css", "/static/js/app.js"):
+            with self.subTest(path=path):
+                asset = self.client.get(path)
+                self.addCleanup(asset.close)
+                self.assertEqual(asset.status_code, 200)
+                self.assertTrue(asset.data)
+
+    def test_health_check_is_public_and_contains_no_configuration(self):
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"status": "ok", "service": "streamtogether"})
+
+    def test_socketio_accepts_a_basic_connection(self):
+        client = socketio.test_client(self.app, flask_test_client=self.client)
+        try:
+            self.assertTrue(client.is_connected())
+        finally:
+            if client.is_connected():
+                client.disconnect()
+
+    def test_missing_or_blank_secret_prevents_startup(self):
+        for value in (None, "", "   "):
+            with self.subTest(value=value):
+                with patch("app.dotenv_values", return_value={"SECRET_KEY": value}):
+                    with patch.dict(os.environ, {}, clear=True):
+                        with self.assertRaisesRegex(RuntimeError, "SECRET_KEY"):
+                            create_app()
+
+    def test_environment_overrides_dotenv_without_mutating_it(self):
+        with patch("app.dotenv_values", return_value={"SECRET_KEY": "file-dummy-key"}):
+            with patch.dict(os.environ, {"SECRET_KEY": "env-dummy-key"}, clear=True):
+                configured_app = create_app({"TESTING": True, "SQLITE_PATH": self.database_path})
+                self.assertEqual(configured_app.config["SECRET_KEY"], "env-dummy-key")
+                self.assertNotIn("DATABASE_BACKEND", os.environ)
+
+
+if __name__ == "__main__":
+    unittest.main()

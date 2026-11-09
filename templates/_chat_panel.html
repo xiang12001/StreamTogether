@@ -1,0 +1,29 @@
+{# 訪客可以觀看直播；只有登入帳號會建立聊天室連線。 #}
+{% if current_user %}
+<p id="connection-status" class="connection-status" role="status">正在連線…</p>
+<section class="conversation" aria-label="聊天紀錄">
+  <p class="history-note">進入時載入最近 50 則訊息，時間依這台裝置顯示。</p>
+  <p id="empty-chat" class="empty-chat">正在載入聊天紀錄…</p>
+  <ol id="messages" role="log" aria-label="即時訊息" aria-live="polite" aria-relevant="additions"></ol>
+</section>
+<form id="chat-form">
+  <p class="chat-account">發言帳號：<strong>{{ current_user.username }}</strong></p>
+  <label for="content">訊息</label>
+  <textarea id="content" name="content" rows="3" required placeholder="想說些什麼？" aria-describedby="message-help character-count"></textarea>
+  <div class="composer-footer">
+    <p id="message-help">Enter 送出，Shift + Enter 換行</p>
+    <output id="character-count" for="content">0 / 200 字</output>
+  </div>
+  <p id="chat-error" class="chat-error" role="alert"></p>
+  <p id="chat-login-prompt" class="chat-login-prompt" hidden>
+    <a href="{{ url_for('auth.login', next=request.path) }}">重新登入聊天室</a>，登入後重新整理此頁；未送出的文字會保留至離開頁面為止。
+  </p>
+  <button id="send-button" type="submit" disabled>送出訊息</button>
+</form>
+<noscript>請啟用 JavaScript，才能使用即時聊天室。</noscript>
+{% else %}
+<div class="chat-guest-prompt">
+  <p>訪客可以觀看直播。登入後即可查看最近 50 則聊天紀錄，並以帳號名稱發言。</p>
+  <p><a href="{{ url_for('auth.login', next=request.path) }}">登入聊天</a> · <a href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a></p>
+</div>
+{% endif %}

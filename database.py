@@ -1,0 +1,360 @@
+"""SQLite／MySQL 的共用帳號、登入工作階段與聊天儲存介面。"""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+import time
+
+import pymysql
+
+
+HISTORY_LIMIT = 50
+
+
+class StorageError(RuntimeError):
+    """對外只回傳不含連線憑證的儲存錯誤。"""
+
+
+class DuplicateUsername(ValueError):
+    """帳號正規化後與既有使用者重複。"""
+
+
+def _timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _statements(path):
+    """逐句執行，避免 executescript 在 SQLite 遷移途中自行 commit。"""
+    statement = ""
+    for line in Path(path).read_text(encoding="utf-8").splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            yield statement
+            statement = ""
+    if statement.strip() and not all(
+        not line.strip() or line.lstrip().startswith("--") for line in statement.splitlines()
+    ):
+        raise StorageError("資料庫結構檔案包含不完整的 SQL。")
+
+
+class DatabaseStore:
+    """每次操作獨立連線，不在 Flask 執行緒間共用連線。"""
+
+    placeholder = "?"
+    errors = (sqlite3.Error,)
+
+    def _sql(self, statement):
+        return statement.replace("?", self.placeholder)
+
+    @contextmanager
+    def _connection(self, write=False):
+        connection = self.connect()
+        try:
+            if write:
+                self._begin(connection)
+            yield connection
+            if write:
+                connection.commit()
+        except self.errors:
+            if write:
+                connection.rollback()
+            # 不讓驅動程式的錯誤訊息／例外鏈洩漏主機、帳密或 SQL 參數。
+            raise StorageError("資料庫操作失敗，請檢查本機資料庫設定。") from None
+        except BaseException:
+            if write:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    @contextmanager
+    def _cursor(self, connection):
+        cursor = connection.cursor()
+        try:
+            yield cursor
+        finally:
+            cursor.close()
+
+    def _execute(self, cursor, statement, parameters=()):
+        return cursor.execute(self._sql(statement), parameters)
+
+    def create_user(self, username, username_key, password_hash):
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            try:
+                self._execute(
+                    cursor,
+                    "INSERT INTO users (username, username_key, password_hash, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (username, username_key, password_hash, _timestamp()),
+                )
+            except self.errors as error:
+                if self._is_duplicate(error):
+                    raise DuplicateUsername("此帳號名稱已被使用。") from None
+                raise
+            return {"id": cursor.lastrowid, "username": username}
+
+    def find_user_by_key(self, username_key):
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor, "SELECT id, username, password_hash FROM users WHERE username_key = ?",
+                (username_key,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row is not None else None
+
+    def create_login_session(self, user_id, token_hash, expires_at):
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "INSERT INTO auth_sessions (token_hash, user_id, expires_at, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (token_hash, user_id, int(expires_at), _timestamp()),
+            )
+
+    def resolve_login_session(self, token_hash, now=None):
+        if not token_hash:
+            return None
+        now = int(time.time()) if now is None else int(now)
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "SELECT u.id, u.username FROM auth_sessions AS s "
+                "JOIN users AS u ON u.id = s.user_id "
+                "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
+                (token_hash, now),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row is not None else None
+
+    def revoke_login_session(self, token_hash):
+        if not token_hash:
+            return
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "UPDATE auth_sessions SET revoked_at = ? "
+                "WHERE token_hash = ? AND revoked_at IS NULL",
+                (int(time.time()), token_hash),
+            )
+
+    def recent_messages(self):
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "SELECT id, nickname, content, created_at FROM messages "
+                "ORDER BY id DESC LIMIT ?",
+                (HISTORY_LIMIT,),
+            )
+            rows = cursor.fetchall()
+            return [dict(row) for row in reversed(rows)]
+
+    def save_message(self, token_hash, content):
+        """以資料庫驗證有效登入，再原子寫入帳號名稱，避免登出後沿用舊 socket。"""
+        if not token_hash:
+            return None
+        created_at = _timestamp()
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "INSERT INTO messages (user_id, nickname, content, created_at) "
+                "SELECT u.id, u.username, ?, ? FROM auth_sessions AS s "
+                "JOIN users AS u ON u.id = s.user_id "
+                "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
+                (content, created_at, token_hash, int(time.time())),
+            )
+            if cursor.rowcount == 0:
+                return None
+            message_id = cursor.lastrowid
+            self._execute(
+                cursor,
+                "SELECT id, nickname, content, created_at FROM messages WHERE id = ?",
+                (message_id,),
+            )
+            return dict(cursor.fetchone())
+
+
+_REQUIRED_COLUMNS = {
+    "users": {"id", "username", "username_key", "password_hash", "created_at"},
+    "auth_sessions": {"token_hash", "user_id", "expires_at", "revoked_at", "created_at"},
+    "messages": {"id", "nickname", "content", "created_at"},
+}
+
+
+class SQLiteStore(DatabaseStore):
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def connect(self):
+        try:
+            connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            return connection
+        except sqlite3.Error:
+            raise StorageError("無法連線 SQLite，請檢查資料庫路徑與權限。") from None
+
+    def _begin(self, connection):
+        # 與登出／新增訊息使用同一寫入鎖，避免驗證與儲存間的競態。
+        connection.execute("BEGIN IMMEDIATE")
+
+    def _is_duplicate(self, error):
+        return isinstance(error, sqlite3.IntegrityError) and getattr(
+            error, "sqlite_errorcode", None
+        ) == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+
+    def initialize(self, schema_path):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            raise StorageError("無法建立 SQLite 所在資料夾。") from None
+        with self._connection() as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+        with self._connection(write=True) as connection:
+            tables = {
+                row["name"] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            columns = {}
+            # 表名只來自固定常數；不把使用者輸入插入 SQL。
+            for table, required in _REQUIRED_COLUMNS.items():
+                if table not in tables:
+                    continue
+                columns[table] = {
+                    row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
+                }
+                if not required.issubset(columns[table]):
+                    raise StorageError(f"既有 {table} 資料表結構不相容；未清除或重建資料。")
+            for statement in _statements(schema_path):
+                connection.execute(statement)
+            # 既有表若缺少唯一限制，只補索引；重複舊資料會讓整筆遷移回滾，絕不刪資料。
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_key ON users(username_key)"
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sessions_token_hash "
+                "ON auth_sessions(token_hash)"
+            )
+            if "messages" in tables and "user_id" not in columns["messages"]:
+                # 歷史匿名名稱不會自動配給後來註冊的同名帳號。
+                connection.execute(
+                    "ALTER TABLE messages ADD COLUMN user_id INTEGER REFERENCES users(id)"
+                )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id)"
+            )
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise StorageError("既有資料包含無效帳號關聯；未刪除資料，請先人工檢查。")
+
+
+class MySQLStore(DatabaseStore):
+    placeholder = "%s"
+    errors = (pymysql.MySQLError,)
+
+    def __init__(self, config):
+        user = str(config.get("MYSQL_USER", "")).strip()
+        password = config.get("MYSQL_PASSWORD", "")
+        database = str(config.get("MYSQL_DATABASE", "")).strip()
+        if not user or not isinstance(password, str) or not password or not database:
+            raise StorageError("MySQL 需要設定 MYSQL_USER、MYSQL_PASSWORD 與 MYSQL_DATABASE。")
+        try:
+            port = int(config.get("MYSQL_PORT", 3306))
+        except (TypeError, ValueError):
+            raise StorageError("MYSQL_PORT 必須是有效連接埠。") from None
+        if not 1 <= port <= 65535:
+            raise StorageError("MYSQL_PORT 必須介於 1 至 65535。")
+        self.options = {
+            "host": str(config.get("MYSQL_HOST", "127.0.0.1")),
+            "port": port,
+            "user": user,
+            "password": password,
+            "database": database,
+            "charset": "utf8mb4",
+            "cursorclass": pymysql.cursors.DictCursor,
+            "autocommit": False,
+            "connect_timeout": 5,
+            "read_timeout": 10,
+            "write_timeout": 10,
+        }
+
+    def connect(self):
+        try:
+            return pymysql.connect(**self.options)
+        except pymysql.MySQLError:
+            raise StorageError("無法連線 MySQL，請檢查環境設定與資料庫服務。") from None
+
+    def _begin(self, connection):
+        connection.begin()
+
+    def _is_duplicate(self, error):
+        return isinstance(error, pymysql.IntegrityError) and error.args[0] == 1062
+
+    def initialize(self, schema_path):
+        # MySQL DDL 會隱式 commit，先驗證全部已存在的表，才進行只增不刪的 DDL。
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name "
+                "FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ?",
+                (self.options["database"],),
+            )
+            columns = {}
+            for row in cursor.fetchall():
+                columns.setdefault(row["table_name"], set()).add(row["column_name"])
+            for table, required in _REQUIRED_COLUMNS.items():
+                if table in columns and not required.issubset(columns[table]):
+                    raise StorageError(f"既有 {table} 資料表結構不相容；未清除或重建資料。")
+            for statement in _statements(schema_path):
+                cursor.execute(statement)
+            for table, column in (("users", "username_key"), ("auth_sessions", "token_hash")):
+                if table not in columns:
+                    continue
+                self._execute(
+                    cursor,
+                    "SELECT INDEX_NAME AS index_name, COLUMN_NAME AS column_name, "
+                    "SEQ_IN_INDEX AS sequence_number FROM INFORMATION_SCHEMA.STATISTICS "
+                    "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 "
+                    "ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+                    (self.options["database"], table),
+                )
+                indexes = {}
+                for row in cursor.fetchall():
+                    indexes.setdefault(row["index_name"], []).append(row["column_name"])
+                if [column] not in indexes.values():
+                    # 表名、欄名與索引名均來自上述固定常數。
+                    cursor.execute(
+                        f"ALTER TABLE {table} ADD UNIQUE INDEX idx_{table}_{column} ({column})"
+                    )
+            if "messages" in columns and "user_id" not in columns["messages"]:
+                cursor.execute(
+                    "ALTER TABLE messages ADD COLUMN user_id BIGINT UNSIGNED NULL, "
+                    "ADD INDEX idx_messages_user_id (user_id), "
+                    "ADD CONSTRAINT fk_messages_user FOREIGN KEY (user_id) REFERENCES users(id)"
+                )
+            connection.commit()
+
+
+def create_store(config, base_dir):
+    """只連線明確指定的後端；設定錯誤不會偷偷切回另一個資料庫。"""
+    base_dir = Path(base_dir)
+    backend = str(config.get("DATABASE_BACKEND", "sqlite")).strip().lower()
+    if backend == "sqlite":
+        setting = config.get("SQLITE_PATH", "instance/streamtogether.sqlite3")
+        if not setting or str(setting) == ":memory:":
+            raise StorageError("SQLITE_PATH 必須指向可持久保存的資料庫檔案。")
+        path = Path(setting)
+        if not path.is_absolute():
+            path = base_dir / path
+        store = SQLiteStore(path)
+        schema_path = base_dir / "schema.sql"
+    elif backend == "mysql":
+        store = MySQLStore(config)
+        schema_path = base_dir / "schema.mysql.sql"
+    else:
+        raise StorageError("DATABASE_BACKEND 只支援 sqlite 或 mysql。")
+    try:
+        store.initialize(schema_path)
+    except OSError:
+        raise StorageError("無法讀取資料庫結構檔案，請檢查專案是否完整。") from None
+    return store

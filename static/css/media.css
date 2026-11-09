@@ -1,0 +1,156 @@
+/* 影音頁樣式限定於 live-page，保留獨立聊天室原本的版面。 */
+.live-page {
+  max-width: 76rem;
+}
+
+.live-page .live-header,
+.live-page .panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.live-page .live-header {
+  margin-bottom: 1.5rem;
+}
+
+.live-page h1 {
+  margin: 0.25rem 0 0;
+}
+
+.live-page h2 {
+  margin: 0 0 0.85rem;
+  font-size: 1.2rem;
+}
+
+.live-page .eyebrow,
+.live-page .panel-heading p {
+  margin: 0;
+}
+
+.live-page .live-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.1rem;
+}
+
+.live-page .watch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(18rem, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.live-page .video-panel,
+.live-page .watch-chat {
+  min-width: 0;
+}
+
+.live-page video {
+  display: block;
+  width: 100%;
+  max-height: 68vh;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.75rem;
+  background: #14242d;
+  object-fit: contain;
+}
+
+.live-page .media-status {
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.5rem;
+  background: #edf4f6;
+}
+
+.live-page .media-note {
+  color: #526c79;
+  font-size: 0.9rem;
+}
+
+.live-page .media-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.live-page button {
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0.5rem;
+  padding: 0.75rem 1.1rem;
+  color: #fff;
+  background: #086b7c;
+  font: inherit;
+  cursor: pointer;
+}
+
+.live-page button.secondary-button {
+  color: #163e4b;
+  background: #e5eef1;
+}
+
+.live-page button:disabled {
+  color: #fff;
+  background: #859aa3;
+  cursor: not-allowed;
+}
+
+.live-page button:focus-visible,
+.live-page a:focus-visible {
+  outline: 3px solid #55a8ba;
+  outline-offset: 3px;
+}
+
+.live-page button[hidden] {
+  display: none;
+}
+
+.live-page .media-error {
+  min-height: 1.5em;
+  color: #a32e2e;
+}
+
+.live-page .media-guidance {
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border-left: 3px solid #55a8ba;
+  background: #f4f7f8;
+}
+
+.live-page .media-guidance p:last-child {
+  margin-bottom: 0;
+}
+
+.live-page .watch-chat .connection-status {
+  margin-top: 0;
+}
+
+.live-page .watch-chat .conversation {
+  height: clamp(13rem, 33vh, 23rem);
+}
+
+@media (max-width: 62rem) {
+  .live-page .watch-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 38rem) {
+  .live-page {
+    padding: 1rem;
+  }
+
+  .live-page .live-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .live-page .media-controls {
+    flex-direction: column;
+  }
+
+  .live-page button {
+    width: 100%;
+  }
+}

@@ -1,0 +1,157 @@
+"""唯讀檢查正式環境設定；不建立 Flask、不連線資料庫或開啟連接埠。"""
+
+import argparse
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from dotenv import dotenv_values
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_settings(env_file=None, environ=None):
+    settings = {}
+    if env_file is not None:
+        path = Path(env_file)
+        if not path.is_file():
+            raise ValueError("找不到環境設定檔。")
+        settings.update(dotenv_values(path, interpolate=False))
+    settings.update(os.environ if environ is None else environ)
+    return settings
+
+
+def valid_domain(value):
+    if not isinstance(value, str) or len(value) > 253 or value != value.strip():
+        return False
+    if value.endswith((".example", ".test", ".invalid", ".localhost")) or value in ("localhost", "example.com"):
+        return False
+    # 使用 DNS hostname，排除 scheme、port、path、萬用字元及 Caddyfile token 注入。
+    labels = value.split(".")
+    return len(labels) >= 2 and not all(label.isdigit() for label in labels) and all(
+        re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+        for label in labels
+    )
+
+
+def valid_email(value):
+    return isinstance(value, str) and re.fullmatch(
+        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}", value
+    ) is not None
+
+
+def validate_settings(settings):
+    errors = []
+    if not valid_domain(settings.get("APP_DOMAIN")):
+        errors.append("APP_DOMAIN：需填入已確認的公網 DNS 網域，不含協定、連接埠或路徑。")
+    email = settings.get("ACME_EMAIL", "")
+    if not valid_email(email):
+        errors.append("ACME_EMAIL：需填入可收信的憑證聯絡信箱。")
+    secret = settings.get("SECRET_KEY", "")
+    if not isinstance(secret, str) or len(secret) < 32 or not secret.strip() or secret.lower().startswith(("change", "replace", "example")):
+        errors.append("SECRET_KEY：需使用至少 32 字元的獨立隨機密鑰。")
+    if str(settings.get("FLASK_DEBUG", "0")) != "0":
+        errors.append("FLASK_DEBUG：正式環境必須為 0。")
+    if str(settings.get("SESSION_COOKIE_SECURE", "0")) != "1":
+        errors.append("SESSION_COOKIE_SECURE：HTTPS 正式環境必須為 1。")
+    if str(settings.get("DATABASE_BACKEND", "")).lower() != "mysql":
+        errors.append("DATABASE_BACKEND：此正式部署範本使用 mysql，本機 SQLite 設定不需更改。")
+    if settings.get("MYSQL_HOST") != "127.0.0.1":
+        errors.append("MYSQL_HOST：此單機範本只允許 127.0.0.1，不對外連線 MySQL。")
+    if str(settings.get("MYSQL_PORT", "3306")) != "3306":
+        errors.append("MYSQL_PORT：此部署範本預期 3306。")
+    for name, limit in (("MYSQL_DATABASE", 64), ("MYSQL_USER", 32)):
+        value = settings.get(name, "")
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0," + str(limit - 1) + r"}", value):
+            errors.append(name + "：需使用英文字母開頭的文字、數字與底線。")
+    mysql_user = settings.get("MYSQL_USER")
+    if isinstance(mysql_user, str) and mysql_user.lower() in ("root", "mysql", "admin"):
+        errors.append("MYSQL_USER：不可使用管理員帳號。")
+    password = settings.get("MYSQL_PASSWORD", "")
+    if not isinstance(password, str) or len(password) < 16 or not password.strip() or password.lower().startswith(("change", "replace", "example")):
+        errors.append("MYSQL_PASSWORD：需使用至少 16 字元的獨立密碼。")
+    try:
+        if not 1 <= int(settings.get("SESSION_HOURS", "12")) <= 168:
+            raise ValueError
+    except (TypeError, ValueError):
+        errors.append("SESSION_HOURS：必須介於 1 至 168。")
+    if str(settings.get("PORT", "5000")) != "5000":
+        errors.append("PORT：Gunicorn 與 Caddy 範本固定使用本機 5000。")
+    if str(settings.get("TURN_ENABLED", "0")) != "0" or settings.get("TURN_SHARED_SECRET") or settings.get("TURN_URLS"):
+        errors.append("TURN：本階段尚未整合 coturn，TURN_ENABLED 應為 0，金鑰保持空白。")
+    for name in ("SECRET_KEY", "MYSQL_PASSWORD", "APP_DOMAIN", "ACME_EMAIL"):
+        value = settings.get(name)
+        if isinstance(value, str) and any(ord(char) < 32 or ord(char) == 127 for char in value):
+            errors.append(name + "：不可包含控制字元。")
+    return errors
+
+
+def validate_templates(root=PROJECT_ROOT):
+    root = Path(root)
+    errors = []
+    try:
+        config_path = root / "deploy" / "gunicorn.conf.py"
+        tree = ast.parse(config_path.read_text(encoding="utf-8"))
+        values = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    values[node.targets[0].id] = ast.literal_eval(node.value)
+                except (ValueError, TypeError):
+                    pass
+        expected = {"workers": 1, "worker_class": "gthread", "threads": 100,
+                    "bind": "127.0.0.1:5000", "preload_app": False,
+                    "wsgi_app": "deploy.wsgi:create_application()"}
+        for key, expected_value in expected.items():
+            if values.get(key) != expected_value:
+                errors.append("Gunicorn 設定不符合單一 worker／loopback 部署：" + key)
+        caddy = (root / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+        if "{$APP_DOMAIN}" not in caddy or "127.0.0.1:5000" not in caddy or "reverse_proxy" not in caddy:
+            errors.append("Caddyfile 缺少網域或 loopback 反向代理。")
+        if re.search(r"(?m)^\s*(?:auto_https\s+off|tls\s+internal|http://)", caddy):
+            errors.append("Caddyfile 不得停用公網 HTTPS。")
+        unit = (root / "deploy" / "streamtogether.service").read_text(encoding="utf-8")
+        for setting in ("User=streamtogether", "Group=streamtogether", "EnvironmentFile=/etc/streamtogether/streamtogether.env",
+                        "WorkingDirectory=/opt/streamtogether", "Restart=on-failure", "NoNewPrivileges=true"):
+            if setting not in unit:
+                errors.append("systemd 缺少必要設定：" + setting)
+        if "allow_unsafe_werkzeug" in unit or "python app.py" in unit or "--preload" in unit:
+            errors.append("正式服務不可使用開發伺服器或 preload。")
+        for path in (root / "deploy").rglob("*.sh"):
+            raw = path.read_bytes()
+            if raw.startswith(b"\xef\xbb\xbf") or b"\r" in raw or not raw.startswith(b"#!/usr/bin/env bash\n"):
+                errors.append("Bash 腳本必須使用 LF、UTF-8 無 BOM 與正確 shebang。")
+    except (OSError, SyntaxError, UnicodeError):
+        errors.append("無法讀取或解析部署範本。")
+    return errors
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--env-file", required=True)
+    parser.add_argument("--json", action="store_true", help="只輸出不含設定值的 JSON 結果")
+    args = parser.parse_args(argv)
+    try:
+        settings = load_settings(args.env_file)
+        errors = validate_settings(settings) + validate_templates()
+        if os.name == "posix" and stat.S_IMODE(Path(args.env_file).stat().st_mode) & 0o007:
+            errors.append("環境設定檔不可讓其他使用者讀寫，建議 root:streamtogether 0640。")
+    except (OSError, ValueError):
+        errors = ["無法讀取環境設定檔；未顯示其內容。"]
+    result = {"ok": not errors, "errors": errors, "database_connected": False, "services_started": False}
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    elif errors:
+        for error in errors:
+            print("[FAIL] " + error)
+    else:
+        print("[PASS] 部署設定與範本靜態檢查通過；未連線資料庫、未啟動服務。")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

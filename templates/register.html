@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>註冊 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+  </head>
+  <body>
+    <main class="auth-page">
+      {% include '_account_nav.html' %}
+      <p class="eyebrow">StreamTogether</p>
+      <h1>註冊帳號</h1>
+      <p>註冊後即可在聊天室發言，或進入主播頁面開始直播。</p>
+      {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+      <form class="auth-form" action="{{ url_for('auth.register') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ next_destination }}">
+        <label for="username">帳號名稱</label>
+        <input id="username" name="username" type="text" value="{{ username }}" maxlength="30" autocomplete="username" aria-describedby="username-help" required>
+        <p id="username-help" class="auth-help">1～30 字，限文字、數字或底線。英文字母不分大小寫，全形字會正規化；聊天室顯示此名稱。</p>
+        <label for="password">密碼</label>
+        <input id="password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-help" required>
+        <p id="password-help" class="auth-help">8～128 字，不可全部為空白。請勿與其他網站共用密碼。</p>
+        <label for="password-confirm">再次輸入密碼</label>
+        <input id="password-confirm" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+        <button type="submit">註冊並登入</button>
+      </form>
+      <p>已有帳號？<a href="{{ url_for('auth.login', next=next_destination) }}">前往登入</a></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>開始直播 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
+    <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
+    <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
+  </head>
+  <body>
+    <main class="live-page">
+      {% include '_account_nav.html' %}
+      <header class="live-header">
+        <div>
+          <p class="eyebrow">StreamTogether · 主播頁面</p>
+          <h1>開始你的直播</h1>
+        </div>
+        <nav class="live-nav" aria-label="網站導覽">
+          <a href="{{ url_for('index') }}">首頁</a>
+          <a href="{{ url_for('watch') }}">觀看直播</a>
+          <a href="{{ url_for('chat') }}">聊天室</a>
+        </nav>
+      </header>
+      <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
+      <section class="video-panel" aria-labelledby="preview-heading">
+        <div class="panel-heading">
+          <h2 id="preview-heading">本機預覽</h2>
+          <p>觀眾影音連線：<span id="broadcast-viewers">0</span></p>
+        </div>
+        <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
+        <p class="media-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
+        <div class="media-controls" aria-label="直播控制">
+          <button id="start-broadcast" type="button">開始直播</button>
+          <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
+          <button id="toggle-camera" class="secondary-button" type="button" disabled>關閉攝影機</button>
+          <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
+        </div>
+        <p id="broadcast-error" class="media-error" role="alert"></p>
+      </section>
+      <aside class="media-guidance" aria-label="本機測試提示">
+        <h2>本機測試</h2>
+        <p>請從 http://127.0.0.1:5000 或 localhost 開啟，並允許攝影機與麥克風權限。另一個 Chrome 分頁開啟觀看頁面，即可測試影音。</p>
+        <p>同一台電腦測試時請使用耳機，避免觀眾播放的聲音被主播麥克風再次收音。關閉這個分頁會結束直播。</p>
+      </aside>
+      <noscript>請啟用 JavaScript，才能使用直播功能。</noscript>
+    </main>
+  </body>
+</html>

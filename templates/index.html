@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>StreamTogether | 本機開發</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  </head>
+  <body>
+    <main>
+      {% include '_account_nav.html' %}
+      <p class="eyebrow">電子工程綜整課程專題</p>
+      <h1>StreamTogether</h1>
+      <p>本機網站已啟動，歡迎開始直播、觀看或進入即時聊天室。</p>
+      <p><a href="{{ url_for('broadcast') }}">進入主播頁面</a></p>
+      <p><a href="{{ url_for('watch') }}">觀看直播與聊天</a></p>
+      <p><a href="{{ url_for('chat') }}">進入聊天室</a></p>
+      <p id="service-status" role="status">正在檢查本機服務…</p>
+      <a href="{{ url_for('health') }}">查看健康檢查結果</a>
+    </main>
+  </body>
+</html>

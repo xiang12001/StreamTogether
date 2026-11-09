@@ -1,0 +1,7 @@
+# 由組員確認 VM 後，安裝至 /etc/mysql/mysql.conf.d/streamtogether.cnf。
+# 只限制網路監聽及字元集，不指定或重建 datadir，不執行任何資料清除。
+[mysqld]
+bind-address = 127.0.0.1
+mysqlx-bind-address = 127.0.0.1
+character-set-server = utf8mb4
+collation-server = utf8mb4_unicode_ci
