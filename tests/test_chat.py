@@ -7,8 +7,12 @@ import unittest
 from unittest.mock import patch
 
 from app import create_app, socketio
+from chat import CHAT_RATE_LIMIT, CHAT_RATE_WINDOW_SECONDS, RATE_LIMITED_MESSAGE
 from database import StorageError
 from tests.helpers import login_user
+
+
+WEBRTC = "/webrtc"
 
 
 class ChatTests(unittest.TestCase):
@@ -23,11 +27,27 @@ class ChatTests(unittest.TestCase):
         self.app = create_app(self.config)
         self.clients = []
         self.addCleanup(self.disconnect_clients)
+        self.use_spacious_clock()
+
+    def use_spacious_clock(self):
+        # 一般測試每次讀時鐘都前進一整個限流視窗，連續送出不會被限流；限流測試另用手動時鐘。
+        ticks = [0.0]
+
+        def clock():
+            ticks[0] += CHAT_RATE_WINDOW_SECONDS
+            return ticks[0]
+        self.app.extensions["chat_rate_limiter"].clock = clock
+
+    def manual_clock(self, start=100.0):
+        now = [start]
+        self.app.extensions["chat_rate_limiter"].clock = lambda: now[0]
+        return now
 
     def disconnect_clients(self):
         for client in self.clients:
-            if client.is_connected("/chat"):
-                client.disconnect(namespace="/chat")
+            for namespace in ("/chat", WEBRTC):
+                if client.is_connected(namespace):
+                    client.disconnect(namespace=namespace)
 
     def connect(self, username="小林"):
         http_client = login_user(self.app, username=username)
@@ -35,6 +55,15 @@ class ChatTests(unittest.TestCase):
         self.assertTrue(client.is_connected("/chat"))
         self.clients.append(client)
         return client
+
+    def connect_guest(self, namespace="/chat"):
+        client = socketio.test_client(self.app, namespace=namespace, flask_test_client=self.app.test_client())
+        self.assertTrue(client.is_connected(namespace))
+        self.clients.append(client)
+        return client
+
+    def danmaku(self, client):
+        return [event["args"][0] for event in client.get_received(WEBRTC) if event["name"] == "danmaku:show"]
 
     def history(self, client):
         events = client.get_received("/chat")
@@ -176,6 +205,114 @@ class ChatTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(client.get_received("/chat"), [])
         self.assertEqual(self.app.extensions["chat_store"].recent_messages(), [])
+
+    # ===== 訪客唯讀 =====
+    def test_guest_reads_history_and_live_messages_but_cannot_send(self):
+        member = self.connect()
+        self.history(member)
+        earlier = self.send(member, content="訪客進來前的訊息")["message"]
+        guest = self.connect_guest()
+        self.assertEqual(self.history(guest), [earlier])
+        live = self.send(member, content="即時訊息")["message"]
+        self.assertEqual(guest.get_received("/chat"), [{"name": "chat:message", "args": [live], "namespace": "/chat"}])
+        member.get_received("/chat")
+        result = guest.emit("chat:send", {"content": "訪客想發言"}, namespace="/chat", callback=True)
+        self.assertEqual(result["code"], "AUTH_REQUIRED")
+        self.assertEqual(member.get_received("/chat"), [])
+        self.assertEqual(guest.get_received("/chat"), [])
+        self.assertEqual(self.app.extensions["chat_store"].recent_messages(), [earlier, live])
+
+    def test_guest_history_storage_failure_rejects_connection(self):
+        with patch.object(self.app.extensions["chat_store"], "recent_messages", side_effect=StorageError("test")):
+            with self.assertLogs(self.app.logger, level="ERROR"):
+                client = socketio.test_client(self.app, namespace="/chat", flask_test_client=self.app.test_client())
+        self.assertFalse(client.is_connected("/chat"))
+
+    # ===== 彈幕 =====
+    def test_saved_message_becomes_danmaku_for_media_pages_including_guests(self):
+        sender = self.connect(username="彈幕帳號")
+        self.history(sender)
+        guest_viewer = self.connect_guest(WEBRTC)
+        guest_viewer.get_received(WEBRTC)
+        message = self.send(sender, content='<b>彈幕</b>\n第二行')["message"]
+        # 只送顯示需要的欄位；內容原樣轉送，由前端以 textContent 顯示。
+        self.assertEqual(self.danmaku(guest_viewer), [{
+            "id": message["id"], "nickname": "彈幕帳號", "content": '<b>彈幕</b>\n第二行',
+        }])
+
+    def test_rejected_or_failed_messages_do_not_become_danmaku(self):
+        sender = self.connect()
+        self.history(sender)
+        viewer = self.connect_guest(WEBRTC)
+        viewer.get_received(WEBRTC)
+        self.assertFalse(self.send(sender, content=" ")["ok"])
+        guest = self.connect_guest()
+        self.assertFalse(guest.emit("chat:send", {"content": "訪客"}, namespace="/chat", callback=True)["ok"])
+        with patch.object(self.app.extensions["chat_store"], "save_message", side_effect=StorageError("test error")):
+            with self.assertLogs(self.app.logger, level="ERROR"):
+                self.assertFalse(self.send(sender)["ok"])
+        self.assertEqual(self.danmaku(viewer), [])
+
+    # ===== 發言限流 =====
+    def test_rate_limit_allows_three_messages_per_five_seconds_per_account(self):
+        self.assertEqual((CHAT_RATE_LIMIT, CHAT_RATE_WINDOW_SECONDS), (3, 5.0))
+        sender, observer = self.connect(), self.connect(username="旁觀者")
+        self.history(sender)
+        self.history(observer)
+        viewer = self.connect_guest(WEBRTC)
+        viewer.get_received(WEBRTC)
+        now = self.manual_clock()
+        # 0、1、4.9 秒通過；4.95 秒是 5 秒內第 4 則。5 秒時第一則已滿 5 秒，可再送一則。
+        expected = [(0.0, True), (1.0, True), (4.9, True), (4.95, False), (5.0, True), (5.5, False), (6.0, True)]
+        accepted = []
+        for offset, allowed in expected:
+            with self.subTest(offset=offset):
+                now[0] = 100.0 + offset
+                result = self.send(sender, content=f"第 {offset} 秒")
+                self.assertEqual(result["ok"], allowed, result)
+                if allowed:
+                    accepted.append(result["message"])
+                else:
+                    self.assertEqual(result["code"], "RATE_LIMITED")
+                    self.assertEqual(result["error"], RATE_LIMITED_MESSAGE)
+        # 被擋下的訊息不存檔、不廣播，也不產生彈幕。
+        self.assertEqual(self.app.extensions["chat_store"].recent_messages(), accepted)
+        broadcast = [event["args"][0] for event in observer.get_received("/chat") if event["name"] == "chat:message"]
+        self.assertEqual(broadcast, accepted)
+        self.assertEqual([item["id"] for item in self.danmaku(viewer)], [message["id"] for message in accepted])
+
+    def test_rate_limit_is_per_account_across_tabs_and_reconnects(self):
+        first_tab = self.connect(username="同一帳號")
+        second_tab = self.connect(username="同一帳號")
+        other = self.connect(username="另一帳號")
+        for client in (first_tab, second_tab, other):
+            self.history(client)
+        self.manual_clock()
+        self.assertTrue(self.send(first_tab, content="一")["ok"])
+        self.assertTrue(self.send(second_tab, content="二")["ok"])
+        self.assertTrue(self.send(first_tab, content="三")["ok"])
+        # 換分頁或重新連線都算同一帳號的額度。
+        self.assertEqual(self.send(second_tab, content="四")["code"], "RATE_LIMITED")
+        reconnected = self.connect(username="同一帳號")
+        self.history(reconnected)
+        self.assertEqual(self.send(reconnected, content="五")["code"], "RATE_LIMITED")
+        # 另一個帳號有自己的額度。
+        self.assertTrue(all(self.send(other, content=f"他 {index}")["ok"] for index in range(CHAT_RATE_LIMIT)))
+        self.assertEqual(len(self.app.extensions["chat_store"].recent_messages()), 6)
+
+    def test_invalid_or_failed_messages_do_not_use_rate_limit(self):
+        sender = self.connect()
+        self.history(sender)
+        self.manual_clock()
+        for _ in range(5):
+            self.assertFalse(self.send(sender, content=" ")["ok"])
+        with patch.object(self.app.extensions["chat_store"], "save_message", side_effect=StorageError("test error")):
+            with self.assertLogs(self.app.logger, level="ERROR"):
+                for _ in range(5):
+                    self.assertFalse(self.send(sender)["ok"])
+        # 格式錯誤與儲存失敗都不占名額，同一秒內仍可成功送出 3 則。
+        self.assertEqual([self.send(sender, content=f"第 {index} 則")["ok"] for index in range(4)],
+                         [True, True, True, False])
 
 
 if __name__ == "__main__":

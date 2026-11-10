@@ -110,6 +110,46 @@
   }
 }
 
+/* 彈幕：疊在影片上、不攔截點擊；container-type 讓動畫用 cqw 取得影片寬度，不需 JS 量測。 */
+.live-page .danmaku-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  container-type: size;
+  pointer-events: none;
+}
+
+/* 從影片右緣外側飄到左緣外側；只動 transform，長度與 danmaku.js 的 DANMAKU_DURATION_MS 一致。 */
+.live-page .danmaku {
+  position: absolute;
+  left: 0;
+  max-width: none;
+  color: var(--text);
+  font-size: clamp(0.9rem, 2.2vw, 1.25rem);
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6);
+  animation: danmaku-fly 8s linear forwards;
+  will-change: transform;
+}
+
+@keyframes danmaku-fly {
+  /* 不支援 cqw 的瀏覽器退回視窗寬度，只是起點較遠。 */
+  from { transform: translateX(100vw); transform: translateX(100cqw); }
+  to { transform: translateX(-100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 減少動態：不移動，改在右側淡入淡出。 */
+  .live-page .danmaku {
+    right: var(--space-3);
+    left: auto;
+    animation-name: reaction-fade;
+  }
+}
+
 /* 禮物橫幅：疊在影片左上，不攔截點擊；長度與 gifts.js 的 GIFT_DURATION_MS 一致。 */
 .live-page .gift-layer {
   position: absolute;
@@ -229,12 +269,36 @@
   background: var(--surface);
 }
 
-.watch-chat:has(.chat-guest-prompt) {
-  height: auto;
+/* 訪客與登入者同樣撐滿高度：訪客也能閱讀訊息，登入提示貼在訊息區下方。 */
+.watch-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }
 
 .watch-chat-header h2 {
   font-size: var(--fs-base);
+}
+
+/* 彈幕開關：開啟時用品牌色，覆寫下方「aria-pressed=true 代表關鏡頭／靜音」的警示樣式。 */
+.live-page .danmaku-toggle {
+  flex: 0 0 auto;
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-sm);
+}
+
+.live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled) {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled):hover {
+  color: var(--text);
+  background: var(--accent);
 }
 
 .watch-chat .conversation {
@@ -285,6 +349,25 @@
 
 .streamer-title h1 {
   font-size: var(--fs-lg);
+}
+
+/* 觀看人數膠囊：數字由 watch.js 依伺服器推送更新。 */
+.viewer-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.viewer-count strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .streamer-sub {
@@ -592,6 +675,70 @@
   border-color: rgba(239, 68, 68, 0.55);
 }
 
+/* 直播標題欄位：開播後由 broadcast.js 停用。 */
+.title-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px var(--space-3);
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.title-field-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  grid-column: 1 / -1;
+}
+
+.title-field label {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.title-field .muted {
+  font-size: var(--fs-xs);
+}
+
+.title-field input {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.title-field input:focus-visible {
+  border-color: var(--accent);
+}
+
+.title-field input::placeholder {
+  color: var(--text-faint);
+}
+
+.title-field input:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+.title-count {
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.title-count.over-limit {
+  color: var(--danger);
+}
+
 .studio-controls {
   margin-top: var(--space-4);
 }
@@ -631,6 +778,16 @@
 
 .studio-side .stat-value {
   font-size: 3rem;
+}
+
+.stat-sub {
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+}
+
+.stat-sub strong {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .studio-page:has(#toggle-camera:not(:disabled)) .stat-value {
@@ -743,7 +900,8 @@
   }
 
   .watch-player .video-stage,
-  .watch-player .reaction-layer {
+  .watch-player .reaction-layer,
+  .watch-player .danmaku-layer {
     border-radius: 0;
   }
 

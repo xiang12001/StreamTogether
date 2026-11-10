@@ -27,7 +27,11 @@
           <span class="badge badge-live{% if is_live %} is-live{% endif %}">
             <span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span>
           </span>
-          {% if is_live %}
+          {% if is_live and stream_title %}
+          {# 標題由主播輸入，Jinja 自動跳脫，只當作文字顯示。 #}
+          <h2 id="live-card-heading" class="live-card-title">{{ stream_title }}</h2>
+          <p>主播正在直播，點這裡進入直播間，和其他觀眾一起看、一起聊。</p>
+          {% elif is_live %}
           <h2 id="live-card-heading">主播正在直播</h2>
           <p>點這裡進入直播間，和其他觀眾一起看、一起聊。</p>
           {% else %}
@@ -46,7 +50,7 @@
         <li class="card">
           <span class="feature-icon" aria-hidden="true">💬</span>
           <h3>即時聊天室</h3>
-          <p>登入後以帳號名稱發言，進入時載入最近 50 則訊息。</p>
+          <p>訪客也能閱讀最近 50 則與即時訊息，登入後以帳號名稱發言，訊息同時化為彈幕飄過畫面。</p>
         </li>
         <li class="card">
           <span class="feature-icon" aria-hidden="true">🎁</span>

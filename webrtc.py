@@ -6,6 +6,7 @@ from ipaddress import IPv6Address
 import re
 from threading import RLock
 import time
+import unicodedata
 from uuid import uuid4
 
 from flask import current_app, request
@@ -23,6 +24,8 @@ REACTION_CODES = frozenset({"heart", "laugh", "clap", "wow"})
 # 防洗版：每個連線在任意 1 秒內最多轉發 3 次，超過的直接丟掉。
 REACTION_LIMIT = 3
 REACTION_WINDOW_SECONDS = 1.0
+# 直播標題只存在記憶體，停播即清除；以 Unicode code point 計數，與聊天訊息相同。
+MAX_TITLE_LENGTH = 40
 
 
 def ice_servers_from_setting(value):
@@ -59,9 +62,12 @@ class LiveRoom:
     # 主播帳號 id：禮物紀錄的 receiver_id，也用來拒絕主播送禮給自己；不放進 state()。
     broadcaster_user_id: int | None = None
     stream_id: str | None = None
+    # 開播時由主播填寫的標題；空字串代表未填，前端顯示預設名稱。
+    title: str = ""
     camera_enabled: bool = False
     mic_enabled: bool = False
     connected: set = field(default_factory=set)
+    # 已 viewer:join 的連線即為觀看人數（含訪客、不含主播連線）。
     viewers: set = field(default_factory=set)
     pairs: dict = field(default_factory=dict)
     # 每位觀眾最近幾次已轉發表情的時間；斷線時移除。
@@ -88,6 +94,7 @@ class LiveRoom:
             "live": self.broadcaster_id is not None,
             "broadcaster_id": self.broadcaster_id,
             "stream_id": self.stream_id,
+            "title": self.title,
             "camera_enabled": self.camera_enabled,
             "mic_enabled": self.mic_enabled,
         }
@@ -107,6 +114,21 @@ def _valid_text(value, limit, allow_empty=False):
     except UnicodeEncodeError:
         return False
     return True
+
+
+def _stream_title(value):
+    """回傳正規化後的標題；未提供時為空字串，格式不符時丟出 ValueError。"""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("直播標題格式不正確。")
+    # 換行、Tab 與連續空白一律壓成單一空白，標題只會顯示成一行。
+    title = " ".join(value.split())
+    if len(title) > MAX_TITLE_LENGTH:
+        raise ValueError(f"直播標題最多 {MAX_TITLE_LENGTH} 字。")
+    if any(unicodedata.category(char) in ("Cc", "Cs") for char in title):
+        raise ValueError("直播標題包含無法顯示的字元。")
+    return title
 
 
 def _media_flags(data):
@@ -163,6 +185,10 @@ def register_webrtc_handlers(socketio):
     def emit_state(live_room):
         emit("stream:state", live_room.state())
 
+    def emit_viewer_count(live_room, target=None):
+        # 不放進 stream:state：觀眾頁收到 state 會判斷是否換場，人數變動不該觸發。
+        emit("viewers:count", {"count": len(live_room.viewers)}, target)
+
     def pair(live_room, viewer_id):
         connection_id = str(uuid4())
         live_room.pairs[viewer_id] = connection_id
@@ -184,6 +210,8 @@ def register_webrtc_handlers(socketio):
         live_room.broadcaster_session_id = None
         live_room.broadcaster_user_id = None
         live_room.stream_id = None
+        # 標題只屬於這一場；停播、主播斷線或登出撤銷都經過這裡清除。
+        live_room.title = ""
         live_room.camera_enabled = False
         live_room.mic_enabled = False
         live_room.pairs.clear()
@@ -211,10 +239,15 @@ def register_webrtc_handlers(socketio):
         with live_room.lock:
             live_room.connected.add(request.sid)
             emit("stream:state", live_room.state(), request.sid)
+            emit_viewer_count(live_room, request.sid)
 
     def broadcast_start(data=None):
         if not _media_flags(data):
             return _failure("請提供攝影機與麥克風狀態。")
+        try:
+            title = _stream_title(data.get("title"))
+        except ValueError as error:
+            return _failure(str(error))
         live_room = room()
         with live_room.lock:
             failure, user = publisher_authorization(live_room)
@@ -226,16 +259,20 @@ def register_webrtc_handlers(socketio):
                 if live_room.broadcaster_id == request.sid:
                     return {"ok": True, "state": live_room.state()}
                 return _failure("目前已有主播正在直播。")
+            was_viewer = request.sid in live_room.viewers
             live_room.viewers.discard(request.sid)
             live_room.broadcaster_id = request.sid
             live_room.broadcaster_session_id = session_token_hash()
             live_room.broadcaster_user_id = user["id"]
             live_room.stream_id = str(uuid4())
+            live_room.title = title
             live_room.camera_enabled = data["camera_enabled"]
             live_room.mic_enabled = data["mic_enabled"]
             emit_state(live_room)
             for viewer_id in sorted(live_room.viewers):
                 pair(live_room, viewer_id)
+            if was_viewer:
+                emit_viewer_count(live_room)
             return {"ok": True, "state": live_room.state()}
 
     def broadcaster_matches(live_room, data):
@@ -277,9 +314,13 @@ def register_webrtc_handlers(socketio):
                 return _failure("此連線已離線，請重新連線。")
             if live_room.broadcaster_id == request.sid:
                 return _failure("主播不能使用相同連線加入觀眾。")
+            joined = request.sid not in live_room.viewers
             live_room.viewers.add(request.sid)
             if live_room.broadcaster_id and request.sid not in live_room.pairs:
                 pair(live_room, request.sid)
+            # 重複 join 不改變人數，也不重發。
+            if joined:
+                emit_viewer_count(live_room)
             return {"ok": True, "state": live_room.state()}
 
     def viewer_retry(data=None):
@@ -360,9 +401,10 @@ def register_webrtc_handlers(socketio):
             live_room.reaction_times.pop(request.sid, None)
             if request.sid == live_room.broadcaster_id:
                 stop(live_room)
-            else:
+            elif request.sid in live_room.viewers:
                 live_room.viewers.discard(request.sid)
                 remove_pair(live_room, request.sid)
+                emit_viewer_count(live_room)
 
     def revoke_broadcast(token_hash):
         live_room = room()

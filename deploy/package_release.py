@@ -32,7 +32,8 @@ PRODUCTION_ASSET_FILES = (
     "templates/_account_nav.html", "templates/_chat_panel.html",
     "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",
     "static/js/app.js", "static/js/chat.js", "static/js/broadcast.js", "static/js/watch.js",
-    "static/js/webrtc-common.js", "static/js/gifts.js", "static/vendor/socket.io-4.8.4.min.js",
+    "static/js/webrtc-common.js", "static/js/gifts.js", "static/js/danmaku.js",
+    "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )
 

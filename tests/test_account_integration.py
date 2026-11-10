@@ -45,7 +45,7 @@ class AccountIntegrationTests(unittest.TestCase):
     def logout(self, http):
         return http.post("/logout", data={"csrf_token": csrf_from(http, "/logout")})
 
-    def test_guest_can_watch_but_cannot_open_private_pages_or_connect_chat(self):
+    def test_guest_can_watch_and_read_chat_but_cannot_open_private_pages_or_send(self):
         http = self.app.test_client()
         for path in ("/broadcast", "/chat"):
             response = http.get(path)
@@ -53,9 +53,16 @@ class AccountIntegrationTests(unittest.TestCase):
             self.assertIn("/login?", response.location)
         watch = http.get("/watch")
         self.assertEqual(watch.status_code, 200)
-        self.assertNotIn('id="chat-form"', watch.get_data(as_text=True))
+        page = watch.get_data(as_text=True)
+        # 訪客看得到聊天紀錄區與登入連結，但沒有發言表單。
+        self.assertIn('id="messages"', page)
+        self.assertIn("登入發言", page)
+        self.assertNotIn('id="chat-form"', page)
         chat = self.connect("/chat", http)
-        self.assertFalse(chat.is_connected("/chat"))
+        self.assertTrue(chat.is_connected("/chat"))
+        self.assertEqual([event["name"] for event in chat.get_received("/chat")], ["chat:history"])
+        self.assertEqual(self.send(chat, "chat:send", {"content": "訪客"}, "/chat")["code"], "AUTH_REQUIRED")
+        self.assertEqual(self.app.extensions["db_store"].recent_messages(), [])
         viewer = self.connect("/webrtc", http)
         self.assertTrue(self.send(viewer, "viewer:join")["ok"])
         result = self.start(viewer)
@@ -104,7 +111,11 @@ class AccountIntegrationTests(unittest.TestCase):
         with http.session_transaction() as state:
             state["login_token"] = "made-up-session-token"
         self.assertEqual(http.get("/broadcast").status_code, 302)
-        self.assertFalse(self.connect("/chat", http).is_connected("/chat"))
+        # 無效 token 等同訪客：可唯讀連線，但不能發言或開播。
+        chat = self.connect("/chat", http)
+        self.assertTrue(chat.is_connected("/chat"))
+        self.assertEqual(self.send(chat, "chat:send", {"content": "冒用"}, "/chat")["code"], "AUTH_REQUIRED")
+        self.assertEqual(self.app.extensions["db_store"].recent_messages(), [])
         self.assertFalse(self.start(self.connect("/webrtc", http))["ok"])
 
     def test_revoked_token_between_message_validation_and_insert_does_not_save(self):

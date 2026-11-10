@@ -8,7 +8,19 @@ const commonSource = await readFile(new URL("../static/js/webrtc-common.js", imp
 const commonUrl = `data:text/javascript;base64,${Buffer.from(commonSource).toString("base64")}`;
 const giftsSource = await readFile(new URL("../static/js/gifts.js", import.meta.url), "utf8");
 const giftsUrl = `data:text/javascript;base64,${Buffer.from(giftsSource).toString("base64")}`;
+const danmakuSource = await readFile(new URL("../static/js/danmaku.js", import.meta.url), "utf8");
+const danmakuUrl = `data:text/javascript;base64,${Buffer.from(danmakuSource).toString("base64")}`;
 let moduleNumber = 0;
+
+// 假的 localStorage：記錄寫入內容；throwing 模擬瀏覽器封鎖網站資料。
+function fakeStorage(initial = {}, { throwing = false } = {}) {
+  const values = new Map(Object.entries(initial));
+  return {
+    values,
+    getItem(key) { if (throwing) throw new Error("test-only storage blocked"); return values.has(key) ? values.get(key) : null; },
+    setItem(key, value) { if (throwing) throw new Error("test-only storage blocked"); values.set(key, String(value)); },
+  };
+}
 
 function deferred() {
   let resolve;
@@ -80,12 +92,14 @@ async function withPage(page, options, body) {
   const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty"];
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
-    "broadcast-status", "broadcast-error", "broadcast-viewers", "reaction-layer", ...giftIds,
+    "broadcast-status", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
+    "danmaku-layer", "stream-title", "stream-title-count", ...giftIds,
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
     "reaction-heart", "reaction-laugh", "reaction-clap", "reaction-wow", "reaction-layer",
-    "gift-bar", "gift-balance", "gift-hint", "gift-error", ...giftIds,
+    "gift-bar", "gift-balance", "gift-hint", "gift-error", "streamer-heading", "viewer-count",
+    "danmaku-layer", "danmaku-toggle", ...giftIds,
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -103,6 +117,11 @@ async function withPage(page, options, body) {
       this.parent = null;
     },
     setAttribute(name, value) { this.attributes.set(name, value); },
+    // 模擬使用者輸入：改 value 後觸發 input 事件。
+    type(value) {
+      this.value = value;
+      for (const listener of this.listeners.get("input") || []) listener({ type: "input" });
+    },
     addEventListener(name, listener) {
       const listeners = this.listeners.get(name) || [];
       listeners.push(listener);
@@ -118,9 +137,11 @@ async function withPage(page, options, body) {
     dataset: {}, disabled: false, hidden: false, attributes: new Map(), listeners: new Map(), ...nodeMethods,
   });
   for (const id of elementIds) {
+    const classes = new Set();
     elements.set(id, {
-      id, textContent: "", disabled: false, hidden: false, muted: false, srcObject: null, dataset: {},
+      id, textContent: "", value: "", disabled: false, hidden: false, muted: false, srcObject: null, dataset: {},
       attributes: new Map(), listeners: new Map(), playCount: 0, className: "", style: {}, children: [], parent: null,
+      classes, classList: { toggle: (name, active) => (active ? classes.add(name) : classes.delete(name), active) },
       ...nodeMethods,
       play() { this.playCount += 1; return options.play ? options.play(this) : Promise.resolve(); },
     });
@@ -233,11 +254,15 @@ async function withPage(page, options, body) {
     });
     install("setTimeout", (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id; });
     install("clearTimeout", (id) => timers.delete(id));
+    // 預設沒有 localStorage（如封鎖網站資料）；Node 內建的 Web Storage 也一併替換，避免測試互相影響。
+    install("localStorage", options.localStorage);
     const pageSource = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
     assert.ok(pageSource.includes('from "./webrtc-common.js";'), "必須使用實際 common module，不能略過 import");
     assert.ok(pageSource.includes('from "./gifts.js";'), "必須使用實際 gifts module，不能略過 import");
+    assert.ok(pageSource.includes('from "./danmaku.js";'), "必須使用實際 danmaku module，不能略過 import");
     const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
-      .replace('from "./gifts.js";', `from "${giftsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
+      .replace('from "./gifts.js";', `from "${giftsUrl}";`)
+      .replace('from "./danmaku.js";', `from "${danmakuUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
     await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners });
@@ -812,6 +837,144 @@ test("主播預覽只顯示送給自己這一場的禮物與排行榜，停播�
     assert.equal(list.children.length, 0);
     assert.equal(elements.get("gift-leaderboard-empty").textContent, "開播後顯示本場排行榜。");
     assert.equal(timers.size, 0);
+  });
+});
+
+// ===== 彈幕、觀看人數、直播標題 =====
+const danmakuTimers = (timers) => [...timers].filter(([, timer]) => timer.delay === 8000);
+const danmakuShow = (content, id = 1) => ({ id, nickname: "觀眾甲", content });
+const texts = (layer) => layer.children.map((item) => item.textContent);
+
+test("觀眾頁只在直播中顯示彈幕；關閉後立即清除並忽略新彈幕，偏好存在 localStorage", async () => {
+  const storage = fakeStorage();
+  await withPage("watch", { localStorage: storage }, async ({ elements, socket, timers }) => {
+    const layer = elements.get("danmaku-layer");
+    const toggle = elements.get("danmaku-toggle");
+    assert.equal(toggle.textContent, "彈幕：開");
+    assert.equal(toggle.attributes.get("aria-pressed"), "true");
+    socket.server("danmaku:show", danmakuShow("未開播的訊息"));
+    assert.equal(layer.children.length, 0, "未開播不顯示");
+    socket.server("stream:state", liveState());
+    socket.server("danmaku:show", danmakuShow("<b>大家好</b>"));
+    assert.deepEqual(texts(layer), ["<b>大家好</b>"]);
+    assert.equal(danmakuTimers(timers).length, 1);
+    toggle.click();
+    assert.equal(layer.children.length, 0, "關閉時立即清掉畫面上的彈幕");
+    assert.equal(danmakuTimers(timers).length, 0);
+    assert.equal(toggle.textContent, "彈幕：關");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(storage.values.get("streamtogether.danmaku"), "off");
+    socket.server("danmaku:show", danmakuShow("關閉後的訊息"));
+    assert.equal(layer.children.length, 0);
+    toggle.click();
+    assert.equal(storage.values.get("streamtogether.danmaku"), "on");
+    socket.server("danmaku:show", danmakuShow("重新開啟"));
+    assert.deepEqual(texts(layer), ["重新開啟"]);
+    socket.server("stream:state", waitingState);
+    assert.equal(layer.children.length, 0, "停播立即清除");
+    assert.equal(danmakuTimers(timers).length, 0);
+  });
+});
+
+test("觀眾頁沿用已關閉的彈幕偏好；localStorage 不存在或被封鎖時預設開啟且仍可切換", async () => {
+  await withPage("watch", {
+    state: liveState(), localStorage: fakeStorage({ "streamtogether.danmaku": "off" }),
+  }, async ({ elements, socket }) => {
+    assert.equal(elements.get("danmaku-toggle").textContent, "彈幕：關");
+    socket.server("danmaku:show", danmakuShow("不顯示"));
+    assert.equal(elements.get("danmaku-layer").children.length, 0);
+  });
+  for (const localStorage of [undefined, fakeStorage({}, { throwing: true })]) {
+    await withPage("watch", { state: liveState(), localStorage }, async ({ elements, socket }) => {
+      const toggle = elements.get("danmaku-toggle");
+      assert.equal(toggle.textContent, "彈幕：開");
+      socket.server("danmaku:show", danmakuShow("顯示"));
+      assert.equal(elements.get("danmaku-layer").children.length, 1);
+      toggle.click();
+      assert.equal(toggle.textContent, "彈幕：關");
+      assert.equal(elements.get("danmaku-layer").children.length, 0);
+    });
+  }
+});
+
+test("觀眾頁顯示觀看人數與直播標題（textContent），停播回到預設名稱，斷線重設人數", async () => {
+  await withPage("watch", {}, async ({ elements, socket }) => {
+    const heading = elements.get("streamer-heading");
+    const count = elements.get("viewer-count");
+    assert.equal(heading.textContent, "StreamTogether 直播間");
+    socket.server("viewers:count", { count: 1234 });
+    assert.equal(count.textContent, "1,234");
+    for (const invalid of [{ count: -1 }, { count: "3" }, null]) {
+      socket.server("viewers:count", invalid);
+      assert.equal(count.textContent, "—");
+    }
+    socket.server("viewers:count", { count: 3 });
+    socket.server("stream:state", { ...liveState(), title: "<b>期末</b> Demo" });
+    assert.equal(heading.textContent, "<b>期末</b> Demo");
+    socket.server("stream:state", { ...liveState(), title: "" });
+    assert.equal(heading.textContent, "StreamTogether 直播間", "沒有標題時顯示預設名稱");
+    socket.server("stream:state", { ...liveState(), title: "第二個標題" });
+    socket.server("stream:state", { ...waitingState, title: "不該顯示" });
+    assert.equal(heading.textContent, "StreamTogether 直播間");
+    assert.equal(count.textContent, "3", "停播不改變人數");
+    socket.disconnect();
+    assert.equal(count.textContent, "—");
+  });
+});
+
+test("主播標題以伺服器規則計數，超過 40 字停用開始；開播送出正規化標題並鎖定輸入框", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, outgoing } = context;
+    const input = elements.get("stream-title");
+    const counter = elements.get("stream-title-count");
+    const start = elements.get("start-broadcast");
+    assert.equal(counter.textContent, "0 / 40 字");
+    assert.equal(input.disabled, false);
+    input.type("😀".repeat(41));
+    assert.equal(counter.textContent, "41 / 40 字");
+    assert.ok(counter.classes.has("over-limit"));
+    assert.equal(start.disabled, true);
+    assert.match(elements.get("broadcast-error").textContent, /最多 40 字/);
+    start.click();
+    assert.equal(outgoing.some((item) => item.event === "broadcast:start"), false);
+    input.type("  期末\n Demo  ");
+    assert.equal(counter.textContent, "7 / 40 字");
+    assert.ok(!counter.classes.has("over-limit"));
+    assert.equal(start.disabled, false);
+    assert.equal(elements.get("broadcast-error").textContent, "");
+    await startHost(context, stream);
+    const sent = outgoing.find((item) => item.event === "broadcast:start");
+    assert.deepEqual({ ...sent.payload }, { camera_enabled: true, mic_enabled: true, title: "期末 Demo" });
+    assert.equal(input.disabled, true, "直播中不能修改標題");
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(input.disabled, false);
+    assert.equal(input.value, "  期末\n Demo  ", "停播後保留本頁草稿，方便再次開播");
+  });
+});
+
+test("主播預覽只在自己直播時顯示彈幕並於停播清除；觀看人數依伺服器推送，斷線重設", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, timers } = context;
+    const layer = elements.get("danmaku-layer");
+    const audience = elements.get("broadcast-audience");
+    socket.server("viewers:count", { count: 2 });
+    assert.equal(audience.textContent, "2");
+    socket.server("danmaku:show", danmakuShow("尚未開播"));
+    assert.equal(layer.children.length, 0, "尚未開播不顯示");
+    await startHost(context, stream);
+    socket.server("danmaku:show", danmakuShow("主播加油"));
+    socket.server("danmaku:show", { content: 5 });
+    assert.deepEqual(texts(layer), ["主播加油"]);
+    assert.equal(elements.get("broadcast-viewers").textContent, "0", "影音連線數仍由本頁的 peer 計算");
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(layer.children.length, 0);
+    assert.equal(timers.size, 0);
+    socket.disconnect();
+    assert.equal(audience.textContent, "—");
   });
 });
 

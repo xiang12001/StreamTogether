@@ -3,6 +3,7 @@ import {
   captureMedia, videoBitrateForViewers, formatBitrate, ReactionLayer,
 } from "./webrtc-common.js";
 import { GiftLayer, Leaderboard } from "./gifts.js";
+import { DanmakuLayer } from "./danmaku.js";
 
 const video = document.getElementById("local-video");
 const quality = document.getElementById("broadcast-quality");
@@ -13,6 +14,14 @@ const mic = document.getElementById("toggle-mic");
 const status = document.getElementById("broadcast-status");
 const error = document.getElementById("broadcast-error");
 const viewerCount = document.getElementById("broadcast-viewers");
+// 伺服器推送的觀看人數（含等待開播的觀眾），與本頁的影音連線數分開顯示。
+const audienceCount = document.getElementById("broadcast-audience");
+// 直播標題：與伺服器 webrtc.MAX_TITLE_LENGTH 一致，以 Unicode code point 計數。
+const titleInput = document.getElementById("stream-title");
+const titleCount = document.getElementById("stream-title-count");
+const MAX_TITLE_LENGTH = 40;
+// 聊天訊息飄過本機預覽；只在自己直播中顯示。
+const danmaku = new DanmakuLayer(document.getElementById("danmaku-layer"));
 // 觀眾送出的表情疊在本機預覽上；數量上限與移除由 ReactionLayer 控制。
 const reactions = new ReactionLayer(document.getElementById("reaction-layer"));
 // 觀眾送的禮物疊在預覽上，並顯示本場排行榜；主播頁不能送禮。
@@ -37,9 +46,24 @@ let captureSummary = "";
 let bitrateRound = 0;
 let bitrateRejected = false;
 
+// 與伺服器相同：連續空白壓成一個再計數。
+function normalizedTitle() {
+  return String(titleInput.value ?? "").split(/\s+/).filter(Boolean).join(" ");
+}
+
+function titleTooLong() {
+  return Array.from(normalizedTitle()).length > MAX_TITLE_LENGTH;
+}
+
 function updateControls() {
   const otherHost = roomState.live && roomState.broadcaster_id !== socket.id;
-  start.disabled = !configuration || !socket.connected || starting || stopping || !!localStream || otherHost;
+  const length = Array.from(normalizedTitle()).length;
+  titleCount.textContent = `${length} / ${MAX_TITLE_LENGTH} 字`;
+  titleCount.classList.toggle("over-limit", length > MAX_TITLE_LENGTH);
+  // 擷取中或直播中鎖定標題；伺服器只在開播時接收一次。
+  titleInput.disabled = starting || stopping || !!localStream;
+  start.disabled = !configuration || !socket.connected || starting || stopping || !!localStream || otherHost
+    || titleTooLong();
   stop.disabled = !starting && !localStream;
   camera.disabled = mic.disabled = !streamId || !localStream || starting || stopping;
   const cameraEnabled = localStream?.getVideoTracks().some((track) => track.enabled) ?? true;
@@ -109,6 +133,7 @@ function releaseMedia() {
   starting = claiming = false;
   video.srcObject = null;
   reactions.clear();
+  danmaku.clear();
   gifts.clear();
   leaderboard.reset(null);
   captureSummary = "";
@@ -203,8 +228,16 @@ async function stopBroadcast(message = "直播已停止，攝影機與麥克風�
   }
 }
 
+titleInput.addEventListener("input", () => {
+  if (titleTooLong()) error.textContent = `直播標題最多 ${MAX_TITLE_LENGTH} 字。`;
+  else if (error.textContent.startsWith("直播標題")) error.textContent = "";
+  updateControls();
+});
+
 start.addEventListener("click", async () => {
   if (start.disabled) return;
+  // 按下當下的標題；擷取期間輸入框已停用，不會再變動。
+  const title = normalizedTitle();
   const token = ++generation;
   starting = true;
   error.textContent = "";
@@ -231,7 +264,7 @@ start.addEventListener("click", async () => {
       track.onended = () => { void stopBroadcast("影音裝置已中斷，直播已停止。請確認裝置後重新開播。"); };
     }
     claiming = true;
-    const result = await request(socket, "broadcast:start", { camera_enabled: true, mic_enabled: true });
+    const result = await request(socket, "broadcast:start", { camera_enabled: true, mic_enabled: true, title });
     if (generation !== token || !localStream) return;
     claiming = starting = false;
     roomState = result.state;
@@ -314,12 +347,20 @@ socket.on("reaction:show", (data) => { if (streamId) reactions.show(data?.reacti
 // 只顯示送給自己這一場的禮物；Leaderboard 另外檢查場次與 version。
 socket.on("gift:show", (data) => { if (streamId && data?.stream_id === streamId) gifts.show(data); });
 socket.on("gift:leaderboard", (data) => { if (streamId) leaderboard.apply(data); });
+// 聊天訊息只在自己直播時疊在預覽上，與表情、禮物相同。
+socket.on("danmaku:show", (data) => { if (streamId) danmaku.show(data); });
+socket.on("viewers:count", (data) => {
+  const count = data?.count;
+  audienceCount.textContent = Number.isInteger(count) && count >= 0 ? count.toLocaleString("zh-TW") : "—";
+});
 socket.on("connect", updateControls);
 socket.on("disconnect", () => {
   ++generation;
   releaseMedia();
   stopping = false;
   roomState = { live: false };
+  // 重新連線時伺服器會再送一次目前人數。
+  audienceCount.textContent = "—";
   status.textContent = "網站連線中斷，已停止直播及釋放裝置；恢復後請按開始直播。";
   updateControls();
 });
