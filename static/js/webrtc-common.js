@@ -43,6 +43,198 @@ export function mediaErrorMessage(error) {
   return messages[error?.name] || error?.message || "影音連線失敗，請重新嘗試。";
 }
 
+// ===== 主播擷取設定 =====
+// 720p／30fps 兼顧畫質與網狀架構的上傳負擔；ideal 只是盡量符合，不會因鏡頭不支援而失敗。
+// frameRate.max 避免鏡頭給 60fps，讓每位觀眾各一份的編碼工作量加倍。
+export const PREFERRED_MEDIA_CONSTRAINTS = {
+  video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+};
+export const FALLBACK_MEDIA_CONSTRAINTS = { video: true, audio: true };
+// 只有「裝置無法套用設定」類錯誤才退回瀏覽器預設；拒絕權限或找不到裝置時重試也沒有用。
+const FALLBACK_ERRORS = new Set(["OverconstrainedError", "NotReadableError"]);
+
+export async function captureMedia(mediaDevices, { isCancelled = () => false } = {}) {
+  try {
+    return { stream: await mediaDevices.getUserMedia(PREFERRED_MEDIA_CONSTRAINTS), fallback: false };
+  } catch (failure) {
+    // 使用者已按停止時不再重試，交回呼叫端依原本流程清理。
+    if (isCancelled() || !FALLBACK_ERRORS.has(failure?.name)) throw failure;
+    return { stream: await mediaDevices.getUserMedia(FALLBACK_MEDIA_CONSTRAINTS), fallback: true };
+  }
+}
+
+// ===== 每位觀眾的影像位元率上限 =====
+// 網狀架構下主播為每位觀眾各上傳一份；以總預算平分，觀眾越多每份上限越低，避免上傳排隊拉長延遲。
+export const VIDEO_UPLOAD_BUDGET_BPS = 6_000_000;
+export const VIDEO_MAX_BITRATE_BPS = 2_500_000;
+export const VIDEO_MIN_BITRATE_BPS = 500_000;
+// 頻寬不足時先降解析度、保持影格率，畫面動作較順，也較不會累積編碼佇列。
+export const DEGRADATION_PREFERENCE = "maintain-framerate";
+
+export function videoBitrateForViewers(count) {
+  const viewers = Math.max(1, Math.floor(Number(count) || 0));
+  const share = Math.floor(VIDEO_UPLOAD_BUDGET_BPS / viewers);
+  return Math.min(VIDEO_MAX_BITRATE_BPS, Math.max(VIDEO_MIN_BITRATE_BPS, share));
+}
+
+async function applySenderLimit(sender, maxBitrate, degradationPreference) {
+  // 第一輪同時設定上限與 degradationPreference；瀏覽器拒絕時第二輪只設定位元率上限。
+  for (const withPreference of [true, false]) {
+    try {
+      // 每次 setParameters 前都要重新 getParameters，取得新的 transactionId。
+      const parameters = sender.getParameters();
+      if (!parameters?.encodings?.length) return false;
+      for (const encoding of parameters.encodings) encoding.maxBitrate = maxBitrate;
+      if (withPreference && degradationPreference) parameters.degradationPreference = degradationPreference;
+      await sender.setParameters(parameters);
+      return true;
+    } catch {
+      // 繼續下一輪；兩輪都失敗時回傳 false，由頁面顯示「未套用」。
+    }
+  }
+  return false;
+}
+
+// ===== 觀眾端播放緩衝 =====
+// jitterBufferTarget 是給瀏覽器的提示（毫秒）。Chrome 視為最小緩衝，設 0 代表不額外加緩衝；
+// 實際緩衝仍會依網路抖動自動調整。不支援的瀏覽器維持預設。
+export function preferLowLatencyPlayback(receiver) {
+  if (!receiver || !("jitterBufferTarget" in receiver)) return false;
+  try {
+    receiver.jitterBufferTarget = 0;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ===== 觀眾端連線數據 =====
+function finite(value) {
+  return Number.isFinite(value) ? value : null;
+}
+
+function inboundSnapshot(stat) {
+  if (!stat) return null;
+  return {
+    timestamp: finite(stat.timestamp),
+    bytesReceived: finite(stat.bytesReceived),
+    framesDecoded: finite(stat.framesDecoded),
+    jitterBufferDelay: finite(stat.jitterBufferDelay),
+    jitterBufferEmittedCount: finite(stat.jitterBufferEmittedCount),
+  };
+}
+
+// 兩次取樣的每秒變化量；時間沒有前進或計數器重設（例如換了新的串流）時回傳 null。
+function ratePerSecond(current, before, field) {
+  if (!current || !before) return null;
+  if ([current.timestamp, before.timestamp, current[field], before[field]].includes(null)) return null;
+  const elapsed = current.timestamp - before.timestamp;
+  const delta = current[field] - before[field];
+  if (!(elapsed > 0) || !(delta >= 0)) return null;
+  return delta / (elapsed / 1000);
+}
+
+// 本期平均每個影格／音訊樣本在 jitter buffer 停留多久；第一筆或本期沒有新輸出時改用累計平均。
+function bufferMilliseconds(current, before) {
+  if (!current || current.jitterBufferDelay === null || current.jitterBufferEmittedCount === null) return null;
+  const usable = before && before.jitterBufferDelay !== null && before.jitterBufferEmittedCount !== null;
+  const emitted = usable ? current.jitterBufferEmittedCount - before.jitterBufferEmittedCount : 0;
+  const delay = usable ? current.jitterBufferDelay - before.jitterBufferDelay : 0;
+  if (emitted > 0 && delay >= 0) return (delay / emitted) * 1000;
+  return current.jitterBufferEmittedCount > 0 ? (current.jitterBufferDelay / current.jitterBufferEmittedCount) * 1000 : null;
+}
+
+function selectedPair(report, transport, pairs) {
+  const fromTransport = transport?.selectedCandidatePairId ? report.get(transport.selectedCandidatePairId) : null;
+  // Chrome／Safari 提供 transport.selectedCandidatePairId；Firefox 以 candidate-pair.selected 標示。
+  return fromTransport || pairs.find((pair) => pair.selected)
+    || pairs.find((pair) => pair.nominated && pair.state === "succeeded") || null;
+}
+
+export function readPlaybackStats(report, previous = null) {
+  const inbound = { video: null, audio: null };
+  const pairs = [];
+  let transport = null;
+  for (const stat of report?.values?.() || []) {
+    const kind = stat.kind || stat.mediaType;
+    // 每位觀眾只接收一條影像與一條聲音，同類型取第一筆即可。
+    if (stat.type === "inbound-rtp" && (kind === "video" || kind === "audio")) inbound[kind] ||= stat;
+    else if (stat.type === "transport") transport ||= stat;
+    else if (stat.type === "candidate-pair") pairs.push(stat);
+  }
+  const sample = { video: inboundSnapshot(inbound.video), audio: inboundSnapshot(inbound.audio) };
+
+  const videoStat = inbound.video;
+  const width = finite(videoStat?.frameWidth);
+  const height = finite(videoStat?.frameHeight);
+  const fps = finite(videoStat?.framesPerSecond) ?? ratePerSecond(sample.video, previous?.video, "framesDecoded");
+
+  // 每條串流都有可比較的前一筆才計算總和；只缺一條時寧可不顯示，避免只算到聲音而低估。
+  const receiving = ["video", "audio"].filter((kind) => sample[kind]);
+  const rates = receiving.map((kind) => ratePerSecond(sample[kind], previous?.[kind], "bytesReceived"));
+  const bitrateBps = receiving.length && rates.every((rate) => rate !== null)
+    ? rates.reduce((total, rate) => total + rate, 0) * 8 : null;
+
+  // 影音同步時兩邊的播放時間會對齊，因此取較大的緩衝代表實際播放等待時間。
+  const buffers = ["video", "audio"].map((kind) => bufferMilliseconds(sample[kind], previous?.[kind]))
+    .filter((value) => value !== null);
+  const bufferMs = buffers.length ? Math.max(...buffers) : null;
+
+  const pair = selectedPair(report, transport, pairs);
+  const roundTrip = finite(pair?.currentRoundTripTime);
+  const rttMs = roundTrip === null ? null : roundTrip * 1000;
+  const latencyMs = rttMs !== null && bufferMs !== null ? rttMs / 2 + bufferMs : null;
+
+  let route = null;
+  if (pair) {
+    const local = pair.localCandidateId ? report.get(pair.localCandidateId) : null;
+    const remote = pair.remoteCandidateId ? report.get(pair.remoteCandidateId) : null;
+    route = {
+      // 任一端使用 relay candidate，媒體就經過 TURN 伺服器轉送。
+      relay: local?.candidateType === "relay" || remote?.candidateType === "relay",
+      local: local?.candidateType || null,
+      remote: remote?.candidateType || null,
+      protocol: local?.protocol || remote?.protocol || null,
+    };
+  }
+  return { sample, view: { latencyMs, rttMs, bufferMs, width, height, fps, bitrateBps, route } };
+}
+
+export const STAT_PLACEHOLDER = "—";
+
+export function formatBitrate(bps) {
+  if (!Number.isFinite(bps)) return STAT_PLACEHOLDER;
+  return bps < 1_000_000 ? `${Math.round(bps / 1000)} kbps` : `${(bps / 1_000_000).toFixed(2)} Mbps`;
+}
+
+export function formatPlaybackStats(view) {
+  const empty = STAT_PLACEHOLDER;
+  if (!view) return { latency: empty, resolution: empty, fps: empty, bitrate: empty, route: empty };
+  const ms = (value) => Math.round(value);
+  let latency = empty;
+  if (view.latencyMs !== null) {
+    latency = `約 ${ms(view.latencyMs)} ms（RTT/2 ${ms(view.rttMs / 2)}＋緩衝 ${ms(view.bufferMs)}）`;
+  } else if (view.bufferMs !== null) {
+    latency = `${empty}（緩衝 ${ms(view.bufferMs)} ms，尚無 RTT）`;
+  } else if (view.rttMs !== null) {
+    latency = `${empty}（RTT/2 ${ms(view.rttMs / 2)} ms，尚無緩衝資料）`;
+  }
+  let route = empty;
+  if (view.route) {
+    const pairText = `${view.route.local || "?"}↔${view.route.remote || "?"}`;
+    const protocol = view.route.protocol ? `，${view.route.protocol.toUpperCase()}` : "";
+    route = `${view.route.relay ? "TURN 中繼" : "直連"}（${pairText}${protocol}）`;
+  }
+  return {
+    latency,
+    resolution: view.width && view.height ? `${view.width}×${view.height}` : empty,
+    fps: view.fps === null ? empty : `${Math.round(view.fps)} fps`,
+    bitrate: formatBitrate(view.bitrateBps),
+    route,
+  };
+}
+
 export class PeerSession {
   constructor(configuration, { onIce, onState, onTrack, PeerConnection = globalThis.RTCPeerConnection } = {}) {
     this.pc = new PeerConnection(configuration);
@@ -99,6 +291,29 @@ export class PeerSession {
 
   applyAnswer(description) {
     return this.enqueue(() => this.setRemote(description));
+  }
+
+  // 排在 SDP 佇列之後執行：setLocalDescription 完成後 encodings 才確定，
+  // 也避免同一個 sender 的多次 setParameters 互相覆蓋 transactionId。
+  limitSenders({ maxBitrate, degradationPreference = DEGRADATION_PREFERENCE } = {}) {
+    return this.enqueue(async () => {
+      if (typeof this.pc.getSenders !== "function") return false;
+      const senders = this.pc.getSenders().filter((sender) => (
+        sender?.track?.kind === "video" && typeof sender.getParameters === "function" && typeof sender.setParameters === "function"
+      ));
+      if (!senders.length) return false;
+      let applied = true;
+      for (const sender of senders) {
+        if (this.closed) return false;
+        if (!await applySenderLimit(sender, maxBitrate, degradationPreference)) applied = false;
+      }
+      return applied;
+    }).then((result) => result === true, () => false);
+  }
+
+  getStats() {
+    if (this.closed || typeof this.pc.getStats !== "function") return Promise.resolve(null);
+    return this.pc.getStats();
   }
 
   addCandidate(candidate) {

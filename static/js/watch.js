@@ -1,4 +1,7 @@
-import { loadIce, request, PeerSession, mediaErrorMessage } from "./webrtc-common.js";
+import {
+  loadIce, request, PeerSession, mediaErrorMessage,
+  preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats,
+} from "./webrtc-common.js";
 
 const video = document.getElementById("remote-video");
 const status = document.getElementById("watch-status");
@@ -6,6 +9,16 @@ const error = document.getElementById("watch-error");
 const mediaState = document.getElementById("media-state");
 const play = document.getElementById("play-media");
 const retry = document.getElementById("retry-watch");
+// 連線數據面板：每秒以 getStats 更新，收合由原生 <details> 處理。
+const statFields = {
+  latency: document.getElementById("stat-latency"),
+  resolution: document.getElementById("stat-resolution"),
+  fps: document.getElementById("stat-fps"),
+  bitrate: document.getElementById("stat-bitrate"),
+  route: document.getElementById("stat-route"),
+};
+const bufferTarget = document.getElementById("stat-buffer-target");
+const STATS_INTERVAL_MS = 1000;
 const socket = io("/webrtc", { autoConnect: false });
 let configuration;
 let roomState = { live: false };
@@ -21,15 +34,48 @@ function updateControls() { retry.disabled = !socket.connected || retrying || !r
 function isCurrent(value) {
   return peer === value && !value.session.closed && roomState.live && roomState.stream_id === value.streamId;
 }
+function renderStats(view) {
+  const text = formatPlaybackStats(view);
+  for (const [name, element] of Object.entries(statFields)) element.textContent = text[name];
+}
+
+function renderBufferTarget(applied) {
+  bufferTarget.textContent = applied === undefined
+    ? "播放緩衝目標：等待影音軌道。"
+    : applied ? "播放緩衝目標：已設為 0 ms（不額外加緩衝）。" : "播放緩衝目標：此瀏覽器不支援，使用預設緩衝。";
+}
+
+// 用串接的 setTimeout，上一次 getStats 完成才排下一次，避免慢速讀取重疊。
+function scheduleStats(value) {
+  clearTimeout(value.statsTimer);
+  value.statsTimer = setTimeout(async () => {
+    if (!isCurrent(value)) return;
+    try {
+      const report = await value.session.getStats();
+      if (report && isCurrent(value)) {
+        const result = readPlaybackStats(report, value.statsSample);
+        value.statsSample = result.sample;
+        renderStats(result.view);
+      }
+    } catch {
+      // 單次讀取失敗只略過，不影響播放；下一秒再試。
+    }
+    if (isCurrent(value)) scheduleStats(value);
+  }, STATS_INTERVAL_MS);
+}
+
 function closePeer() {
   clearTimeout(retryTimer);
   if (peer) {
     clearTimeout(peer.timer);
+    clearTimeout(peer.statsTimer);
     peer.session.close();
     peer = null;
   }
   video.srcObject = null;
   play.hidden = true;
+  renderStats(null);
+  renderBufferTarget(undefined);
 }
 
 async function resumePlayback() {
@@ -121,6 +167,10 @@ socket.on("peer:prepare", (info) => {
     onIce: (candidate) => { void signal("webrtc:ice", value, { candidate }); },
     onTrack: (event) => {
       if (!isCurrent(value)) return;
+      // 影像與聲音各觸發一次；兩者都套用成功才顯示「已設為 0 ms」。
+      const applied = preferLowLatencyPlayback(event.receiver);
+      value.bufferTarget = value.bufferTarget === undefined ? applied : value.bufferTarget && applied;
+      renderBufferTarget(value.bufferTarget);
       if (event.streams[0]) video.srcObject = event.streams[0];
       else {
         if (!video.srcObject) video.srcObject = new MediaStream();
@@ -153,6 +203,7 @@ socket.on("peer:prepare", (info) => {
   value.timer = setTimeout(() => {
     if (isCurrent(value) && value.session.pc.connectionState !== "connected") scheduleRetry(value, 0);
   }, 20000);
+  scheduleStats(value);
   status.textContent = "正在接收主播的影音連線…";
 });
 
