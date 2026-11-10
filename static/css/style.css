@@ -1,37 +1,463 @@
+/* StreamTogether 全站設計變數與共用元件；各頁樣式只引用這裡的變數，不另寫顏色值。 */
 :root {
-  color-scheme: light;
-  font-family: system-ui, "Microsoft JhengHei", sans-serif;
-  color: #172e39;
-  background: #f4f7f8;
+  color-scheme: dark;
+
+  /* 底色：頁面 → 卡片 → 輸入框／次要按鈕 → hover */
+  --bg: #0f0f14;
+  --surface: #18181f;
+  --surface-2: #22222c;
+  --surface-3: #2c2c38;
+  --border: #2e2e3a;
+  --border-strong: #3d3d4c;
+
+  /* 文字 */
+  --text: #ececf1;
+  --text-muted: #a1a1b3;
+  --text-faint: #8a8a9a;
+
+  /* 品牌色：白字對比約 5.7:1 */
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --accent-text: #b79cff;
+  --accent-soft: rgba(124, 58, 237, 0.16);
+
+  /* 狀態色 */
+  --live: #ef4444;
+  --live-soft: rgba(239, 68, 68, 0.16);
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.14);
+  --danger: #f87171;
+  --danger-strong: #dc2626;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+  --gold: #f5b942;
+  --gold-soft: rgba(245, 185, 66, 0.14);
+  --silver: #c7cbd6;
+  --bronze: #d08a5a;
+
+  /* 字體：只用系統字體，不載入外部字型 */
+  --font-sans: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.875rem;
+  --fs-base: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: 1.75rem;
+  --fs-hero: clamp(2rem, 6vw, 3.25rem);
+
+  /* 圓角 */
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* 間距：4px 基準 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --focus-ring: 0 0 0 3px rgba(124, 58, 237, 0.55);
+  --topbar-h: 56px;
+  --page-max: 88rem;
+
+  font-family: var(--font-sans);
+  color: var(--text);
+  background: var(--bg);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  padding: 3rem 1.25rem;
+  min-height: 100vh;
+  color: var(--text);
+  background: var(--bg);
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
 }
 
 main {
+  width: 100%;
   max-width: 44rem;
   margin: 0 auto;
-  padding: 2rem;
-  border: 1px solid #d9e3e7;
-  border-radius: 1rem;
-  background: #fff;
+  padding: var(--space-6) var(--space-4) var(--space-7);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 h1 {
-  overflow-wrap: anywhere;
-  font-size: clamp(1.8rem, 5vw, 2.8rem);
+  font-size: var(--fs-xl);
+}
+
+h2 {
+  font-size: var(--fs-lg);
+}
+
+h3 {
+  font-size: var(--fs-base);
 }
 
 p {
   line-height: 1.7;
 }
 
-.eyebrow {
-  color: #466575;
+a {
+  color: var(--accent-text);
+  text-underline-offset: 3px;
 }
 
-a {
-  color: #086b7c;
+a:hover {
+  color: var(--text);
+}
+
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* 只給螢幕閱讀器的標題 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+}
+
+/* 共用按鈕：button 元素與連結型按鈕 .button 外觀一致。 */
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.5rem;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: #fff;
+  background: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+button:hover:not(:disabled),
+.button:hover {
+  color: #fff;
+  background: var(--accent-hover);
+}
+
+button.secondary-button,
+.button.secondary {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+button.secondary-button:hover:not(:disabled),
+.button.secondary:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+button:disabled {
+  color: var(--text-faint);
+  background: var(--surface-2);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+.button.large {
+  min-height: 3.25rem;
+  padding: var(--space-3) var(--space-6);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-lg);
+}
+
+/* 卡片 */
+.card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-base);
+}
+
+/* 直播狀態徽章：預設顯示「未開播」，加上 .is-live 或由頁面 :has() 規則切換成 LIVE。 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: var(--surface-3);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.badge-live .badge-on,
+.badge-live.is-live .badge-off {
+  display: none;
+}
+
+.badge-live.is-live .badge-on {
+  display: inline;
+}
+
+.badge-live.is-live {
+  color: #fff;
+  background: var(--live);
+}
+
+.badge-live.is-live::before {
+  background: #fff;
+  animation: live-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge::before {
+    animation: none !important;
+  }
+}
+
+/* 數據卡：大數字＋小標籤 */
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.stat-label {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.stat-value {
+  color: var(--text);
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+/* ===== 首頁 ===== */
+.home-page {
+  max-width: 64rem;
+}
+
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: center;
+  padding: var(--space-7) 0 var(--space-6);
+}
+
+.home-hero h1 {
+  font-size: var(--fs-hero);
+  letter-spacing: -0.01em;
+}
+
+.home-hero h1 span {
+  color: var(--accent-text);
+}
+
+.home-lead {
+  margin: var(--space-4) 0 var(--space-5);
+  color: var(--text-muted);
+  font-size: var(--fs-lg);
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.live-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background:
+    linear-gradient(135deg, var(--accent-soft), transparent 60%),
+    var(--surface);
+  box-shadow: var(--shadow-card);
+  text-decoration: none;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.live-card:hover {
+  color: var(--text);
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.live-card .badge {
+  align-self: flex-start;
+}
+
+.live-card.is-live {
+  border-color: rgba(239, 68, 68, 0.5);
+  background:
+    linear-gradient(135deg, var(--live-soft), transparent 60%),
+    var(--surface);
+}
+
+.live-card-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius);
+  background: #000;
+  color: var(--text-faint);
+  font-size: 2.5rem;
+}
+
+.live-card.is-live .live-card-preview {
+  color: var(--live);
+}
+
+.live-card h2 {
+  font-size: var(--fs-lg);
+}
+
+.live-card p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-grid .card {
+  padding: var(--space-5);
+}
+
+.feature-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 1.3rem;
+}
+
+.feature-grid p {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.home-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+}
+
+.home-footer p {
+  margin: 0;
+}
+
+@media (max-width: 52rem) {
+  .home-hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: var(--space-5);
+  }
+
+  .feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 38rem) {
+  main {
+    padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+
+  .home-actions .button {
+    flex: 1 1 100%;
+  }
 }

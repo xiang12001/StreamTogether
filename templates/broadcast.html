@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>開始直播 | StreamTogether</title>
+    <title>主播後台 | StreamTogether</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
@@ -11,50 +11,77 @@
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
   </head>
   <body>
-    <main class="live-page">
-      {% include '_account_nav.html' %}
-      <header class="live-header">
-        <div>
-          <p class="eyebrow">StreamTogether · 主播頁面</p>
-          <h1>開始你的直播</h1>
+    {% include '_account_nav.html' %}
+    <main class="live-page studio-page">
+      {# LIVE 徽章由 media.css 依攝影機按鈕是否啟用切換：broadcast.js 只在開播成功後啟用它。 #}
+      <header class="studio-header">
+        <div class="studio-title">
+          <h1>主播後台</h1>
+          <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
         </div>
-        <nav class="live-nav" aria-label="網站導覽">
-          <a href="{{ url_for('index') }}">首頁</a>
-          <a href="{{ url_for('watch') }}">觀看直播</a>
-          <a href="{{ url_for('chat') }}">聊天室</a>
-        </nav>
+        {# 另開分頁：離開這一頁會結束直播。 #}
+        <a class="button secondary" href="{{ url_for('watch') }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
       </header>
-      <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
-      <section class="video-panel" aria-labelledby="preview-heading">
-        <div class="panel-heading">
-          <h2 id="preview-heading">本機預覽</h2>
-          <p>觀眾影音連線：<span id="broadcast-viewers">0</span></p>
+
+      <div class="studio-layout">
+        <div class="studio-main">
+          <section class="video-panel card" aria-labelledby="preview-heading">
+            <div class="card-title">
+              <h2 id="preview-heading">本機預覽</h2>
+              <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
+            </div>
+            <div class="video-stage">
+              <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
+              {# 未開播提示：media.css 在「停止直播」按鈕啟用（開始擷取後）時隱藏，不需要 JS。 #}
+              <div class="preview-placeholder" aria-hidden="true">
+                <svg class="preview-placeholder-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="6" width="13" height="12" rx="2.5"></rect>
+                  <path d="M15.5 10.5 21 7.5v9l-5.5-3"></path>
+                </svg>
+                <p>按「開始直播」開啟鏡頭</p>
+              </div>
+              <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
+              <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
+            </div>
+            <div class="media-controls studio-controls" role="group" aria-label="直播控制">
+              <button id="start-broadcast" type="button">開始直播</button>
+              <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
+              <button id="toggle-camera" class="secondary-button" type="button" disabled>關閉攝影機</button>
+              <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
+            </div>
+            <p id="broadcast-error" class="media-error" role="alert"></p>
+          </section>
+
+          <section class="card" aria-labelledby="quality-heading">
+            <h2 id="quality-heading" class="card-title">連線數據</h2>
+            <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
+            <p class="stats-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
+          </section>
         </div>
-        <div class="video-stage">
-          <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
-          <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
-          <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
-        </div>
-        <p id="broadcast-quality" class="media-note">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
-        <p class="media-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
-        <div class="media-controls" aria-label="直播控制">
-          <button id="start-broadcast" type="button">開始直播</button>
-          <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
-          <button id="toggle-camera" class="secondary-button" type="button" disabled>關閉攝影機</button>
-          <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
-        </div>
-        <p id="broadcast-error" class="media-error" role="alert"></p>
-        <section class="gift-board" aria-labelledby="gift-board-heading">
-          <h3 id="gift-board-heading">本場斗內排行榜（前 5 名）</h3>
-          <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
-          <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
-        </section>
-      </section>
-      <aside class="media-guidance" aria-label="本機測試提示">
-        <h2>本機測試</h2>
-        <p>請從 http://127.0.0.1:5000 或 localhost 開啟，並允許攝影機與麥克風權限。另一個 Chrome 分頁開啟觀看頁面，即可測試影音。</p>
-        <p>同一台電腦測試時請使用耳機，避免觀眾播放的聲音被主播麥克風再次收音。關閉這個分頁會結束直播。</p>
-      </aside>
+
+        <aside class="studio-side" aria-label="直播概況">
+          <div class="card stat-card">
+            <span class="stat-label">觀眾影音連線</span>
+            <span id="broadcast-viewers" class="stat-value">0</span>
+          </div>
+          <section class="card" aria-labelledby="status-heading">
+            <h2 id="status-heading" class="card-title">直播狀態</h2>
+            <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
+          </section>
+          <section class="gift-board card" aria-labelledby="gift-board-heading">
+            <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
+            <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+            <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+          </section>
+          <section class="media-guidance card" aria-labelledby="guidance-heading">
+            <h2 id="guidance-heading" class="card-title">使用提示</h2>
+            <ul class="tip-list">
+              <li><span aria-hidden="true">🎧</span>同一台電腦測試請戴耳機</li>
+              <li><span aria-hidden="true">⚠️</span>關閉此分頁會結束直播</li>
+            </ul>
+          </section>
+        </aside>
+      </div>
       <noscript>請啟用 JavaScript，才能使用直播功能。</noscript>
     </main>
   </body>

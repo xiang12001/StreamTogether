@@ -824,3 +824,34 @@ test("頁面程式使用的 DOM id 都存在於實際 template", async () => {
     for (const id of ids) assert.ok(template.includes(`id="${id}"`), `${page}.html 缺少 id="${id}"`);
   }
 });
+
+test("聊天室與首頁程式使用的 DOM id、class 都存在於實際 template", async () => {
+  const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+  for (const [script, templates] of [
+    ["static/js/chat.js", ["templates/_chat_panel.html"]],
+    ["static/js/app.js", ["templates/index.html"]],
+  ]) {
+    const source = await read(script);
+    const markup = (await Promise.all(templates.map(read))).join("\n");
+    const ids = [...source.matchAll(/getElementById\("([^"]+)"\)/g)].map((match) => match[1]);
+    assert.ok(ids.length > 0);
+    for (const id of ids) assert.ok(markup.includes(`id="${id}"`), `${templates} 缺少 id="${id}"`);
+    // chat.js 以 querySelector 找捲動容器，改版時 class 也要保留。
+    for (const [, name] of source.matchAll(/querySelector\("\.([\w-]+)"\)/g)) {
+      assert.match(markup, new RegExp(`class="[^"]*\\b${name}\\b`), `${templates} 缺少 class="${name}"`);
+    }
+  }
+});
+
+test("樣式與 template 不載入外部 CDN、字型或 @import", async () => {
+  const { readdir } = await import("node:fs/promises");
+  for (const [directory, extension] of [["static/css", ".css"], ["templates", ".html"]]) {
+    const folder = new URL(`../${directory}/`, import.meta.url);
+    for (const name of (await readdir(folder)).filter((file) => file.endsWith(extension))) {
+      const source = await readFile(new URL(name, folder), "utf8");
+      assert.doesNotMatch(source, /@import/, `${directory}/${name} 不應使用 @import`);
+      assert.doesNotMatch(source, /url\(\s*["']?(?:https?:)?\/\//, `${directory}/${name} 不應載入外部 url()`);
+      assert.doesNotMatch(source, /<(?:script|link)\b[^>]*(?:src|href)="(?:https?:)?\/\//, `${directory}/${name} 不應載入外部 script／stylesheet`);
+    }
+  }
+});

@@ -13,55 +13,83 @@
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
   </head>
   <body>
-    <main class="live-page">
-      {% include '_account_nav.html' %}
-      <header class="live-header">
-        <div>
-          <p class="eyebrow">StreamTogether · 觀眾頁面</p>
-          <h1>一起看直播</h1>
-        </div>
-        <nav class="live-nav" aria-label="網站導覽">
-          <a href="{{ url_for('index') }}">首頁</a>
-          <a href="{{ url_for('broadcast') }}">開始直播</a>
-          <a href="{{ url_for('chat') }}">獨立聊天室</a>
-        </nav>
-      </header>
+    {% include '_account_nav.html' %}
+    {# 桌面：影片與下方資訊在左、聊天室在右；手機：影片 → 聊天室 → 資訊上下排列。 #}
+    <main class="live-page watch-page">
       <div class="watch-layout">
-        <section class="video-panel" aria-labelledby="watch-heading">
-          <h2 id="watch-heading">直播畫面</h2>
-          <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
+        <section class="watch-player" aria-labelledby="watch-heading">
+          <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
           <div class="video-stage">
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
           </div>
-          <div class="reaction-bar" role="group" aria-label="表情反應（直播中才能使用）">
-            <button id="reaction-heart" class="reaction-button" type="button" disabled aria-label="送出愛心" title="愛心">❤️</button>
-            <button id="reaction-laugh" class="reaction-button" type="button" disabled aria-label="送出大笑" title="大笑">😂</button>
-            <button id="reaction-clap" class="reaction-button" type="button" disabled aria-label="送出拍手" title="拍手">👏</button>
-            <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
+        </section>
+
+        <section class="watch-chat" aria-labelledby="chat-heading">
+          <div class="watch-chat-header">
+            <h2 id="chat-heading">即時聊天室</h2>
           </div>
-          <section class="gift-panel" aria-labelledby="gift-heading">
-            <div class="gift-panel-heading">
-              <h3 id="gift-heading">送禮物</h3>
-              <p class="gift-balance">剩餘點數：<strong id="gift-balance">—</strong></p>
+          {% include '_chat_panel.html' %}
+        </section>
+
+        <div class="watch-details">
+          {# LIVE 徽章由 media.css 依表情按鈕是否啟用切換：watch.js 只在連線且直播中時啟用它們。 #}
+          <section class="streamer-card card" aria-labelledby="streamer-heading">
+            <div class="streamer-row">
+              <span class="streamer-avatar" aria-hidden="true">ST</span>
+              <div class="streamer-meta">
+                <div class="streamer-title">
+                  <h1 id="streamer-heading">StreamTogether 直播間</h1>
+                  <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
+                </div>
+                <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
+              </div>
+              <div class="media-controls streamer-actions">
+                <button id="play-media" type="button" hidden>播放影像與聲音</button>
+                <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
+              </div>
             </div>
-            {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
-            <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
-            <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
-            {% if not current_user %}
-            <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
-            {% endif %}
-            <p id="gift-error" class="media-error" role="alert"></p>
-            <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點。</p>
+            <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
+            <p id="watch-error" class="media-error" role="alert"></p>
           </section>
-          <section class="gift-board" aria-labelledby="gift-board-heading">
-            <h3 id="gift-board-heading">本場斗內排行榜（前 5 名）</h3>
-            <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
-            <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
-          </section>
-          <details id="watch-stats" class="media-stats" open>
-            <summary>連線數據（每秒更新）</summary>
+
+          <div class="details-grid">
+            <div class="interact-card card">
+              <div class="reaction-row">
+                <h3 class="section-label">表情反應</h3>
+                <div class="reaction-bar" role="group" aria-label="表情反應（直播中才能使用）">
+                  <button id="reaction-heart" class="reaction-button" type="button" disabled aria-label="送出愛心" title="愛心">❤️</button>
+                  <button id="reaction-laugh" class="reaction-button" type="button" disabled aria-label="送出大笑" title="大笑">😂</button>
+                  <button id="reaction-clap" class="reaction-button" type="button" disabled aria-label="送出拍手" title="拍手">👏</button>
+                  <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
+                </div>
+              </div>
+              <section class="gift-panel" aria-labelledby="gift-heading">
+                <div class="gift-panel-heading">
+                  <h3 id="gift-heading" class="section-label">送禮物</h3>
+                  <p class="gift-balance">剩餘點數 <strong id="gift-balance">—</strong></p>
+                </div>
+                {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
+                <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
+                <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
+                {% if not current_user %}
+                <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
+                {% endif %}
+                <p id="gift-error" class="media-error" role="alert"></p>
+                <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點。</p>
+              </section>
+            </div>
+
+            <section class="gift-board card" aria-labelledby="gift-board-heading">
+              <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
+              <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+              <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+            </section>
+          </div>
+
+          <details id="watch-stats" class="media-stats card" open>
+            <summary>連線數據<span class="muted">每秒更新</span></summary>
             <dl class="stats-grid">
               <div><dt>估計延遲</dt><dd id="stat-latency">—</dd></div>
               <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>
@@ -72,18 +100,9 @@
             <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
             <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示；完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
           </details>
-          <p id="media-state" class="media-note">尚未收到主播的攝影機與麥克風狀態。</p>
-          <div class="media-controls">
-            <button id="play-media" type="button" hidden>播放影像與聲音</button>
-            <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
-          </div>
-          <p id="watch-error" class="media-error" role="alert"></p>
-          <p class="media-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
-        </section>
-        <section class="watch-chat" aria-labelledby="chat-heading">
-          <h2 id="chat-heading">即時聊天室</h2>
-          {% include '_chat_panel.html' %}
-        </section>
+
+          <p class="media-note playback-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
+        </div>
       </div>
       <noscript>請啟用 JavaScript，才能觀看直播。</noscript>
     </main>

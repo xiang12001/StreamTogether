@@ -71,7 +71,9 @@ def create_app(test_config=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        # 只讀取載入當下是否有主播，不帶出主播帳號或連線資訊；重新整理才會更新。
+        is_live = app.extensions["webrtc_room"].broadcaster_id is not None
+        return render_template("index.html", is_live=is_live)
 
     @app.get("/chat")
     @login_required
