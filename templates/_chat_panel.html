@@ -1,11 +1,11 @@
-{# 訪客可以觀看直播；只有登入帳號會建立聊天室連線。 #}
-{% if current_user %}
+{# 訪客也會連上聊天室，可以閱讀紀錄與即時訊息；只有登入帳號會顯示發言表單。 #}
 <p id="connection-status" class="connection-status" role="status">正在連線…</p>
 <section class="conversation" aria-label="聊天紀錄">
   <p class="history-note">進入時載入最近 50 則訊息，時間依這台裝置顯示。</p>
   <p id="empty-chat" class="empty-chat">正在載入聊天紀錄…</p>
   <ol id="messages" role="log" aria-label="即時訊息" aria-live="polite" aria-relevant="additions"></ol>
 </section>
+{% if current_user %}
 <form id="chat-form">
   <p class="chat-account">發言帳號：<strong>{{ current_user.username }}</strong></p>
   <label for="content">訊息</label>
@@ -20,10 +20,10 @@
   </p>
   <button id="send-button" type="submit" disabled>送出訊息</button>
 </form>
-<noscript>請啟用 JavaScript，才能使用即時聊天室。</noscript>
 {% else %}
 <div class="chat-guest-prompt">
-  <p>訪客可以觀看直播。登入後即可查看最近 50 則聊天紀錄，並以帳號名稱發言。</p>
-  <p class="chat-guest-actions"><a class="button" href="{{ url_for('auth.login', next=request.path) }}">登入聊天</a> <a class="button secondary" href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a></p>
+  <p>訪客可以閱讀聊天，登入後即可用帳號名稱發言。</p>
+  <p class="chat-guest-actions"><a class="button" href="{{ url_for('auth.login', next=request.path) }}">登入發言</a> <a class="button secondary" href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a></p>
 </div>
 {% endif %}
+<noscript>請啟用 JavaScript，才能使用即時聊天室。</noscript>

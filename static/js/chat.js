@@ -1,16 +1,18 @@
 "use strict";
 
 (() => {
-  const form = document.getElementById("chat-form");
-  // 訪客觀看頁沒有輸入表單，不建立聊天室 Socket，也不影響影音 Socket。
-  if (!form) return;
+  const messageList = document.getElementById("messages");
+  // 頁面沒有聊天室區塊時不建立聊天室 Socket，也不影響影音 Socket。
+  if (!messageList) return;
 
+  // 訪客頁沒有輸入表單：仍連上 /chat 閱讀紀錄與即時訊息，但不能發言（伺服器同樣會拒絕）。
+  const form = document.getElementById("chat-form");
+  const readOnly = !form;
   const content = document.getElementById("content");
   const sendButton = document.getElementById("send-button");
   const status = document.getElementById("connection-status");
   const errorMessage = document.getElementById("chat-error");
   const characterCount = document.getElementById("character-count");
-  const messageList = document.getElementById("messages");
   const emptyChat = document.getElementById("empty-chat");
   const conversation = document.querySelector(".conversation");
   const loginPrompt = document.getElementById("chat-login-prompt");
@@ -31,6 +33,7 @@
   const socket = io("/chat", { autoConnect: false });
 
   function updateForm() {
+    if (readOnly) return;
     // 使用 Unicode code point 計數，與 Python len 一致，包含 emoji。
     const length = Array.from(content.value.trim()).length;
     characterCount.textContent = `${length} / 200 字`;
@@ -44,7 +47,8 @@
     if (authRequired) return;
     const ready = socket.connected && historyReady;
     status.dataset.connected = String(ready);
-    status.textContent = ready ? "已連線，可以開始聊天。" : "正在連線並載入紀錄…";
+    if (!ready) status.textContent = "正在連線並載入紀錄…";
+    else status.textContent = readOnly ? "已連線，正在接收即時訊息；登入後即可發言。" : "已連線，可以開始聊天。";
     updateForm();
   }
 
@@ -104,7 +108,7 @@
     }
     messageList.replaceChildren(fragment);
     emptyChat.hidden = messages.size + giftLines.size > 0;
-    emptyChat.textContent = "還沒有訊息，來打聲招呼吧。";
+    emptyChat.textContent = readOnly ? "還沒有訊息。" : "還沒有訊息，來打聲招呼吧。";
     if (nearBottom) conversation.scrollTop = conversation.scrollHeight;
   }
 
@@ -147,11 +151,12 @@
     historyReady = false;
     updateForm();
     status.dataset.connected = "false";
-    status.textContent = "連線中斷，正在重新連線；未送出的文字會保留。";
+    status.textContent = readOnly ? "連線中斷，正在重新連線…" : "連線中斷，正在重新連線；未送出的文字會保留。";
   });
   socket.on("connect_error", (error) => {
     // namespace 被後端拒絕時 Socket.IO 不會自動重試；網路暫時中斷仍可重連。
-    if (error?.data?.code === "AUTH_REQUIRED" || socket.active === false) {
+    // 訪客不是因為登入被拒（例如資料庫暫時無法讀取），不顯示重新登入提示。
+    if (!readOnly && (error?.data?.code === "AUTH_REQUIRED" || socket.active === false)) {
       requireLogin("聊天室連線遭拒，請確認登入狀態後重新整理。");
       return;
     }
@@ -161,58 +166,61 @@
     status.textContent = "暫時無法連線，請確認伺服器狀態後重新整理。";
   });
 
-  socket.on("chat:auth_required", (response) => requireLogin(response?.error));
-  content.addEventListener("input", () => {
-    if (authRequired) return;
-    errorMessage.textContent = Array.from(content.value.trim()).length > 200 ? "訊息最多 200 字。" : "";
-    updateForm();
-  });
-  content.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  });
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (sending) return;
-    if (authRequired) {
-      errorMessage.textContent = "請重新登入後再聊天。";
-      return;
-    }
-    if (!socket.connected || !historyReady) {
-      errorMessage.textContent = "尚未連線，請稍後再送出。";
-      return;
-    }
-    const draft = content.value;
-    // 名稱由伺服器的登入帳號決定，瀏覽器不提供可冒用的 nickname。
-    const payload = { content: draft.trim() };
-    if (!payload.content || Array.from(payload.content).length > 200) {
-      errorMessage.textContent = "訊息不可為空白，最多 200 字。";
-      return;
-    }
-    errorMessage.textContent = "";
-    sending = true;
-    updateForm();
-    socket.timeout(7000).emit("chat:send", payload, (error, response) => {
-      sending = false;
-      if (error) {
-        errorMessage.textContent = "未收到送出確認，訊息可能已送出；請先查看紀錄再決定是否重送。";
-      } else if (!response || !response.ok) {
-        if (response?.code === "AUTH_REQUIRED") {
-          requireLogin(response.error);
-          return;
-        }
-        errorMessage.textContent = response?.error || "訊息未能送出，請稍後再試。";
-      } else {
-        addMessage(response.message);
-        renderMessages();
-        if (content.value === draft) content.value = "";
-        content.focus();
-      }
+  if (!readOnly) {
+    socket.on("chat:auth_required", (response) => requireLogin(response?.error));
+    content.addEventListener("input", () => {
+      if (authRequired) return;
+      errorMessage.textContent = Array.from(content.value.trim()).length > 200 ? "訊息最多 200 字。" : "";
       updateForm();
     });
-  });
+    content.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (sending) return;
+      if (authRequired) {
+        errorMessage.textContent = "請重新登入後再聊天。";
+        return;
+      }
+      if (!socket.connected || !historyReady) {
+        errorMessage.textContent = "尚未連線，請稍後再送出。";
+        return;
+      }
+      const draft = content.value;
+      // 名稱由伺服器的登入帳號決定，瀏覽器不提供可冒用的 nickname。
+      const payload = { content: draft.trim() };
+      if (!payload.content || Array.from(payload.content).length > 200) {
+        errorMessage.textContent = "訊息不可為空白，最多 200 字。";
+        return;
+      }
+      errorMessage.textContent = "";
+      sending = true;
+      updateForm();
+      socket.timeout(7000).emit("chat:send", payload, (error, response) => {
+        sending = false;
+        if (error) {
+          errorMessage.textContent = "未收到送出確認，訊息可能已送出；請先查看紀錄再決定是否重送。";
+        } else if (!response || !response.ok) {
+          if (response?.code === "AUTH_REQUIRED") {
+            requireLogin(response.error);
+            return;
+          }
+          // 包含伺服器限流（RATE_LIMITED）：保留草稿，稍後可直接再按送出。
+          errorMessage.textContent = response?.error || "訊息未能送出，請稍後再試。";
+        } else {
+          addMessage(response.message);
+          renderMessages();
+          if (content.value === draft) content.value = "";
+          content.focus();
+        }
+        updateForm();
+      });
+    });
+  }
 
   updateForm();
   socket.connect();

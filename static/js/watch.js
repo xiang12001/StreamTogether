@@ -3,8 +3,13 @@ import {
   preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
 import { GiftLayer, Leaderboard, formatPoints } from "./gifts.js";
+import { DanmakuLayer } from "./danmaku.js";
 
 const video = document.getElementById("remote-video");
+// 直播標題與觀看人數：都由伺服器推送，這裡只以 textContent 顯示。
+const heading = document.getElementById("streamer-heading");
+const DEFAULT_HEADING = "StreamTogether 直播間";
+const viewerCount = document.getElementById("viewer-count");
 const status = document.getElementById("watch-status");
 const error = document.getElementById("watch-error");
 const mediaState = document.getElementById("media-state");
@@ -36,6 +41,10 @@ const gifts = new GiftLayer(document.getElementById("gift-layer"));
 const leaderboard = new Leaderboard(
   document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
 );
+// 彈幕：聊天訊息飄過影片；觀眾可開關，偏好只存在這個瀏覽器。
+const danmaku = new DanmakuLayer(document.getElementById("danmaku-layer"));
+const danmakuToggle = document.getElementById("danmaku-toggle");
+const DANMAKU_PREFERENCE_KEY = "streamtogether.danmaku";
 const STATS_INTERVAL_MS = 1000;
 const socket = io("/webrtc", { autoConnect: false });
 let configuration;
@@ -55,6 +64,47 @@ let giftPending = false;
 let giftSyncVersion = 0;
 // 只清除 sync 自己顯示的錯誤，不蓋掉送禮失敗（例如 ACK 逾時）的提示。
 let giftSyncFailed = false;
+let danmakuEnabled = readDanmakuPreference();
+
+// 無痕視窗或封鎖網站資料時 localStorage 可能不存在或丟出例外，此時預設開啟、不記住。
+function readDanmakuPreference() {
+  try {
+    return globalThis.localStorage?.getItem(DANMAKU_PREFERENCE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function saveDanmakuPreference(enabled) {
+  try {
+    globalThis.localStorage?.setItem(DANMAKU_PREFERENCE_KEY, enabled ? "on" : "off");
+  } catch {
+    // 無法保存只影響下次載入，本頁仍照目前選擇運作。
+  }
+}
+
+function renderDanmakuToggle() {
+  danmakuToggle.textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";
+  danmakuToggle.setAttribute("aria-pressed", String(danmakuEnabled));
+}
+
+danmakuToggle.addEventListener("click", () => {
+  danmakuEnabled = !danmakuEnabled;
+  // 關閉時立即清掉畫面上正在飄的彈幕。
+  if (!danmakuEnabled) danmaku.clear();
+  saveDanmakuPreference(danmakuEnabled);
+  renderDanmakuToggle();
+});
+renderDanmakuToggle();
+
+function renderViewerCount(count) {
+  viewerCount.textContent = Number.isInteger(count) && count >= 0 ? count.toLocaleString("zh-TW") : "—";
+}
+
+function renderHeading() {
+  const title = roomState.live && typeof roomState.title === "string" ? roomState.title.trim() : "";
+  heading.textContent = title || DEFAULT_HEADING;
+}
 
 function giftHintText() {
   if (!giftReady) return "正在讀取禮物資料…";
@@ -254,6 +304,9 @@ socket.on("gift:show", (data) => {
   if (roomState.live && data?.stream_id === roomState.stream_id) gifts.show(data);
 });
 socket.on("gift:leaderboard", (data) => { leaderboard.apply(data); });
+// 只在直播中且觀眾開啟彈幕時顯示；沒在直播時的聊天只留在聊天室。
+socket.on("danmaku:show", (data) => { if (roomState.live && danmakuEnabled) danmaku.show(data); });
+socket.on("viewers:count", (data) => { renderViewerCount(data?.count); });
 
 function scheduleRetry(value, delay) {
   clearTimeout(retryTimer);
@@ -284,6 +337,7 @@ socket.on("stream:state", (state) => {
     retrying = false;
     closePeer();
     reactions.clear();
+    danmaku.clear();
     // 換場或停播：清掉上一場的禮物動畫，排行榜從新場次重新累計。
     gifts.clear();
     leaderboard.reset(state.live ? state.stream_id : null);
@@ -294,6 +348,7 @@ socket.on("stream:state", (state) => {
   mediaState.textContent = state.live
     ? `攝影機：${state.camera_enabled ? "開啟" : "關閉"}｜麥克風：${state.mic_enabled ? "開啟" : "靜音"}`
     : "目前沒有直播影音。";
+  renderHeading();
   updateControls();
 });
 
@@ -382,6 +437,7 @@ socket.on("disconnect", () => {
   retryVersion += 1;
   closePeer();
   reactions.clear();
+  danmaku.clear();
   gifts.clear();
   leaderboard.reset(null);
   // 重新連線後再 sync；期間停用送禮按鈕。
@@ -391,6 +447,9 @@ socket.on("disconnect", () => {
   roomState = { live: false };
   status.textContent = "網站連線中斷，正在重新連線；聊天室有自己的連線狀態。";
   mediaState.textContent = "等待重新取得主播狀態。";
+  // 重新連線時伺服器會再送一次目前人數。
+  renderViewerCount(null);
+  renderHeading();
   updateControls();
 });
 socket.on("connect_error", () => { error.textContent = "無法連到影音服務，請確認伺服器後重新整理。"; });
@@ -400,6 +459,7 @@ window.addEventListener("pagehide", () => {
   retryVersion += 1;
   closePeer();
   reactions.clear();
+  danmaku.clear();
   gifts.clear();
   socket.disconnect();
 });

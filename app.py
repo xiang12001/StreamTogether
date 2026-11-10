@@ -9,7 +9,7 @@ from flask import Flask, jsonify, render_template
 from flask_socketio import SocketIO
 
 from auth import login_required, register_auth
-from chat import register_chat_handlers
+from chat import ChatRateLimiter, register_chat_handlers
 from database import create_store
 from gifts import register_gift_handlers
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
@@ -52,6 +52,8 @@ def create_app(test_config=None):
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=app.config["SESSION_HOURS"])
     app.config["WEBRTC_ICE_SERVERS"] = ice_servers_from_setting(app.config["WEBRTC_STUN_URLS"])
     app.extensions["webrtc_room"] = LiveRoom()
+    # 聊天限流狀態只在記憶體；正式環境固定 1 個 worker，重新啟動即重設。
+    app.extensions["chat_rate_limiter"] = ChatRateLimiter()
     store = create_store(app.config, BASE_DIR)
     app.extensions["db_store"] = store
     app.extensions["chat_store"] = store
@@ -71,9 +73,12 @@ def create_app(test_config=None):
 
     @app.get("/")
     def index():
-        # 只讀取載入當下是否有主播，不帶出主播帳號或連線資訊；重新整理才會更新。
-        is_live = app.extensions["webrtc_room"].broadcaster_id is not None
-        return render_template("index.html", is_live=is_live)
+        # 只讀取載入當下是否有主播與直播標題，不帶出主播帳號或連線資訊；重新整理才會更新。
+        live_room = app.extensions["webrtc_room"]
+        with live_room.lock:
+            is_live = live_room.broadcaster_id is not None
+            stream_title = live_room.title if is_live else ""
+        return render_template("index.html", is_live=is_live, stream_title=stream_title)
 
     @app.get("/chat")
     @login_required

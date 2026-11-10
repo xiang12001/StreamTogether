@@ -6,13 +6,16 @@ import tempfile
 import unittest
 
 from app import create_app, socketio
-from tests.helpers import login_user
+from tests.helpers import csrf_from, login_user
 from webrtc import (
-    MAX_CANDIDATE_LENGTH, MAX_SDP_LENGTH, REACTION_CODES, REACTION_LIMIT, ice_servers_from_setting,
+    MAX_CANDIDATE_LENGTH, MAX_SDP_LENGTH, MAX_TITLE_LENGTH, REACTION_CODES, REACTION_LIMIT,
+    ice_servers_from_setting,
 )
 
 
 NS = "/webrtc"
+# 觀看人數在每次加入／離開時廣播；只檢查其他事件的測試先濾掉它，人數另有專門測試。
+COUNT_EVENT = "viewers:count"
 
 
 class ForbiddenStore:
@@ -52,9 +55,17 @@ class WebRTCTests(unittest.TestCase):
     def send(self, client, event, data=None):
         return client.emit(event, data, namespace=NS, callback=True)
 
+    def events(self, client):
+        """收到的完整事件（不含觀看人數）；保留名稱與 namespace，供需要比對順序的測試使用。"""
+        return [item for item in client.get_received(NS) if item["name"] != COUNT_EVENT]
+
     def received(self, client, event=None):
         events = client.get_received(NS)
-        return [item["args"][0] for item in events if event is None or item["name"] == event]
+        return [item["args"][0] for item in events
+                if (item["name"] != COUNT_EVENT if event is None else item["name"] == event)]
+
+    def counts(self, client):
+        return [payload["count"] for payload in self.received(client, COUNT_EVENT)]
 
     def start(self, client):
         result = self.send(client, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})
@@ -91,7 +102,7 @@ class WebRTCTests(unittest.TestCase):
         host, other = self.connect(authenticated=True), self.connect(authenticated=True)
         waiting = self.received(host, "stream:state")[0]
         self.assertEqual(waiting, {
-            "live": False, "broadcaster_id": None, "stream_id": None,
+            "live": False, "broadcaster_id": None, "stream_id": None, "title": "",
             "camera_enabled": False, "mic_enabled": False,
         })
         state = self.start(host)
@@ -112,7 +123,7 @@ class WebRTCTests(unittest.TestCase):
         state = self.start(host)
         connection_ids = set()
         for viewer in viewers:
-            events = viewer.get_received(NS)
+            events = self.events(viewer)
             self.assertEqual([event["name"] for event in events], ["stream:state", "peer:prepare"])
             self.assertEqual(events[0]["args"][0], state)
             connection_ids.add(events[1]["args"][0]["connection_id"])
@@ -201,7 +212,7 @@ class WebRTCTests(unittest.TestCase):
     def test_viewer_retry_rotates_only_its_pair(self):
         host, state, viewers, pairs = self.paired(2)
         self.assertTrue(self.send(viewers[0], "viewer:retry")["ok"])
-        events = host.get_received(NS)
+        events = self.events(host)
         self.assertEqual([event["name"] for event in events], ["viewer:left", "viewer:joined"])
         self.assertEqual(events[0]["args"][0], pairs[0])
         replacement = self.received(viewers[0], "peer:prepare")[0]
@@ -240,7 +251,7 @@ class WebRTCTests(unittest.TestCase):
         self.received(new_host)
         restarted = self.start(new_host)
         self.assertNotEqual(restarted["stream_id"], previous["stream_id"])
-        events = viewers[0].get_received(NS)
+        events = self.events(viewers[0])
         self.assertEqual([event["name"] for event in events], ["stream:state", "peer:prepare"])
         self.assertNotEqual(events[1]["args"][0]["connection_id"], pairs[0]["connection_id"])
 
@@ -299,7 +310,7 @@ class WebRTCTests(unittest.TestCase):
                 self.assertEqual(self.react(viewers[0], code), {"ok": True})
                 # 訪客送出後，主播、送出者自己與其他觀眾都收到同一個代號。
                 for client in (host, *viewers):
-                    self.assertEqual(client.get_received(NS), [
+                    self.assertEqual(self.events(client), [
                         {"name": "reaction:show", "args": [{"reaction": code}], "namespace": NS},
                     ])
 
@@ -381,6 +392,134 @@ class WebRTCTests(unittest.TestCase):
         self.app.extensions.update({name: ForbiddenStore() for name in saved})
         self.assertEqual(self.react(viewers[0], "wow"), {"ok": True})
         self.assertEqual(self.received(host, "reaction:show"), [{"reaction": "wow"}])
+
+    # ===== 觀看人數 =====
+    def test_viewer_count_is_sent_on_connect_and_broadcast_on_join_and_leave(self):
+        host = self.connect(authenticated=True)
+        self.assertEqual(self.counts(host), [0], "連線時單獨收到目前人數")
+        first = self.connect()
+        self.assertEqual(self.counts(first), [0])
+        self.assertEqual(self.counts(host), [], "只連線、尚未加入觀眾不算人數")
+        self.assertTrue(self.send(first, "viewer:join")["ok"])
+        for client in (host, first):
+            self.assertEqual(self.counts(client), [1])
+        second = self.connect()
+        self.assertEqual(self.counts(second), [1])
+        self.assertTrue(self.send(second, "viewer:join")["ok"])
+        for client in (host, first, second):
+            self.assertEqual(self.counts(client), [2])
+        self.assertTrue(self.send(second, "viewer:join")["ok"])
+        for client in (host, first, second):
+            self.assertEqual(self.counts(client), [], "重複 join 不改變人數，也不重發")
+        second.disconnect(namespace=NS)
+        for client in (host, first):
+            self.assertEqual(self.counts(client), [1])
+        stranger = self.connect()
+        self.received(stranger)
+        stranger.disconnect(namespace=NS)
+        for client in (host, first):
+            self.assertEqual(self.counts(client), [], "未加入觀眾的連線離開不影響人數")
+
+    def test_broadcaster_is_not_counted_and_waiting_viewers_still_count_after_stop(self):
+        host, state, viewers, pairs = self.paired(2)
+        late = self.connect()
+        self.assertEqual(self.counts(late), [2], "訪客觀眾計入、主播不計入")
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+        self.assertEqual(self.counts(host), [], "停播不改變人數")
+        self.assertEqual(self.counts(self.connect()), [2], "留在頁面等待的觀眾仍算在內")
+
+    def test_viewer_connection_that_starts_broadcast_leaves_the_audience(self):
+        host = self.connect(authenticated=True)
+        self.received(host)
+        self.assertTrue(self.send(host, "viewer:join")["ok"])
+        self.assertEqual(self.counts(host), [1])
+        self.start(host)
+        self.assertEqual(self.counts(host), [0])
+
+    # ===== 直播標題 =====
+    def start_with_title(self, client, title):
+        return self.send(client, "broadcast:start", {"camera_enabled": True, "mic_enabled": True, "title": title})
+
+    def test_title_is_normalized_kept_in_memory_and_sent_to_viewers(self):
+        viewer = self.connect()
+        self.received(viewer)
+        self.assertTrue(self.send(viewer, "viewer:join")["ok"])
+        host = self.connect(authenticated=True)
+        self.received(host)
+        result = self.start_with_title(host, "  期末\n Demo\t彩排  ")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["state"]["title"], "期末 Demo 彩排")
+        self.assertEqual(self.received(viewer, "stream:state")[-1]["title"], "期末 Demo 彩排")
+        self.assertEqual(self.received(self.connect(), "stream:state")[0]["title"], "期末 Demo 彩排",
+                         "直播中才進來的觀眾也收到標題")
+        # 直播中重送開播不會改掉標題。
+        self.assertEqual(self.start_with_title(host, "另一個標題")["state"]["title"], "期末 Demo 彩排")
+        self.assertEqual(self.app.extensions["webrtc_room"].title, "期末 Demo 彩排")
+
+    def test_title_length_counts_unicode_characters(self):
+        self.assertEqual(MAX_TITLE_LENGTH, 40)
+        host = self.connect(authenticated=True)
+        self.received(host)
+        rejected = self.start_with_title(host, "😀" * 41)
+        self.assertFalse(rejected["ok"])
+        self.assertIn("40", rejected["error"])
+        self.assertFalse(self.app.extensions["webrtc_room"].state()["live"])
+        accepted = self.start_with_title(host, "😀" * 40)
+        self.assertTrue(accepted["ok"], accepted)
+        self.assertEqual(accepted["state"]["title"], "😀" * 40)
+
+    def test_invalid_titles_are_rejected_and_blank_title_means_none(self):
+        host = self.connect(authenticated=True)
+        self.received(host)
+        for title in (1, True, [], {"text": "標題"}, "標題\x00", "鈴聲\x07", "\ud800"):
+            with self.subTest(title=repr(title)):
+                self.assertFalse(self.start_with_title(host, title)["ok"])
+        self.assertFalse(self.app.extensions["webrtc_room"].state()["live"])
+        self.assertEqual(self.received(host, "stream:state"), [])
+        for title in (None, " \n\t "):
+            with self.subTest(title=repr(title)):
+                state = self.start_with_title(host, title)["state"]
+                self.assertEqual(state["title"], "")
+                self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+
+    def test_title_is_cleared_on_stop_broadcaster_disconnect_and_logout(self):
+        room = self.app.extensions["webrtc_room"]
+        host = self.connect(authenticated=True)
+        self.received(host)
+        state = self.start_with_title(host, "第一場")["state"]
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+        self.assertEqual((room.title, room.state()["title"]), ("", ""))
+        self.assertEqual(self.start(host)["title"], "", "下一場不帶標題時不沿用上一場")
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": room.stream_id})["ok"])
+        self.assertTrue(self.start_with_title(host, "第二場")["ok"])
+        host.disconnect(namespace=NS)
+        self.assertEqual(room.title, "")
+        http = login_user(self.app, username="登出主播")
+        other = socketio.test_client(self.app, namespace=NS, flask_test_client=http)
+        self.clients.append(other)
+        self.assertTrue(self.start_with_title(other, "第三場")["ok"])
+        self.assertEqual(http.post("/logout", data={"csrf_token": csrf_from(http, "/logout")}).status_code, 302)
+        self.assertFalse(room.state()["live"])
+        self.assertEqual(room.title, "")
+
+    def test_home_page_shows_escaped_title_only_while_live(self):
+        http = self.app.test_client()
+        self.assertIn("目前沒有直播", http.get("/").get_data(as_text=True))
+        host = self.connect(authenticated=True)
+        self.received(host)
+        state = self.start(host)
+        page = http.get("/").get_data(as_text=True)
+        self.assertIn("主播正在直播", page)
+        self.assertNotIn("live-card-title", page)
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+        state = self.start_with_title(host, "<b>期末</b> Demo")["state"]
+        page = http.get("/").get_data(as_text=True)
+        self.assertIn("&lt;b&gt;期末&lt;/b&gt; Demo", page)
+        self.assertNotIn("<b>期末</b>", page)
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+        page = http.get("/").get_data(as_text=True)
+        self.assertNotIn("期末", page)
+        self.assertIn("目前沒有直播", page)
 
     def test_ice_endpoint_uses_backend_settings_and_is_not_cached(self):
         response = self.app.test_client().get("/api/ice")

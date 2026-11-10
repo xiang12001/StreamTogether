@@ -26,6 +26,9 @@ function element() {
   return node;
 }
 
+// 訪客模板只有狀態列與訊息區，表單相關元素都不存在。
+const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "character-count", "chat-login-prompt"]);
+
 function withChat({ guest = false } = {}) {
   const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
     "character-count", "messages", "empty-chat", "chat-login-prompt"];
@@ -53,7 +56,7 @@ function withChat({ guest = false } = {}) {
   };
   vm.runInNewContext(source, {
     document: {
-      getElementById(id) { return guest && id === "chat-form" ? null : elements.get(id); },
+      getElementById(id) { return guest && FORM_IDS.has(id) ? null : elements.get(id); },
       querySelector(selector) { assert.equal(selector, ".conversation"); return conversation; },
       createElement: () => element(),
       createDocumentFragment: () => element(),
@@ -72,10 +75,44 @@ const message = (id, content = "測試訊息", nickname = "帳號甲") => ({
   id, nickname, content, created_at: "2026-11-09T00:00:00.000+00:00",
 });
 
-test("訪客觀看頁不建立聊天室 Socket，仍保留其他頁面功能", () => {
+test("訪客唯讀：連上聊天室並顯示紀錄、即時訊息與禮物行，但沒有任何送出動作", () => {
   const context = withChat({ guest: true });
-  assert.equal(context.ioCalls, 0);
-  assert.equal(context.socket.listeners.size, 0);
+  const { socket, elements, outgoing } = context;
+  assert.equal(context.ioCalls, 1);
+  assert.equal(socket.connected, true);
+  assert.equal(socket.listeners.has("chat:auth_required"), false, "訪客不處理登出事件");
+  socket.server("chat:history", { messages: [message(1, "<b>歷史</b>")] });
+  assert.match(elements.get("connection-status").textContent, /登入後即可發言/);
+  assert.equal(elements.get("connection-status").dataset.connected, "true");
+  socket.server("chat:message", message(2, "即時訊息"));
+  socket.server("chat:gift", giftLine(9));
+  assert.deepEqual(rowKeys(elements), ["1", "2", "gift-9"]);
+  assert.equal(elements.get("messages").children[0].children[1].textContent, "<b>歷史</b>");
+  assert.equal(outgoing.length, 0);
+});
+
+test("訪客連線失敗只顯示連線錯誤，不顯示重新登入提示", () => {
+  const { socket, elements } = withChat({ guest: true });
+  socket.active = false;
+  socket.server("connect_error", new Error("test-only rejected"));
+  assert.equal(socket.disconnectCount, 0);
+  assert.match(elements.get("connection-status").textContent, /暫時無法連線/);
+  assert.equal(elements.get("chat-login-prompt").hidden, true, "表單元素不存在，提示維持原狀");
+});
+
+test("伺服器限流時保留草稿並顯示提示，可再次送出", () => {
+  const { socket, elements, outgoing } = withChat();
+  socket.server("chat:history", { messages: [] });
+  elements.get("content").value = "太快的訊息";
+  elements.get("content").dispatch("input");
+  elements.get("chat-form").dispatch("submit");
+  outgoing[0].ack(null, { ok: false, code: "RATE_LIMITED", error: "發言太快，請稍後再試" });
+  assert.equal(elements.get("chat-error").textContent, "發言太快，請稍後再試");
+  assert.equal(elements.get("content").value, "太快的訊息");
+  assert.equal(socket.disconnectCount, 0, "限流不是登入失效，不中斷連線");
+  assert.equal(elements.get("send-button").disabled, false);
+  elements.get("chat-form").dispatch("submit");
+  assert.equal(outgoing.length, 2);
 });
 
 test("聊天紀錄依 ID 排序去重，帳號與 HTML 訊息只當作文字呈現", () => {

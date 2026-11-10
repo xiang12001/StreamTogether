@@ -291,6 +291,15 @@ class ReleasePackageTests(unittest.TestCase):
             package_release.build_archive(self.source, output, production=True)
         self.assertEqual(output.read_bytes(), b"keep-original")
 
+    def test_every_site_script_and_template_is_in_production_allowlist(self):
+        # 新增前端模組（例如 danmaku.js）時若忘了更新清單，正式封裝會缺檔、頁面 import 失敗。
+        root = package_release.PROJECT_ROOT
+        tracked = {path.relative_to(root).as_posix()
+                   for pattern in ("static/js/*.js", "static/css/*.css", "templates/*.html")
+                   for path in root.glob(pattern)}
+        self.assertTrue(tracked)
+        self.assertEqual(tracked - set(package_release.PRODUCTION_ASSET_FILES), set())
+
 
 class OptionalNativeValidationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash"), "Windows 未提供 Bash；Ubuntu bash -n 與 --plan 待驗證")

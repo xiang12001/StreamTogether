@@ -246,6 +246,16 @@
   margin: 0;
 }
 
+/* 直播間右欄：訪客提示貼在訊息區下方，精簡成一小塊，讓訊息區撐滿剩餘高度。 */
+.watch-chat .chat-guest-prompt {
+  flex: 0 0 auto;
+  padding: var(--space-3);
+}
+
+.watch-chat .chat-guest-prompt p {
+  margin-bottom: var(--space-2);
+}
+
 @media (max-width: 38rem) {
   .chat-shell {
     padding: var(--space-3);

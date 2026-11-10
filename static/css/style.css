@@ -389,6 +389,12 @@ button:disabled {
   font-size: var(--fs-lg);
 }
 
+/* 主播輸入的直播標題：最多 40 字，長字串自動換行。 */
+.live-card .live-card-title {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .live-card p {
   margin: 0;
   color: var(--text-muted);

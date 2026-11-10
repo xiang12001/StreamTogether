@@ -21,6 +21,8 @@
           <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
           <div class="video-stage">
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
+            {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。 #}
+            <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
           </div>
@@ -29,6 +31,8 @@
         <section class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">
             <h2 id="chat-heading">即時聊天室</h2>
+            {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
+            <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
           </div>
           {% include '_chat_panel.html' %}
         </section>
@@ -40,8 +44,10 @@
               <span class="streamer-avatar" aria-hidden="true">ST</span>
               <div class="streamer-meta">
                 <div class="streamer-title">
+                  {# 主播填了標題時由 watch.js 換成標題（textContent），停播後回到預設名稱。 #}
                   <h1 id="streamer-heading">StreamTogether 直播間</h1>
                   <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
+                  <span class="viewer-count" title="目前在直播間的觀看分頁數"><span aria-hidden="true">👁</span> <strong id="viewer-count">—</strong> 人觀看</span>
                 </div>
                 <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
               </div>

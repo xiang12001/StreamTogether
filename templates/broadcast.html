@@ -40,8 +40,18 @@
                 </svg>
                 <p>按「開始直播」開啟鏡頭</p>
               </div>
+              <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
               <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
               <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
+            </div>
+            {# 標題只存在伺服器記憶體，停播即清除；開播後鎖定，輸入框保留文字方便下次開播。 #}
+            <div class="title-field">
+              <div class="title-field-heading">
+                <label for="stream-title">直播標題</label>
+                <span class="muted">選填，開播後無法修改</span>
+              </div>
+              <input id="stream-title" name="stream-title" type="text" autocomplete="off" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count">
+              <output id="stream-title-count" class="title-count" for="stream-title">0 / 40 字</output>
             </div>
             <div class="media-controls studio-controls" role="group" aria-label="直播控制">
               <button id="start-broadcast" type="button">開始直播</button>
@@ -60,9 +70,11 @@
         </div>
 
         <aside class="studio-side" aria-label="直播概況">
+          {# 觀看人數由伺服器推送（含等待開播的訪客）；影音連線是本頁實際建立的 WebRTC 連線數。 #}
           <div class="card stat-card">
-            <span class="stat-label">觀眾影音連線</span>
-            <span id="broadcast-viewers" class="stat-value">0</span>
+            <span class="stat-label">目前觀看人數</span>
+            <span id="broadcast-audience" class="stat-value">—</span>
+            <span class="stat-sub">影音連線 <strong id="broadcast-viewers">0</strong></span>
           </div>
           <section class="card" aria-labelledby="status-heading">
             <h2 id="status-heading" class="card-title">直播狀態</h2>
