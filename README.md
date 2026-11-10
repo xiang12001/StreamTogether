@@ -1,6 +1,6 @@
 # StreamTogether
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；目前準備 GitHub 私有儲存庫與三人協作。coturn、禮物及表情尚未實作。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn、禮物及表情尚未實作。
 
 ## 目前範圍與驗收狀態
 
@@ -221,7 +221,7 @@ git ls-files --cached --ignored --exclude-standard
 
 第一個命令應列出忽略規則，最後一個應沒有輸出；`git status` 不應列出真實密鑰、資料庫或虛擬環境。`.gitignore` 不能移除已在歷史裡的憑證，若查出歷史含機密，停止發布，先規劃憑證撤銷／輪替及歷史處理，不刪除本機資料，也不自行改寫歷史。組員新機請安裝 [Git for Windows](https://git-scm.com/install/windows)；本機檢查工具若位於被忽略的 `instance/tools/`，不隨專案提交，其他組員不應依賴該路徑。
 
-本次目標是建立名為 `StreamTogether` 的 **Private Repository**。安全檢查與本機 commit 可先準備；**Push 前必須先列出提交檔案及安全檢查結果，取得使用者確認**。不使用 force push，不在 Git remote URL、命令或文件放入存取權杖。GitHub 登入與授權透過官方登入流程完成，不提供密碼或權杖給 AI。
+專案已匯入名為 `StreamTogether` 的 **Private Repository**。每項功能從最新 main 建立自己的分支，經 Pull Request 審查後合併，流程見 [CONTRIBUTING.md](CONTRIBUTING.md)；**Push 前必須先列出提交檔案及安全檢查結果，取得使用者確認**。不使用 force push，不在 Git remote URL、命令或文件放入存取權杖。GitHub 登入與授權透過官方登入流程完成，不提供密碼或權杖給 AI。
 
 ```text
 streamtogether/
