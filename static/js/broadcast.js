@@ -1,6 +1,6 @@
 import {
   loadIce, request, PeerSession, stopTracks, mediaErrorMessage,
-  captureMedia, videoBitrateForViewers, formatBitrate,
+  captureMedia, videoBitrateForViewers, formatBitrate, ReactionLayer,
 } from "./webrtc-common.js";
 
 const video = document.getElementById("local-video");
@@ -12,6 +12,8 @@ const mic = document.getElementById("toggle-mic");
 const status = document.getElementById("broadcast-status");
 const error = document.getElementById("broadcast-error");
 const viewerCount = document.getElementById("broadcast-viewers");
+// 觀眾送出的表情疊在本機預覽上；數量上限與移除由 ReactionLayer 控制。
+const reactions = new ReactionLayer(document.getElementById("reaction-layer"));
 const socket = io("/webrtc", { autoConnect: false });
 const peers = new Map();
 const waitingViewers = new Map();
@@ -100,6 +102,7 @@ function releaseMedia() {
   streamId = null;
   starting = claiming = false;
   video.srcObject = null;
+  reactions.clear();
   captureSummary = "";
   bitrateRound += 1;
   bitrateRejected = false;
@@ -296,6 +299,8 @@ for (const event of ["webrtc:answer", "webrtc:ice"]) {
     }
   });
 }
+// 只在自己正在直播時顯示；另一位主播的直播不疊在這頁的空白預覽上。
+socket.on("reaction:show", (data) => { if (streamId) reactions.show(data?.reaction); });
 socket.on("connect", updateControls);
 socket.on("disconnect", () => {
   ++generation;

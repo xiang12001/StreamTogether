@@ -235,6 +235,51 @@ export function formatPlaybackStats(view) {
   };
 }
 
+// ===== 表情反應 =====
+// 代號與伺服器 webrtc.py 的 REACTION_CODES 一致；伺服器只轉發代號，emoji 由這裡對照。
+export const REACTIONS = Object.freeze({ heart: "❤️", laugh: "😂", clap: "👏", wow: "😮" });
+// 與 media.css 的動畫長度一致；用計時器移除，減少動態效果時（沒有動畫事件）也能清掉。
+export const REACTION_DURATION_MS = 2000;
+// 同時顯示的上限；很多人一起按時直接丟掉新的，不替換舊的，避免 DOM 反覆變動造成卡頓。
+export const MAX_ACTIVE_REACTIONS = 20;
+
+export class ReactionLayer {
+  constructor(container, { random = Math.random, limit = MAX_ACTIVE_REACTIONS } = {}) {
+    this.container = container;
+    this.random = random;
+    this.limit = limit;
+    this.active = new Map();
+  }
+
+  // 回傳是否真的顯示；未知代號（含 __proto__ 等原型鍵）或已達上限時不動作。
+  show(code) {
+    if (typeof code !== "string" || !Object.hasOwn(REACTIONS, code)) return false;
+    if (!this.container || this.active.size >= this.limit) return false;
+    // document／setTimeout 在呼叫當下才取得，配合測試替換的假物件。
+    const element = globalThis.document.createElement("span");
+    element.className = "reaction";
+    element.textContent = REACTIONS[code];
+    // 水平位置隨機落在 10%～90%，避免全部疊在同一處。
+    element.style.left = `${(10 + this.random() * 80).toFixed(1)}%`;
+    this.container.append(element);
+    const timer = globalThis.setTimeout(() => this.remove(element), REACTION_DURATION_MS);
+    this.active.set(element, timer);
+    return true;
+  }
+
+  remove(element) {
+    if (!this.active.has(element)) return;
+    globalThis.clearTimeout(this.active.get(element));
+    this.active.delete(element);
+    element.remove();
+  }
+
+  // 停播或斷線時立即清掉殘留動畫及計時器。
+  clear() {
+    for (const element of [...this.active.keys()]) this.remove(element);
+  }
+}
+
 export class PeerSession {
   constructor(configuration, { onIce, onState, onTrack, PeerConnection = globalThis.RTCPeerConnection } = {}) {
     this.pc = new PeerConnection(configuration);

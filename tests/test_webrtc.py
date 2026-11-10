@@ -7,10 +7,19 @@ import unittest
 
 from app import create_app, socketio
 from tests.helpers import login_user
-from webrtc import MAX_CANDIDATE_LENGTH, MAX_SDP_LENGTH, ice_servers_from_setting
+from webrtc import (
+    MAX_CANDIDATE_LENGTH, MAX_SDP_LENGTH, REACTION_CODES, REACTION_LIMIT, ice_servers_from_setting,
+)
 
 
 NS = "/webrtc"
+
+
+class ForbiddenStore:
+    """任何資料庫存取都視為失敗，用來證明表情反應不經過資料層。"""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"表情反應不應存取資料庫：{name}")
 
 
 class WebRTCTests(unittest.TestCase):
@@ -268,6 +277,110 @@ class WebRTCTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(claim, clients))
         self.assertEqual(sum(result["ok"] for result in results), 1)
+
+    # ===== 表情反應 =====
+    def react(self, client, code="heart"):
+        return self.send(client, "reaction:send", {"reaction": code})
+
+    def fake_clock(self, start=100.0):
+        # 讓限流測試不依賴真實時間；回傳可修改的時間值。
+        now = [start]
+        self.app.extensions["webrtc_room"].clock = lambda: now[0]
+        return now
+
+    def test_guest_viewer_reaction_reaches_host_and_every_viewer(self):
+        self.assertEqual(REACTION_CODES, {"heart", "laugh", "clap", "wow"})
+        host, state, viewers, pairs = self.paired(2)
+        now = self.fake_clock()
+        for code in sorted(REACTION_CODES):
+            # 每種代號間隔 1 秒，避免同一連線第 4 次觸發限流（限流另有專門測試）。
+            now[0] += 1.0
+            with self.subTest(code=code):
+                self.assertEqual(self.react(viewers[0], code), {"ok": True})
+                # 訪客送出後，主播、送出者自己與其他觀眾都收到同一個代號。
+                for client in (host, *viewers):
+                    self.assertEqual(client.get_received(NS), [
+                        {"name": "reaction:show", "args": [{"reaction": code}], "namespace": NS},
+                    ])
+
+    def test_reaction_is_rejected_when_not_live(self):
+        viewers = [self.connect(), self.connect()]
+        for viewer in viewers:
+            self.received(viewer)
+            self.assertTrue(self.send(viewer, "viewer:join")["ok"])
+        self.assertFalse(self.react(viewers[0])["ok"])
+        host, state, live_viewers, pairs = self.paired()
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+        for client in (host, *viewers, *live_viewers):
+            self.received(client)
+        self.assertFalse(self.react(live_viewers[0])["ok"])
+        for client in (host, *viewers, *live_viewers):
+            self.assertEqual(self.received(client, "reaction:show"), [])
+
+    def test_invalid_reaction_payloads_are_rejected_without_broadcast(self):
+        host, state, viewers, pairs = self.paired()
+        invalid = [None, [], "heart", {}, {"reaction": None}, {"reaction": 1}, {"reaction": ["heart"]},
+                   {"reaction": "fire"}, {"reaction": "❤️"}, {"reaction": "HEART"}, {"reaction": " heart"},
+                   {"reaction": "__proto__"}, {"reaction": "h" * 10000}]
+        for data in invalid:
+            with self.subTest(data=repr(data)[:60]):
+                self.assertFalse(self.send(viewers[0], "reaction:send", data)["ok"])
+        for client in (host, *viewers):
+            self.assertEqual(self.received(client), [])
+
+    def test_reaction_rate_limit_uses_sliding_one_second_window(self):
+        host, state, viewers, pairs = self.paired(2)
+        now = self.fake_clock()
+        self.assertEqual(REACTION_LIMIT, 3)
+        # 0、0.5、0.9 秒通過；0.95 秒是 1 秒內第 4 次，直接丟掉。
+        expected = [(0.0, True), (0.5, True), (0.9, True), (0.95, False),
+                    # 1.0 秒時 0 秒那筆已滿 1 秒，可再送；1.2 秒時 0.5、0.9、1.0 仍在視窗內。
+                    (1.0, True), (1.2, False), (1.49, False), (1.5, True)]
+        for offset, allowed in expected:
+            with self.subTest(offset=offset):
+                now[0] = 100.0 + offset
+                result = self.react(viewers[0])
+                self.assertEqual(result["ok"], allowed, result)
+                if not allowed:
+                    self.assertEqual(result["code"], "RATE_LIMITED")
+        accepted = sum(allowed for _, allowed in expected)
+        for client in (host, *viewers):
+            self.assertEqual(len(self.received(client, "reaction:show")), accepted)
+
+    def test_reaction_rate_limit_is_per_connection(self):
+        host, state, viewers, pairs = self.paired(2)
+        self.fake_clock()
+        first, second = viewers
+        results = [self.react(first)["ok"] for _ in range(REACTION_LIMIT + 2)]
+        self.assertEqual(results, [True] * REACTION_LIMIT + [False, False])
+        # 第一位觀眾用完額度，第二位觀眾在同一秒仍有自己的額度。
+        self.assertEqual([self.react(second, "clap")["ok"] for _ in range(REACTION_LIMIT)], [True] * REACTION_LIMIT)
+        self.assertFalse(self.react(second, "clap")["ok"])
+        self.assertEqual(len(self.received(host, "reaction:show")), REACTION_LIMIT * 2)
+
+    def test_only_joined_viewers_can_react_and_disconnect_clears_rate_state(self):
+        host, state, viewers, pairs = self.paired()
+        stranger = self.connect()
+        self.received(stranger)
+        # 主播連線與尚未加入觀眾的連線都不能送出。
+        self.assertFalse(self.react(host)["ok"])
+        self.assertFalse(self.react(stranger)["ok"])
+        for client in (host, *viewers, stranger):
+            self.assertEqual(self.received(client, "reaction:show"), [])
+        room = self.app.extensions["webrtc_room"]
+        self.assertEqual(set(room.reaction_times), set())
+        self.assertTrue(self.react(viewers[0])["ok"])
+        self.assertEqual(len(room.reaction_times), 1)
+        viewers[0].disconnect(namespace=NS)
+        self.assertEqual(room.reaction_times, {})
+
+    def test_reaction_does_not_touch_database(self):
+        host, state, viewers, pairs = self.paired()
+        saved = {name: self.app.extensions[name] for name in ("db_store", "chat_store")}
+        self.addCleanup(self.app.extensions.update, saved)
+        self.app.extensions.update({name: ForbiddenStore() for name in saved})
+        self.assertEqual(self.react(viewers[0], "wow"), {"ok": True})
+        self.assertEqual(self.received(host, "reaction:show"), [{"reaction": "wow"}])
 
     def test_ice_endpoint_uses_backend_settings_and_is_not_cached(self):
         response = self.app.test_client().get("/api/ice")

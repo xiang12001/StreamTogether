@@ -11,6 +11,7 @@ const moduleSource = await readFile(new URL("../static/js/webrtc-common.js", imp
 const {
   PeerSession, captureMedia, videoBitrateForViewers, preferLowLatencyPlayback,
   readPlaybackStats, formatPlaybackStats, formatBitrate,
+  ReactionLayer, REACTIONS, REACTION_DURATION_MS, MAX_ACTIVE_REACTIONS,
 } = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString("base64")}`);
 
 const offer = { type: "offer", sdp: "v=0\r\ntest offer" };
@@ -526,4 +527,105 @@ test("PeerSession.getStats 在關閉或不支援時回傳 null", async () => {
   supported.close();
   unsupported.close();
   assert.equal(await supported.getStats(), null);
+});
+
+// ===== 表情反應圖層 =====
+// 假的 DOM 節點與計時器：只模擬 ReactionLayer 用到的 createElement／append／remove。
+function makeNode(tag) {
+  return {
+    tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null,
+    append(child) { child.parent = this; this.children.push(child); },
+    remove() {
+      if (!this.parent) return;
+      this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = null;
+    },
+  };
+}
+
+function withFakeDom(body) {
+  const timers = new Map();
+  let timerId = 0;
+  const fakes = {
+    document: { createElement: (tag) => makeNode(tag) },
+    setTimeout: (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+  };
+  const saved = new Map();
+  for (const [name, value] of Object.entries(fakes)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  function fireNext() {
+    const [[id, timer]] = timers;
+    timers.delete(id);
+    timer.callback();
+  }
+  try {
+    body({ container: makeNode("div"), timers, fireNext });
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+}
+
+test("表情圖層只接受四種代號，以 textContent 顯示，2 秒後自動移除", () => {
+  assert.deepEqual(REACTIONS, { heart: "❤️", laugh: "😂", clap: "👏", wow: "😮" });
+  assert.ok(Object.isFrozen(REACTIONS));
+  assert.equal(REACTION_DURATION_MS, 2000);
+  withFakeDom(({ container, timers, fireNext }) => {
+    const layer = new ReactionLayer(container, { random: () => 0.5 });
+    assert.equal(layer.show("heart"), true);
+    assert.equal(container.children.length, 1);
+    const [node] = container.children;
+    assert.equal(node.tagName, "SPAN");
+    assert.equal(node.className, "reaction");
+    assert.equal(node.textContent, "❤️");
+    assert.equal(node.style.left, "50.0%");
+    assert.deepEqual([...timers.values()].map((timer) => timer.delay), [REACTION_DURATION_MS]);
+    // 原型鍵與非字串都不能被當成表情。
+    for (const code of ["fire", "HEART", "", "__proto__", "toString", "constructor", "hasOwnProperty", null, undefined, 1, {}]) {
+      assert.equal(layer.show(code), false, `不應顯示 ${String(code)}`);
+    }
+    assert.equal(container.children.length, 1);
+    assert.equal(timers.size, 1);
+    fireNext();
+    assert.equal(container.children.length, 0);
+    assert.equal(layer.active.size, 0);
+  });
+});
+
+test("表情水平位置落在 10%～90%", () => {
+  withFakeDom(({ container }) => {
+    for (const [random, left] of [[0, "10.0%"], [0.999, "89.9%"]]) {
+      new ReactionLayer(container, { random: () => random }).show("wow");
+      assert.equal(container.children.at(-1).style.left, left);
+    }
+  });
+});
+
+test("同時顯示達上限時丟掉新的表情，移除後可再顯示，clear 取消所有計時器", () => {
+  assert.equal(MAX_ACTIVE_REACTIONS, 20);
+  withFakeDom(({ container, timers, fireNext }) => {
+    const layer = new ReactionLayer(container);
+    const codes = Object.keys(REACTIONS);
+    const results = Array.from({ length: 25 }, (_, index) => layer.show(codes[index % codes.length]));
+    assert.deepEqual(results, [...Array(20).fill(true), ...Array(5).fill(false)]);
+    assert.equal(container.children.length, MAX_ACTIVE_REACTIONS);
+    assert.equal(timers.size, MAX_ACTIVE_REACTIONS, "被丟掉的表情不建立計時器");
+    const first = container.children[0];
+    fireNext();
+    assert.ok(!container.children.includes(first), "最早的表情先到期移除");
+    assert.equal(container.children.length, MAX_ACTIVE_REACTIONS - 1);
+    assert.equal(layer.show("clap"), true);
+    assert.equal(container.children.length, MAX_ACTIVE_REACTIONS);
+    layer.clear();
+    assert.equal(container.children.length, 0);
+    assert.equal(timers.size, 0);
+    assert.equal(layer.active.size, 0);
+    // 沒有圖層容器時（例如頁面缺少元素）安全略過。
+    assert.equal(new ReactionLayer(null).show("heart"), false);
+  });
 });

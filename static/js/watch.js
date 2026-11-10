@@ -1,6 +1,6 @@
 import {
   loadIce, request, PeerSession, mediaErrorMessage,
-  preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats,
+  preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
 
 const video = document.getElementById("remote-video");
@@ -18,6 +18,14 @@ const statFields = {
   route: document.getElementById("stat-route"),
 };
 const bufferTarget = document.getElementById("stat-buffer-target");
+// 表情反應：代號與伺服器一致，畫面動畫由 ReactionLayer 控制數量與移除。
+const reactionButtons = [
+  ["heart", document.getElementById("reaction-heart")],
+  ["laugh", document.getElementById("reaction-laugh")],
+  ["clap", document.getElementById("reaction-clap")],
+  ["wow", document.getElementById("reaction-wow")],
+];
+const reactions = new ReactionLayer(document.getElementById("reaction-layer"));
 const STATS_INTERVAL_MS = 1000;
 const socket = io("/webrtc", { autoConnect: false });
 let configuration;
@@ -30,7 +38,11 @@ let lifecycle = 0;
 let retryVersion = 0;
 let pageActive = true;
 
-function updateControls() { retry.disabled = !socket.connected || retrying || !roomState.live; }
+function updateControls() {
+  retry.disabled = !socket.connected || retrying || !roomState.live;
+  // 沒在直播或連線中斷時停用表情；伺服器同樣會拒絕。
+  for (const [, button] of reactionButtons) button.disabled = !socket.connected || !roomState.live;
+}
 function isCurrent(value) {
   return peer === value && !value.session.closed && roomState.live && roomState.stream_id === value.streamId;
 }
@@ -120,6 +132,14 @@ async function reconnect(manual = false) {
 }
 retry.addEventListener("click", () => { void reconnect(true); });
 
+// 不等 ACK：表情不需要確認，被伺服器限流丟掉時也不顯示錯誤；自己的表情由伺服器廣播回來顯示。
+for (const [code, button] of reactionButtons) {
+  button.addEventListener("click", () => {
+    if (socket.connected && roomState.live) socket.emit("reaction:send", { reaction: code });
+  });
+}
+socket.on("reaction:show", (data) => { if (roomState.live) reactions.show(data?.reaction); });
+
 function scheduleRetry(value, delay) {
   clearTimeout(retryTimer);
   retryTimer = setTimeout(() => {
@@ -148,6 +168,7 @@ socket.on("stream:state", (state) => {
     retryVersion += 1;
     retrying = false;
     closePeer();
+    reactions.clear();
     automaticRetries = 0;
     error.textContent = "";
     status.textContent = state.live ? "主播已開播，正在建立影音連線…" : "主播尚未開播或已停止，請留在此頁等待。";
@@ -240,6 +261,7 @@ socket.on("disconnect", () => {
   lifecycle += 1;
   retryVersion += 1;
   closePeer();
+  reactions.clear();
   retrying = false;
   roomState = { live: false };
   status.textContent = "網站連線中斷，正在重新連線；聊天室有自己的連線狀態。";
@@ -252,6 +274,7 @@ window.addEventListener("pagehide", () => {
   lifecycle += 1;
   retryVersion += 1;
   closePeer();
+  reactions.clear();
   socket.disconnect();
 });
 window.addEventListener("pageshow", (event) => {
