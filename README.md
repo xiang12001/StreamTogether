@@ -1,6 +1,6 @@
 # StreamTogether
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 與禮物尚未實作；表情反應（`feature/reactions`）已通過自動測試，尚待人工驗收。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 與禮物尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態
 
@@ -20,7 +20,7 @@
 | Step 05 B12 外部自動檢查 | 34 通過、0 失敗，包含 HTTPS、HTTP 轉址、WebSocket、訪客權限與私密路徑封鎖 |
 | 跨裝置／跨網路、TURN、NSG 複核、VM 重開機恢復 | **尚未完成本輪驗收**；TURN 尚未部署 |
 | 觀眾頁連線數據、主播擷取預設、每位觀眾位元率上限（`feature/latency-stats`） | 自動測試通過；使用者回報本機單一觀眾通過（2026/11/11）。多觀眾位元率分配、鏡頭不支援時退回、碼表實測與跨網路**尚未人工驗收** |
-| 表情反應（`feature/reactions`） | 自動測試通過；實際多頁顯示、連按限流、同時顯示上限、手機版面**尚未人工驗收** |
+| 表情反應（`feature/reactions`） | 自動測試通過；使用者回報本機通過（2026/11/11）：開播前按鈕停用、主播與觀眾頁都顯示、連按限流、停播後清除。同時 20 個上限、兩位觀眾各自限流、手機版面、跨網路**尚未人工驗收** |
 
 `/health` 只代表程式可回應，不能代表資料庫、影音或 TURN 已通過驗收。組員分工：林鼎翔負責前端與影音介面，吳建鄅負責後端／帳號／資料庫，葉典其負責部署與環境。協作方式請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 與 [CLAUDE.md](CLAUDE.md)。
 
@@ -180,7 +180,8 @@ node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_c
 - Python unittest：共 **127 項，124 通過、0 失敗／錯誤、3 跳過**（選用 MySQL、Bash、Caddy）。新增 7 項：訪客表情廣播給主播與所有觀眾、未直播拒絕、無效代號拒絕、滑動視窗限流（假時鐘）、限流以連線為單位、主播／未加入連線不能送及斷線清除、不存取資料庫。
 - JavaScript node:test：**48 通過、0 失敗**（新增 6 項：表情圖層代號驗證、2 秒移除、位置範圍、同時 20 個上限與 clear；觀眾頁按鈕啟用／停用與送出；觀眾頁與主播頁顯示及停播清除）。
 - `pip check` 通過。
-- **尚未人工驗收：**第 5 節第 10 步的實際多頁顯示、連按限流、同時顯示上限與手機版面；跨裝置／跨網路與 Azure。
+- 使用者本機人工驗收：開播前表情按鈕停用；表情同時出現在主播與觀眾頁；連按時有限流；停播後殘留表情清除。
+- **尚未人工驗收：**第 5 節第 10 步中的同時顯示 20 個上限、兩位觀眾同時連按各自限流、手機版面、聊天室無紀錄；跨裝置／跨網路與 Azure。
 
 `feature/latency-stats` 本機驗證（2026/11/11）：
 
