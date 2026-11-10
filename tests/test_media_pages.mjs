@@ -10,7 +10,87 @@ const giftsSource = await readFile(new URL("../static/js/gifts.js", import.meta.
 const giftsUrl = `data:text/javascript;base64,${Buffer.from(giftsSource).toString("base64")}`;
 const danmakuSource = await readFile(new URL("../static/js/danmaku.js", import.meta.url), "utf8");
 const danmakuUrl = `data:text/javascript;base64,${Buffer.from(danmakuSource).toString("base64")}`;
+const effectsSource = await readFile(new URL("../static/js/studio-effects.js", import.meta.url), "utf8");
+const effectsUrl = `data:text/javascript;base64,${Buffer.from(effectsSource).toString("base64")}`;
 let moduleNumber = 0;
+
+function makeTrack(kind, label = kind) {
+  return {
+    kind, label, enabled: true, onended: null, stopCount: 0,
+    stop() { this.stopCount += 1; },
+  };
+}
+
+// 假的 canvas：記錄每次繪製時的 filter、尺寸與色調疊加；captureStream 回傳一條假的影像軌。
+function makeCanvas({ captureStream = true, filter = true } = {}) {
+  const context = {
+    filter: "none", globalCompositeOperation: "source-over", fillStyle: "", draws: [], fills: [],
+    drawImage(_source, x, y, width, height) { this.draws.push({ filter: this.filter, x, y, width, height }); },
+    fillRect() { this.fills.push({ operation: this.globalCompositeOperation, style: this.fillStyle }); },
+  };
+  if (!filter) delete context.filter;
+  const canvas = {
+    width: 300, height: 150, context, captures: [],
+    getContext(type) { return type === "2d" ? context : null; },
+  };
+  if (captureStream) {
+    canvas.captureStream = function captureStreamFake(frameRate) {
+      const track = makeTrack("video", "canvas");
+      this.captures.push({ frameRate, track });
+      return { getVideoTracks: () => [track], getTracks: () => [track] };
+    };
+  }
+  return canvas;
+}
+
+// 假的 Web Audio：節點記錄 connect，destination 產生一條混音軌。
+function fakeAudioNode(kind, extra = {}) {
+  return {
+    kind, outputs: [], disconnected: false,
+    connect(node) { this.outputs.push(node); return node; },
+    disconnect() { this.outputs = []; this.disconnected = true; },
+    ...extra,
+  };
+}
+
+function audioFakes() {
+  const contexts = [];
+  const elements = [];
+  class FakeAudioContext {
+    constructor() {
+      this.state = "suspended";
+      this.resumeCount = 0;
+      this.closeCount = 0;
+      this.destination = fakeAudioNode("speakers");
+      this.nodes = [];
+      contexts.push(this);
+    }
+    track(node) { this.nodes.push(node); return node; }
+    createGain() { return this.track(fakeAudioNode("gain", { gain: { value: 1 } })); }
+    createMediaStreamDestination() {
+      const track = makeTrack("audio", "mix");
+      return this.track(fakeAudioNode("mix-destination", { stream: { getAudioTracks: () => [track] } }));
+    }
+    createMediaStreamSource(stream) { return this.track(fakeAudioNode("microphone", { stream })); }
+    createMediaElementSource(element) { return this.track(fakeAudioNode("music", { element })); }
+    async resume() { this.resumeCount += 1; this.state = "running"; }
+    async close() { this.closeCount += 1; this.state = "closed"; }
+  }
+  class FakeAudio {
+    constructor() {
+      this.paused = true;
+      this.src = "";
+      this.loop = false;
+      this.playCount = 0;
+      elements.push(this);
+    }
+    async play() { this.playCount += 1; this.paused = false; this.onplay?.(); }
+    pause() { this.paused = true; this.onpause?.(); }
+    removeAttribute(name) { if (name === "src") this.src = ""; }
+    load() {}
+  }
+  return { contexts, elements, AudioContext: FakeAudioContext, Audio: FakeAudio };
+}
 
 // 假的 localStorage：記錄寫入內容；throwing 模擬瀏覽器封鎖網站資料。
 function fakeStorage(initial = {}, { throwing = false } = {}) {
@@ -34,11 +114,8 @@ async function settle() {
 }
 
 function makeStream(settings = {}) {
-  const tracks = ["video", "audio"].map((kind) => ({
-    kind, enabled: true, onended: null, stopCount: 0,
-    stop() { this.stopCount += 1; },
-    ...(settings[kind] ? { getSettings: () => ({ ...settings[kind] }) } : {}),
-  }));
+  const tracks = ["video", "audio"].map((kind) => Object.assign(makeTrack(kind),
+    settings[kind] ? { getSettings: () => ({ ...settings[kind] }) } : {}));
   return {
     getTracks: () => tracks,
     getVideoTracks: () => tracks.filter((track) => track.kind === "video"),
@@ -55,11 +132,16 @@ const waitingState = { live: false, broadcaster_id: null, stream_id: null, camer
 // 假的 RTCRtpSender：記錄每次 setParameters，getParameters 每次回傳新副本（模擬 transactionId）。
 function makeSender(track) {
   return {
-    track, applied: [], parameters: { transactionId: "test-0", encodings: [{ active: true }] },
+    track, applied: [], replaced: [], parameters: { transactionId: "test-0", encodings: [{ active: true }] },
     getParameters() { return structuredClone(this.parameters); },
     async setParameters(parameters) {
       this.applied.push(structuredClone(parameters));
       this.parameters = { ...structuredClone(parameters), transactionId: `test-${this.applied.length}` };
+    },
+    // 記錄 replaceTrack；encodings（位元率上限）不受影響，與瀏覽器相同。
+    async replaceTrack(next) {
+      this.replaced.push(next);
+      this.track = next;
     },
   };
 }
@@ -93,7 +175,9 @@ async function withPage(page, options, body) {
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
     "broadcast-status", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
-    "danmaku-layer", "stream-title", "stream-title-count", ...giftIds,
+    "danmaku-layer", "danmaku-toggle", "stream-title", "stream-title-count", ...giftIds,
+    "filter-canvas", "filter-bar", "effects-error", "music-file", "music-name", "music-toggle",
+    "music-volume", "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note",
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
@@ -122,6 +206,11 @@ async function withPage(page, options, body) {
       this.value = value;
       for (const listener of this.listeners.get("input") || []) listener({ type: "input" });
     },
+    // 觸發任意事件（file input／checkbox 的 change）；回傳 listener 的結果以便等待 async handler。
+    fire(name) {
+      if (this.disabled) return [];
+      return (this.listeners.get(name) || []).map((listener) => listener({ type: name }));
+    },
     addEventListener(name, listener) {
       const listeners = this.listeners.get(name) || [];
       listeners.push(listener);
@@ -136,16 +225,21 @@ async function withPage(page, options, body) {
     tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null,
     dataset: {}, disabled: false, hidden: false, attributes: new Map(), listeners: new Map(), ...nodeMethods,
   });
+  // 與 template 相同的初始值：滑桿預設音樂 50%、麥克風 100%。
+  const initialValues = { "music-volume": "50", "mic-volume": "100" };
   for (const id of elementIds) {
     const classes = new Set();
     elements.set(id, {
-      id, textContent: "", value: "", disabled: false, hidden: false, muted: false, srcObject: null, dataset: {},
+      id, textContent: "", value: initialValues[id] ?? "", disabled: false, hidden: false, muted: false, srcObject: null,
+      dataset: {}, checked: false, files: [], videoWidth: 1280, videoHeight: 720,
       attributes: new Map(), listeners: new Map(), playCount: 0, className: "", style: {}, children: [], parent: null,
       classes, classList: { toggle: (name, active) => (active ? classes.add(name) : classes.delete(name), active) },
       ...nodeMethods,
       play() { this.playCount += 1; return options.play ? options.play(this) : Promise.resolve(); },
     });
   }
+  if (page === "broadcast") Object.assign(elements.get("filter-canvas"), makeCanvas(options.canvas));
+  const audio = audioFakes();
   const timers = new Map();
   let timerId = 0;
   const windowListeners = new Map();
@@ -256,16 +350,23 @@ async function withPage(page, options, body) {
     install("clearTimeout", (id) => timers.delete(id));
     // 預設沒有 localStorage（如封鎖網站資料）；Node 內建的 Web Storage 也一併替換，避免測試互相影響。
     install("localStorage", options.localStorage);
+    // 預設沒有 Web Audio（Node 本來就沒有），只有指定 audio: true 的測試才提供假的 AudioContext／Audio。
+    install("AudioContext", options.audio ? audio.AudioContext : undefined);
+    install("Audio", options.audio ? audio.Audio : undefined);
     const pageSource = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
     assert.ok(pageSource.includes('from "./webrtc-common.js";'), "必須使用實際 common module，不能略過 import");
     assert.ok(pageSource.includes('from "./gifts.js";'), "必須使用實際 gifts module，不能略過 import");
     assert.ok(pageSource.includes('from "./danmaku.js";'), "必須使用實際 danmaku module，不能略過 import");
+    if (page === "broadcast") {
+      assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
+    }
     const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
       .replace('from "./gifts.js";', `from "${giftsUrl}";`)
-      .replace('from "./danmaku.js";', `from "${danmakuUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
+      .replace('from "./danmaku.js";', `from "${danmakuUrl}";`)
+      .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
-    await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners });
+    await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners, audio });
   } finally {
     socket.disconnect();
     await settle();
@@ -1016,5 +1117,501 @@ test("樣式與 template 不載入外部 CDN、字型或 @import", async () => {
       assert.doesNotMatch(source, /url\(\s*["']?(?:https?:)?\/\//, `${directory}/${name} 不應載入外部 url()`);
       assert.doesNotMatch(source, /<(?:script|link)\b[^>]*(?:src|href)="(?:https?:)?\/\//, `${directory}/${name} 不應載入外部 script／stylesheet`);
     }
+  }
+});
+
+// ===== 直播效果：濾鏡、背景音樂、主播頁彈幕開關 =====
+const filterButton = (elements, code) => elements.get("filter-bar").children.find((button) => button.dataset.filter === code);
+const pressedFilters = (elements) => elements.get("filter-bar").children
+  .filter((button) => button.attributes.get("aria-pressed") === "true").map((button) => button.dataset.filter);
+const frameTimers = (timers) => [...timers].filter(([, timer]) => timer.delay === 33);
+const countEvents = (outgoing, event) => outgoing.filter((item) => item.event === event).length;
+const hdStream = () => makeStream({
+  video: { width: 1280, height: 720, frameRate: 30 },
+  audio: { echoCancellation: true, noiseSuppression: true },
+});
+
+async function startWithViewers(context, stream, viewers) {
+  await startHost(context, stream);
+  for (const viewer of viewers) {
+    context.socket.server("viewer:joined", { viewer_id: viewer, stream_id: "stream-one", connection_id: `${viewer}-connection` });
+  }
+  await settle();
+}
+
+// 模擬經過一個影格：觸發濾鏡的繪製計時器。
+function nextFrame(timers) {
+  const [[id, timer]] = frameTimers(timers);
+  timers.delete(id);
+  timer.callback();
+}
+
+test("濾鏡按鈕只在直播中啟用；切換黑白以 replaceTrack 換成 canvas 軌，不建立新連線也不重新協商", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, connections, outgoing, timers } = context;
+    const bar = elements.get("filter-bar");
+    const canvas = elements.get("filter-canvas");
+    assert.deepEqual(bar.children.map((button) => button.textContent), ["原始", "黑白", "復古", "暖色", "冷色", "高對比"]);
+    assert.ok(bar.children.every((button) => button.disabled), "開播前停用");
+    assert.deepEqual(pressedFilters(elements), ["original"]);
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    assert.ok(bar.children.every((button) => !button.disabled), "直播中啟用");
+    assert.equal(canvas.hidden, true, "原始畫面時不顯示 canvas");
+    const offers = countEvents(outgoing, "webrtc:offer");
+    const connectCount = socket.connectCount;
+
+    filterButton(elements, "grayscale").click();
+    await settle();
+    assert.equal(canvas.captures.length, 1);
+    const [{ track: filtered, frameRate }] = canvas.captures;
+    assert.equal(frameRate, 30, "輸出影格率跟著鏡頭");
+    assert.equal(canvas.width, 1280, "canvas 尺寸跟著鏡頭，不是預設 300×150");
+    assert.equal(canvas.height, 720);
+    assert.equal(canvas.context.draws.at(-1).filter, "grayscale(1)");
+    for (const connection of connections) {
+      assert.deepEqual(videoSender(connection).replaced, [filtered], "每位觀眾的影像 sender 都換成 canvas 軌");
+      assert.equal(audioSender(connection).replaced.length, 0, "聲音 sender 不動");
+      assert.equal(videoSender(connection).applied.at(-1).encodings[0].maxBitrate, 2_500_000, "位元率上限保留");
+    }
+    assert.equal(connections.length, 2, "沒有建立新的 RTCPeerConnection");
+    assert.ok(connections.every((connection) => connection.closeCount === 0), "沒有關閉既有連線");
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers, "沒有重新送 offer");
+    assert.equal(countEvents(outgoing, "broadcast:start"), 1);
+    assert.equal(socket.connectCount, connectCount, "signaling 沒有重新連線");
+    assert.equal(canvas.hidden, false, "預覽改顯示處理後的畫面");
+    assert.deepEqual(pressedFilters(elements), ["grayscale"]);
+    assert.equal(elements.get("broadcast-quality").textContent,
+      "擷取：1280×720・30 fps・回音消除 開・降噪 開；濾鏡 黑白（輸出 1280×720）；每位觀眾影像上限 2.50 Mbps");
+    assert.equal(frameTimers(timers).length, 1, "依鏡頭影格率持續繪製");
+    assert.equal(elements.get("effects-error").textContent, "");
+  });
+});
+
+test("濾鏡之間切換只改繪製參數，同一條 canvas 軌；新觀眾直接收到濾鏡畫面；回到原始換回鏡頭並釋放 canvas", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, connections, timers } = context;
+    const canvas = elements.get("filter-canvas");
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const filtered = canvas.captures[0].track;
+    for (const [code, expected] of [
+      ["vintage", "sepia(0.55) contrast(1.05) brightness(0.95) saturate(0.9)"],
+      ["warm", "saturate(1.15)"],
+      ["cool", "saturate(1.05)"],
+      ["contrast", "contrast(1.45) saturate(1.15)"],
+    ]) {
+      filterButton(elements, code).click();
+      await settle();
+      nextFrame(timers);
+      assert.equal(canvas.context.draws.at(-1).filter, expected, code);
+      assert.deepEqual(pressedFilters(elements), [code]);
+    }
+    assert.deepEqual(canvas.context.fills.map((fill) => fill.operation), ["soft-light", "soft-light"], "暖色與冷色疊色");
+    assert.equal(canvas.captures.length, 1, "沒有建立新的 canvas 軌");
+    assert.equal(videoSender(connections[0]).replaced.length, 1, "濾鏡之間切換不再 replaceTrack");
+    assert.match(elements.get("broadcast-quality").textContent, /；濾鏡 高對比（輸出 1280×720）；/);
+
+    socket.server("viewer:joined", { viewer_id: "viewer-two", stream_id: "stream-one", connection_id: "viewer-two-connection" });
+    await settle();
+    const joined = connections[1].tracks;
+    assert.equal(joined.find((item) => item.track.kind === "video").track, filtered, "新觀眾一進來就是濾鏡畫面");
+    assert.equal(joined.find((item) => item.track.kind === "audio").track, stream.getAudioTracks()[0]);
+    assert.ok(joined.every((item) => item.stream === stream));
+
+    filterButton(elements, "original").click();
+    await settle();
+    const cameraTrack = stream.getVideoTracks()[0];
+    for (const connection of connections) assert.equal(videoSender(connection).track, cameraTrack, "換回原始鏡頭");
+    assert.equal(filtered.stopCount, 1, "canvas 軌已停止");
+    assert.equal(cameraTrack.stopCount, 0, "鏡頭照常");
+    assert.equal(frameTimers(timers).length, 0, "停止繪製");
+    assert.equal(canvas.hidden, true);
+    assert.deepEqual(pressedFilters(elements), ["original"]);
+    assert.doesNotMatch(elements.get("broadcast-quality").textContent, /濾鏡/);
+    assert.equal(connections.length, 2);
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+
+    // 再開一次會建立新的 canvas 軌。
+    filterButton(elements, "cool").click();
+    await settle();
+    assert.equal(canvas.captures.length, 2);
+    assert.equal(videoSender(connections[0]).track, canvas.captures[1].track);
+  });
+});
+
+test("連續快速切換濾鏡時只有最後一次生效", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, connections, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    filterButton(elements, "original").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    assert.equal(videoSender(connections[0]).track, stream.getVideoTracks()[0]);
+    assert.equal(videoSender(connections[0]).replaced.length, 0, "被取消的濾鏡不會送給觀眾");
+    assert.equal(canvas.captures[0].track.stopCount, 1);
+    assert.equal(frameTimers(timers).length, 0);
+    filterButton(elements, "grayscale").click();
+    filterButton(elements, "vintage").click();
+    await settle();
+    nextFrame(timers);
+    assert.equal(videoSender(connections[0]).track, canvas.captures[1].track);
+    assert.equal(videoSender(connections[0]).replaced.length, 1);
+    assert.equal(canvas.context.draws.at(-1).filter, "sepia(0.55) contrast(1.05) brightness(0.95) saturate(0.9)");
+    assert.deepEqual(pressedFilters(elements), ["vintage"]);
+  });
+});
+
+test("濾鏡中關閉攝影機時鏡頭與 canvas 軌一起停用；靜音不影響畫面；停播釋放全部軌道並回到原始", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, connections, outgoing, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    const filtered = canvas.captures[0].track;
+    const [cameraTrack, micTrack] = stream.getTracks();
+    elements.get("toggle-camera").click();
+    await settle();
+    assert.equal(cameraTrack.enabled, false);
+    assert.equal(filtered.enabled, false, "觀眾看到黑畫面，與沒開濾鏡時相同");
+    assert.equal(elements.get("toggle-camera").textContent, "開啟攝影機");
+    const media = outgoing.filter((item) => item.event === "broadcast:media");
+    assert.deepEqual({ ...media.at(-1).payload }, { stream_id: "stream-one", camera_enabled: false, mic_enabled: true });
+    elements.get("toggle-mic").click();
+    await settle();
+    assert.equal(micTrack.enabled, false);
+    assert.equal(filtered.enabled, false);
+    elements.get("toggle-camera").click();
+    await settle();
+    assert.equal(cameraTrack.enabled, true);
+    assert.equal(filtered.enabled, true, "開回攝影機後仍是濾鏡畫面");
+    assert.equal(videoSender(connections[0]).track, filtered);
+    assert.equal(countEvents(outgoing, "webrtc:offer"), 1, "開關鏡頭與靜音都不重新協商");
+
+    // 關閉攝影機時切換濾鏡，新的輸出也維持停用。
+    elements.get("toggle-camera").click();
+    filterButton(elements, "original").click();
+    await settle();
+    filterButton(elements, "warm").click();
+    await settle();
+    assert.equal(canvas.captures[1].track.enabled, false);
+
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.ok(stream.getTracks().every((track) => track.stopCount === 1));
+    assert.ok(canvas.captures.every((capture) => capture.track.stopCount === 1));
+    assert.equal(timers.size, 0, "沒有殘留的繪製計時器");
+    assert.equal(canvas.hidden, true);
+    assert.deepEqual(pressedFilters(elements), ["original"]);
+    assert.ok(elements.get("filter-bar").children.every((button) => button.disabled));
+    assert.match(elements.get("broadcast-quality").textContent, /^尚未擷取影音/);
+  });
+});
+
+test("瀏覽器不支援 canvas 濾鏡時維持原始畫面並說明，觀眾不受影響", async () => {
+  for (const canvasOptions of [{ captureStream: false }, { filter: false }]) {
+    const stream = hdStream();
+    await withPage("broadcast", { capture: async () => stream, canvas: canvasOptions }, async (context) => {
+      const { elements, connections, timers } = context;
+      await startWithViewers(context, stream, ["viewer-one"]);
+      filterButton(elements, "grayscale").click();
+      await settle();
+      assert.equal(elements.get("effects-error").textContent, "這個瀏覽器不支援濾鏡，已改用原始畫面。");
+      assert.deepEqual(pressedFilters(elements), ["original"]);
+      assert.equal(videoSender(connections[0]).track, stream.getVideoTracks()[0]);
+      assert.equal(videoSender(connections[0]).replaced.length, 0);
+      assert.equal(elements.get("filter-canvas").hidden, true);
+      assert.equal(frameTimers(timers).length, 0);
+      assert.equal(connections[0].closeCount, 0);
+      assert.doesNotMatch(elements.get("broadcast-quality").textContent, /濾鏡/);
+    });
+  }
+});
+
+test("有觀眾的 replaceTrack 失敗時全部改回原始畫面，且不中斷任何觀眾", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, connections, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    videoSender(connections[1]).replaceTrack = async () => { throw new Error("test-only replace rejected"); };
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const cameraTrack = stream.getVideoTracks()[0];
+    const filtered = elements.get("filter-canvas").captures[0].track;
+    assert.deepEqual(videoSender(connections[0]).replaced, [filtered, cameraTrack], "已換成功的觀眾也換回原始");
+    assert.equal(videoSender(connections[1]).track, cameraTrack);
+    assert.equal(filtered.stopCount, 1);
+    assert.equal(frameTimers(timers).length, 0);
+    assert.equal(elements.get("effects-error").textContent, "濾鏡切換失敗，已改回原始畫面。");
+    assert.deepEqual(pressedFilters(elements), ["original"]);
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+    assert.equal(elements.get("broadcast-error").textContent, "");
+
+    // sender 沒有 replaceTrack 視為瀏覽器不支援。
+    delete videoSender(connections[1]).replaceTrack;
+    filterButton(elements, "cool").click();
+    await settle();
+    assert.equal(elements.get("effects-error").textContent, "這個瀏覽器不支援濾鏡，已改用原始畫面。");
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+  });
+});
+
+const mixerGraph = (context) => {
+  const nodes = context.nodes;
+  const [micGain, musicGain, monitorGain] = nodes.filter((node) => node.kind === "gain");
+  const destination = nodes.find((node) => node.kind === "mix-destination");
+  return {
+    micGain, musicGain, monitorGain, destination,
+    track: destination.stream.getAudioTracks()[0],
+    microphone: nodes.find((node) => node.kind === "microphone"),
+    music: nodes.filter((node) => node.kind === "music"),
+  };
+};
+
+function chooseMusic(elements, name = "<b>歌</b>.mp3", type = "audio/mpeg") {
+  const input = elements.get("music-file");
+  input.files = [new File(["test-only audio bytes"], name, { type })];
+  input.fire("change");
+}
+
+test("背景音樂：開播前可選檔但不能播放；直播中播放時才建立混音器並以 replaceTrack 送出混音軌", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, audio: true }, async (context) => {
+    const { elements, connections, outgoing, audio } = context;
+    const toggle = elements.get("music-toggle");
+    assert.equal(toggle.disabled, true);
+    for (const id of ["music-volume", "mic-volume", "music-monitor"]) assert.equal(elements.get(id).disabled, true, id);
+    assert.equal(elements.get("music-file").disabled, false, "開播前就能選檔");
+    chooseMusic(elements);
+    assert.equal(elements.get("music-name").textContent, "<b>歌</b>.mp3", "檔名以 textContent 顯示");
+    assert.equal(toggle.disabled, true, "未開播不能播放");
+    assert.equal(audio.contexts.length, 0);
+
+    await startWithViewers(context, stream, ["viewer-one"]);
+    assert.equal(audio.contexts.length, 0, "沒用音樂的直播不建立混音器");
+    assert.equal(audioSender(connections[0]).track, stream.getAudioTracks()[0], "仍送原始麥克風");
+    assert.equal(toggle.disabled, false);
+    assert.equal(elements.get("music-volume-value").textContent, "50%");
+    assert.equal(elements.get("mic-volume-value").textContent, "100%");
+
+    await Promise.all(toggle.click());
+    await settle();
+    const [mixContext] = audio.contexts;
+    const graph = mixerGraph(mixContext);
+    const [music] = audio.elements;
+    assert.equal(mixContext.resumeCount, 1, "按播放時恢復 AudioContext");
+    assert.equal(music.paused, false);
+    assert.equal(music.loop, true, "循環播放");
+    assert.match(music.src, /^blob:/, "只在本機以 object URL 讀取");
+    assert.equal(graph.microphone.stream, stream);
+    assert.deepEqual(graph.microphone.outputs, [graph.micGain]);
+    assert.deepEqual(graph.micGain.outputs, [graph.destination]);
+    assert.deepEqual(graph.music[0].outputs, [graph.musicGain]);
+    assert.deepEqual(graph.musicGain.outputs, [graph.destination, graph.monitorGain]);
+    assert.equal(graph.musicGain.gain.value, 0.5);
+    assert.equal(graph.micGain.gain.value, 1);
+    assert.equal(graph.monitorGain.gain.value, 0, "本機監聽預設關閉");
+    assert.deepEqual(audioSender(connections[0]).replaced, [graph.track]);
+    assert.equal(videoSender(connections[0]).replaced.length, 0, "影像不動");
+    assert.equal(toggle.textContent, "暫停音樂");
+    assert.equal(countEvents(outgoing, "webrtc:offer"), 1, "沒有重新協商");
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+  });
+});
+
+test("背景音樂：麥克風靜音時只關原始麥克風，音樂照常送出；滑桿與監聽即時生效；停播釋放混音器", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, audio: true }, async (context) => {
+    const { elements, socket, connections, outgoing, audio, timers } = context;
+    chooseMusic(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    const toggle = elements.get("music-toggle");
+    await Promise.all(toggle.click());
+    await settle();
+    const [mixContext] = audio.contexts;
+    const graph = mixerGraph(mixContext);
+    const [music] = audio.elements;
+    const micTrack = stream.getAudioTracks()[0];
+
+    elements.get("toggle-mic").click();
+    await settle();
+    assert.equal(micTrack.enabled, false, "麥克風已靜音");
+    assert.equal(graph.track.enabled, true, "混音軌保持啟用");
+    assert.equal(music.paused, false, "音樂照常播放");
+    assert.equal(audioSender(connections[0]).track, graph.track);
+    assert.equal(elements.get("toggle-mic").textContent, "取消靜音");
+    const media = outgoing.filter((item) => item.event === "broadcast:media");
+    assert.deepEqual({ ...media.at(-1).payload }, { stream_id: "stream-one", camera_enabled: true, mic_enabled: false });
+
+    elements.get("music-volume").type("20");
+    elements.get("mic-volume").type("75");
+    assert.equal(graph.musicGain.gain.value, 0.2);
+    assert.equal(graph.micGain.gain.value, 0.75);
+    assert.equal(elements.get("music-volume-value").textContent, "20%");
+    assert.equal(elements.get("mic-volume-value").textContent, "75%");
+    elements.get("music-monitor").checked = true;
+    elements.get("music-monitor").fire("change");
+    assert.equal(graph.monitorGain.gain.value, 1);
+    assert.equal(audio.contexts.length, 1, "沿用同一個混音器");
+
+    toggle.click();
+    assert.equal(music.paused, true);
+    assert.equal(toggle.textContent, "播放音樂");
+
+    // 混音器啟動後加入的觀眾直接收到混音軌。
+    socket.server("viewer:joined", { viewer_id: "viewer-two", stream_id: "stream-one", connection_id: "viewer-two-connection" });
+    await settle();
+    assert.equal(connections[1].tracks.find((item) => item.track.kind === "audio").track, graph.track);
+
+    // 直播中換檔：舊音樂停止並中斷，等主播再按播放。
+    await Promise.all(toggle.click());
+    await settle();
+    chooseMusic(elements, "second.ogg", "audio/ogg");
+    assert.equal(music.paused, true);
+    assert.equal(graph.music[0].disconnected, true);
+    assert.equal(elements.get("music-name").textContent, "second.ogg");
+    assert.equal(audio.elements.length, 2);
+    assert.equal(audio.elements[1].paused, true);
+    assert.equal(toggle.textContent, "播放音樂");
+
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(mixContext.closeCount, 1, "停播關閉 AudioContext");
+    assert.equal(graph.track.stopCount, 1);
+    assert.equal(micTrack.stopCount, 1);
+    assert.ok(audio.elements.every((element) => element.paused));
+    assert.equal(elements.get("music-name").textContent, "second.ogg", "停播後保留已選的檔案");
+    assert.equal(toggle.disabled, true);
+    assert.equal(timers.size, 0);
+  });
+});
+
+test("沒播音樂時調整麥克風音量也會啟用混音；下一場開播沿用滑桿上的音量", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, audio: true }, async (context) => {
+    const { elements, connections, audio } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    elements.get("music-volume").type("30");
+    assert.equal(audio.contexts.length, 0, "只調音樂音量不需要混音器");
+    elements.get("mic-volume").type("60");
+    await settle();
+    assert.equal(audio.contexts.length, 1);
+    const first = mixerGraph(audio.contexts[0]);
+    assert.equal(first.micGain.gain.value, 0.6);
+    assert.equal(first.musicGain.gain.value, 0.3, "建立時讀取目前的音樂音量");
+    assert.equal(audioSender(connections[0]).track, first.track);
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(audio.contexts[0].closeCount, 1);
+
+    await startHost(context, stream);
+    assert.equal(audio.contexts.length, 2, "麥克風音量不是 100% 時開播即套用");
+    assert.equal(mixerGraph(audio.contexts[1]).micGain.gain.value, 0.6);
+    context.socket.server("viewer:joined", { viewer_id: "viewer-new", stream_id: "stream-one", connection_id: "viewer-new-connection" });
+    await settle();
+    assert.equal(connections.at(-1).tracks.find((item) => item.track.kind === "audio").track, mixerGraph(audio.contexts[1]).track);
+  });
+});
+
+test("背景音樂無法播放或混音軌換不上去時，顯示原因並改回麥克風原音", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, audio: true }, async (context) => {
+    const { elements, connections, audio } = context;
+    chooseMusic(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    audio.Audio.prototype.play = async function rejectPlay() { throw Object.assign(new Error("test-only format"), { name: "NotSupportedError" }); };
+    await Promise.all(elements.get("music-toggle").click());
+    await settle();
+    assert.equal(elements.get("effects-error").textContent, "無法播放這個音樂檔，請換一個 mp3、m4a 或 wav 檔。");
+    assert.equal(elements.get("music-toggle").textContent, "播放音樂");
+    assert.equal(elements.get("music-toggle").disabled, false, "可以換檔或再試");
+  });
+  await withPage("broadcast", { capture: async () => stream, audio: true }, async (context) => {
+    const { elements, connections, audio } = context;
+    chooseMusic(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    audioSender(connections[0]).replaceTrack = async () => { throw new Error("test-only replace rejected"); };
+    await Promise.all(elements.get("music-toggle").click());
+    await settle();
+    assert.equal(elements.get("effects-error").textContent, "背景音樂無法混入，已改回麥克風原音。");
+    assert.equal(audioSender(connections[0]).track, stream.getAudioTracks()[0]);
+    assert.equal(audio.contexts[0].closeCount, 1);
+    assert.ok(audio.elements.every((element) => element.paused));
+    assert.equal(connections[0].closeCount, 0, "觀眾連線不中斷");
+  });
+});
+
+test("不支援 Web Audio 時停用背景音樂並說明，麥克風與靜音照常", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, connections } = context;
+    assert.match(elements.get("music-note").textContent, /不支援背景音樂混音/);
+    assert.equal(elements.get("music-file").disabled, true);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    for (const id of ["music-toggle", "music-volume", "mic-volume", "music-monitor"]) assert.equal(elements.get(id).disabled, true, id);
+    elements.get("toggle-mic").click();
+    await settle();
+    assert.equal(stream.getAudioTracks()[0].enabled, false);
+    assert.equal(audioSender(connections[0]).track, stream.getAudioTracks()[0]);
+    assert.equal(audioSender(connections[0]).replaced.length, 0);
+  });
+});
+
+test("選到非音樂檔時提示並忽略", async () => {
+  await withPage("broadcast", { audio: true }, async ({ elements }) => {
+    chooseMusic(elements, "notes.txt", "text/plain");
+    assert.match(elements.get("effects-error").textContent, /請選擇音樂檔/);
+    assert.equal(elements.get("music-name").textContent, "");
+  });
+});
+
+test("主播預覽的彈幕開關：關閉立即清除並忽略新彈幕，偏好存在主播專用的 localStorage key", async () => {
+  const stream = makeStream();
+  // 觀眾頁的偏好是關閉，主播頁不受影響。
+  const storage = fakeStorage({ "streamtogether.danmaku": "off" });
+  await withPage("broadcast", { capture: async () => stream, localStorage: storage }, async (context) => {
+    const { elements, socket, timers } = context;
+    const toggle = elements.get("danmaku-toggle");
+    const layer = elements.get("danmaku-layer");
+    assert.equal(toggle.textContent, "彈幕：開");
+    assert.equal(toggle.attributes.get("aria-pressed"), "true");
+    await startHost(context, stream);
+    socket.server("danmaku:show", danmakuShow("主播看得到"));
+    assert.deepEqual(texts(layer), ["主播看得到"]);
+    toggle.click();
+    assert.equal(layer.children.length, 0, "關閉時立即清除");
+    assert.equal(danmakuTimers(timers).length, 0);
+    assert.equal(toggle.textContent, "彈幕：關");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(storage.values.get("streamtogether.danmaku.studio"), "off");
+    assert.equal(storage.values.get("streamtogether.danmaku"), "off", "觀眾頁的偏好不變");
+    socket.server("danmaku:show", danmakuShow("關閉後"));
+    assert.equal(layer.children.length, 0);
+    toggle.click();
+    assert.equal(storage.values.get("streamtogether.danmaku.studio"), "on");
+    socket.server("danmaku:show", danmakuShow("重新開啟"));
+    assert.deepEqual(texts(layer), ["重新開啟"]);
+  });
+  await withPage("broadcast", {
+    capture: async () => stream, localStorage: fakeStorage({ "streamtogether.danmaku.studio": "off" }),
+  }, async (context) => {
+    assert.equal(context.elements.get("danmaku-toggle").textContent, "彈幕：關", "重新整理後沿用");
+    await startHost(context, stream);
+    context.socket.server("danmaku:show", danmakuShow("不顯示"));
+    assert.equal(context.elements.get("danmaku-layer").children.length, 0);
+  });
+  for (const localStorage of [undefined, fakeStorage({}, { throwing: true })]) {
+    await withPage("broadcast", { capture: async () => stream, localStorage }, async (context) => {
+      const toggle = context.elements.get("danmaku-toggle");
+      assert.equal(toggle.textContent, "彈幕：開", "無法讀取時預設開啟");
+      toggle.click();
+      assert.equal(toggle.textContent, "彈幕：關");
+    });
   }
 });

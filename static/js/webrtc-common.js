@@ -288,6 +288,8 @@ export class PeerSession {
   constructor(configuration, { onIce, onState, onTrack, PeerConnection = globalThis.RTCPeerConnection } = {}) {
     this.pc = new PeerConnection(configuration);
     this.closed = false;
+    // addTrack 建立的 sender，依 kind 記住；換濾鏡或混音時以 replaceTrack 替換，不重新協商。
+    this.senders = new Map();
     this.pendingCandidates = [];
     this.operations = Promise.resolve();
     this.pc.onicecandidate = ({ candidate }) => {
@@ -305,8 +307,29 @@ export class PeerSession {
     return result;
   }
 
-  addLocalStream(stream) {
-    if (!this.closed) for (const track of stream.getTracks()) this.pc.addTrack(track, stream);
+  // tracks 預設為 stream 的全部 tracks；主播開濾鏡或背景音樂時改傳目前實際送出的軌道。
+  addLocalStream(stream, tracks = stream.getTracks()) {
+    if (this.closed) return;
+    for (const track of tracks) {
+      const sender = this.pc.addTrack(track, stream);
+      if (sender && track?.kind && !this.senders.has(track.kind)) this.senders.set(track.kind, sender);
+    }
+  }
+
+  // 換掉同一類型 sender 送出的軌道；成功回傳 true。已關閉、瀏覽器不支援或替換失敗時回傳 false，不拋錯。
+  // replaceTrack 不需要重新交換 SDP，觀眾端的連線與 <video> 都不會中斷。
+  async replaceTrack(kind, track) {
+    const sender = this.senders.get(kind);
+    if (this.closed || !sender) return false;
+    // 已經在送這條軌道（例如替換失敗後改回原始）時不需要再換。
+    if (sender.track === track) return true;
+    if (typeof sender.replaceTrack !== "function") return false;
+    try {
+      await sender.replaceTrack(track);
+      return !this.closed;
+    } catch {
+      return false;
+    }
   }
 
   async setRemote(description) {
@@ -378,6 +401,7 @@ export class PeerSession {
     if (this.closed) return;
     this.closed = true;
     this.pendingCandidates.length = 0;
+    this.senders.clear();
     this.pc.onicecandidate = null;
     this.pc.onconnectionstatechange = null;
     this.pc.ontrack = null;

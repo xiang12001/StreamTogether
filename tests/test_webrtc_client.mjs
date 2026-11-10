@@ -260,6 +260,61 @@ test("加入全部本機 tracks，並在 close 清除 handler 與 pending ICE", 
   }
 });
 
+// addTrack 回傳可 replaceTrack 的假 sender；replaceTrack 只換送出的軌道，不碰 SDP。
+class SenderPeerConnection extends FakePeerConnection {
+  addTrack(track, stream) {
+    super.addTrack(track, stream);
+    const sender = {
+      track, replaced: [],
+      async replaceTrack(next) { this.replaced.push(next); this.track = next; },
+    };
+    this.tracks.at(-1).sender = sender;
+    return sender;
+  }
+}
+
+test("addLocalStream 可指定實際送出的 tracks，replaceTrack 依 kind 換掉對應 sender 且不重新協商", async () => {
+  const session = makeSession(SenderPeerConnection);
+  const camera = { kind: "video" };
+  const microphone = { kind: "audio" };
+  const filtered = { kind: "video" };
+  const mixed = { kind: "audio" };
+  const stream = { getTracks: () => [camera, microphone] };
+  session.addLocalStream(stream, [filtered, microphone]);
+  assert.deepEqual(session.pc.tracks.map((item) => item.track), [filtered, microphone]);
+  assert.ok(session.pc.tracks.every((item) => item.stream === stream), "仍以原本的 stream 關聯，觀眾端收到同一個 MediaStream");
+  const [videoSender, audioSender] = session.pc.tracks.map((item) => item.sender);
+  assert.equal(await session.replaceTrack("video", camera), true);
+  assert.deepEqual(videoSender.replaced, [camera]);
+  assert.equal(audioSender.replaced.length, 0, "只換同一類型的 sender");
+  assert.equal(await session.replaceTrack("audio", mixed), true);
+  assert.deepEqual(audioSender.replaced, [mixed]);
+  assert.equal(await session.replaceTrack("audio", mixed), true, "已在送同一條軌道時直接成功");
+  assert.equal(audioSender.replaced.length, 1);
+  assert.deepEqual(session.pc.calls, [], "沒有 createOffer／setLocalDescription");
+});
+
+test("replaceTrack 在沒有 sender、瀏覽器不支援、被拒絕或已關閉時回傳 false，不拋錯", async () => {
+  const session = makeSession(SenderPeerConnection);
+  const video = { kind: "video" };
+  session.addLocalStream({ getTracks: () => [video] });
+  assert.equal(await session.replaceTrack("audio", { kind: "audio" }), false, "沒有聲音 sender");
+  const sender = session.pc.tracks[0].sender;
+  sender.replaceTrack = async () => { throw new Error("test-only replace rejected"); };
+  assert.equal(await session.replaceTrack("video", { kind: "video" }), false);
+  delete sender.replaceTrack;
+  assert.equal(await session.replaceTrack("video", { kind: "video" }), false, "不支援 replaceTrack");
+  const pending = deferred();
+  const other = makeSession(SenderPeerConnection);
+  other.addLocalStream({ getTracks: () => [video] });
+  other.pc.tracks[0].sender.replaceTrack = () => pending.promise;
+  const replacing = other.replaceTrack("video", { kind: "video" });
+  other.close();
+  pending.resolve();
+  assert.equal(await replacing, false, "替換途中關閉視為未完成");
+  assert.equal(await other.replaceTrack("video", { kind: "video" }), false);
+});
+
 test("SDP 錯誤傳回呼叫端，其他觀眾不受影響", async () => {
   class InvalidRemote extends FakePeerConnection {
     async setRemoteDescription() {
