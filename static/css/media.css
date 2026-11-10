@@ -1,72 +1,84 @@
-/* 影音頁樣式限定於 live-page，保留獨立聊天室原本的版面。 */
+/* 直播間（.watch-page）與主播後台（.studio-page）版面；顏色一律取自 style.css 的變數。 */
 .live-page {
-  max-width: 76rem;
+  max-width: var(--page-max);
+  padding: var(--space-4) var(--space-5) var(--space-7);
 }
 
-.live-page .live-header,
-.live-page .panel-heading {
+.live-page .media-controls {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
-.live-page .live-header {
-  margin-bottom: 1.5rem;
+.live-page .media-status {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
 }
 
-.live-page h1 {
-  margin: 0.25rem 0 0;
+.live-page .media-note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 
-.live-page h2 {
-  margin: 0 0 0.85rem;
-  font-size: 1.2rem;
+.live-page .media-error {
+  min-height: 1.25em;
+  margin: var(--space-2) 0 0;
+  color: var(--danger);
+  font-size: var(--fs-sm);
 }
 
-.live-page .eyebrow,
-.live-page .panel-heading p {
+.live-page .media-error:empty {
+  min-height: 0;
   margin: 0;
 }
 
-.live-page .live-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem 1.1rem;
+.live-page .stats-note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
 }
 
-.live-page .watch-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(18rem, 1fr);
-  gap: 1.5rem;
-  align-items: start;
+.live-page .section-label {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 700;
 }
 
-.live-page .video-panel,
-.live-page .watch-chat {
-  min-width: 0;
+.live-page .card-title .muted {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+/* ===== 影片與疊加圖層 ===== */
+.live-page .video-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: #000;
 }
 
 .live-page video {
   display: block;
   width: 100%;
-  max-height: 68vh;
+  max-height: 72vh;
   aspect-ratio: 16 / 9;
-  border-radius: 0.75rem;
-  background: #14242d;
+  background: #000;
   object-fit: contain;
 }
 
 /* 表情反應：圖層蓋在影片上但不攔截點擊，播放器控制列照常可用。 */
-.live-page .video-stage {
-  position: relative;
-}
-
 .live-page .reaction-layer {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   pointer-events: none;
 }
 
@@ -98,57 +110,31 @@
   }
 }
 
-.live-page .reaction-bar {
-  display: flex;
-  gap: 0.5rem;
-  margin: 0.75rem 0 0;
-}
-
-.live-page .reaction-bar .reaction-button {
-  flex: 0 0 auto;
-  width: auto;
-  padding: 0.45rem 0.8rem;
-  border: 1px solid #d9e3e7;
-  background: #f7fafb;
-  font-size: 1.4rem;
-  line-height: 1;
-}
-
-.live-page .reaction-bar .reaction-button:hover:not(:disabled) {
-  background: #e5eef1;
-}
-
-.live-page .reaction-bar .reaction-button:disabled {
-  background: #eef2f3;
-  filter: grayscale(1);
-  opacity: 0.55;
-}
-
 /* 禮物橫幅：疊在影片左上，不攔截點擊；長度與 gifts.js 的 GIFT_DURATION_MS 一致。 */
 .live-page .gift-layer {
   position: absolute;
-  top: 0.75rem;
-  right: 0.75rem;
-  left: 0.75rem;
+  top: var(--space-3);
+  right: var(--space-3);
+  left: var(--space-3);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.4rem;
+  gap: 6px;
   pointer-events: none;
 }
 
 .live-page .gift-banner {
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: var(--space-2);
   max-width: 100%;
-  box-sizing: border-box;
-  padding: 0.35rem 0.95rem 0.35rem 0.5rem;
-  border-radius: 999px;
+  padding: 6px var(--space-4) 6px var(--space-2);
+  border: 1px solid rgba(245, 185, 66, 0.55);
+  border-radius: var(--radius-pill);
   color: #fff;
-  background: rgba(20, 36, 45, 0.82);
-  box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.25);
-  font-weight: 600;
+  background: linear-gradient(90deg, rgba(124, 58, 237, 0.92), rgba(24, 24, 31, 0.88));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-weight: 700;
   animation: gift-pop 3s ease-out forwards;
   will-change: transform, opacity;
 }
@@ -179,258 +165,578 @@
   }
 }
 
-.live-page .gift-panel,
-.live-page .gift-board {
-  margin: 0.75rem 0 0;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid #d9e3e7;
-  border-radius: 0.5rem;
-  background: #fffaf2;
+/* ===== LIVE 徽章：只看既有按鈕狀態，不需要額外 JS ===== */
+.watch-page:has(#reaction-heart:not(:disabled)) .badge-live,
+.studio-page:has(#toggle-camera:not(:disabled)) .badge-live {
+  color: #fff;
+  background: var(--live);
 }
 
-.live-page .gift-panel h3,
-.live-page .gift-board h3 {
-  margin: 0;
-  font-size: 1rem;
+.watch-page:has(#reaction-heart:not(:disabled)) .badge-live::before,
+.studio-page:has(#toggle-camera:not(:disabled)) .badge-live::before {
+  background: #fff;
+  animation: live-pulse 1.4s ease-in-out infinite;
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .badge-live .badge-on,
+.studio-page:has(#toggle-camera:not(:disabled)) .badge-live .badge-on {
+  display: inline;
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .badge-live .badge-off,
+.studio-page:has(#toggle-camera:not(:disabled)) .badge-live .badge-off {
+  display: none;
+}
+
+/* ===== 直播間 /watch ===== */
+.watch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  grid-template-areas:
+    "player chat"
+    "details chat";
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.watch-player {
+  grid-area: player;
+  min-width: 0;
+}
+
+.watch-details {
+  grid-area: details;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* 聊天欄固定在右側，高度貼齊視窗；訊息區撐滿，輸入框留在底部。 */
+.watch-chat {
+  grid-area: chat;
+  position: sticky;
+  top: calc(var(--topbar-h) + var(--space-4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  height: calc(100vh - var(--topbar-h) - var(--space-4) * 2);
+  height: calc(100dvh - var(--topbar-h) - var(--space-4) * 2);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.watch-chat:has(.chat-guest-prompt) {
+  height: auto;
+}
+
+.watch-chat-header h2 {
+  font-size: var(--fs-base);
+}
+
+.watch-chat .conversation {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 8rem;
+}
+
+.watch-chat #chat-form textarea {
+  min-height: 3.5rem;
+}
+
+/* 主播資訊列 */
+.streamer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.streamer-avatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), #db2777);
+  font-weight: 800;
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .streamer-avatar {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--live);
+}
+
+/* basis 0：標題再長也和頭像同一行，由標題自己換行。 */
+.streamer-meta {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.streamer-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.streamer-title h1 {
+  font-size: var(--fs-lg);
+}
+
+.streamer-sub {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.streamer-actions {
+  flex: 0 0 auto;
+}
+
+.streamer-card .media-status {
+  margin-top: var(--space-3);
+}
+
+.details-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: stretch;
+}
+
+/* 表情與禮物 */
+.reaction-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.live-page .reaction-bar {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.live-page .reaction-bar .reaction-button {
+  width: 3rem;
+  height: 3rem;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 1.4rem;
+  line-height: 1;
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+
+.live-page .reaction-bar .reaction-button:hover:not(:disabled) {
+  background: var(--surface-3);
+  transform: scale(1.1);
+}
+
+.live-page .reaction-bar .reaction-button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.live-page .reaction-bar .reaction-button:disabled {
+  background: var(--surface-2);
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.live-page .gift-panel {
+  padding-top: var(--space-4);
 }
 
 .live-page .gift-panel-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.25rem 1rem;
+  gap: var(--space-2) var(--space-4);
 }
 
 .live-page .gift-balance {
   margin: 0;
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: var(--gold-soft);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
+.live-page .gift-balance strong {
+  color: var(--gold);
+  font-size: var(--fs-base);
+}
+
 .live-page .gift-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.6rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
 }
 
 .live-page .gift-bar .gift-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex: 0 0 auto;
-  width: auto;
-  padding: 0.45rem 0.75rem;
-  border: 1px solid #ead8b6;
-  color: #4a3410;
-  background: #fff3dc;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 4.5rem;
+  padding: var(--space-2);
+  border: 1px solid rgba(245, 185, 66, 0.35);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
 
 .live-page .gift-bar .gift-button:hover:not(:disabled) {
-  background: #ffe7b8;
+  border-color: var(--gold);
+  background: var(--gold-soft);
 }
 
 .live-page .gift-bar .gift-button:disabled {
-  color: #6c7a80;
-  background: #eef2f3;
-  border-color: #d9e3e7;
+  color: var(--text-faint);
+  border-color: var(--border);
+  background: var(--surface-2);
   filter: grayscale(1);
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .live-page .gift-button-emoji {
-  font-size: 1.3rem;
+  font-size: 1.6rem;
   line-height: 1;
 }
 
-.live-page .gift-panel .media-note,
-.live-page .gift-panel .media-error,
-.live-page .gift-login {
-  margin: 0.5rem 0 0;
+.live-page .gift-button-label {
+  text-align: center;
 }
 
+.live-page .gift-login {
+  margin: var(--space-2) 0 0;
+  font-size: var(--fs-sm);
+}
+
+/* 排行榜：前三名金、銀、銅 */
 .live-page .gift-leaderboard {
-  margin: 0.5rem 0 0;
-  padding-left: 1.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: rank;
 }
 
 .live-page .gift-rank {
-  padding: 0.2rem 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  counter-increment: rank;
 }
 
+.live-page .gift-rank + .gift-rank {
+  margin-top: var(--space-1);
+}
+
+.live-page .gift-rank::before {
+  content: counter(rank);
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  color: var(--text-muted);
+  background: var(--surface-3);
+  font-size: var(--fs-sm);
+  font-weight: 800;
+}
+
+.live-page .gift-rank:nth-child(1) { background: var(--gold-soft); }
+.live-page .gift-rank:nth-child(1)::before { color: #1a1300; background: var(--gold); }
+.live-page .gift-rank:nth-child(2)::before { color: #15161a; background: var(--silver); }
+.live-page .gift-rank:nth-child(3)::before { color: #1c0f06; background: var(--bronze); }
+
 .live-page .gift-rank-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .live-page .gift-rank-total {
-  margin-left: 0.6rem;
-  color: #7a4f0c;
+  flex: 0 0 auto;
+  color: var(--gold);
   font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
 .live-page .gift-board .media-note {
-  margin: 0.4rem 0 0;
+  margin: 0;
+  padding: var(--space-4) 0;
+  color: var(--text-faint);
+  text-align: center;
 }
 
-.live-page .gift-board .media-note[hidden] {
-  display: none;
-}
-
-.live-page .media-status {
-  padding: 0.7rem 0.9rem;
-  border-radius: 0.5rem;
-  background: #edf4f6;
-}
-
-.live-page .media-note {
-  color: #526c79;
-  font-size: 0.9rem;
-}
-
-.live-page .media-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.7rem;
-}
-
-.live-page button {
-  box-sizing: border-box;
-  border: 0;
-  border-radius: 0.5rem;
-  padding: 0.75rem 1.1rem;
-  color: #fff;
-  background: #086b7c;
-  font: inherit;
-  cursor: pointer;
-}
-
-.live-page button.secondary-button {
-  color: #163e4b;
-  background: #e5eef1;
-}
-
-.live-page button:disabled {
-  color: #fff;
-  background: #859aa3;
-  cursor: not-allowed;
-}
-
-.live-page button:focus-visible,
-.live-page a:focus-visible {
-  outline: 3px solid #55a8ba;
-  outline-offset: 3px;
-}
-
-.live-page button[hidden] {
-  display: none;
-}
-
-/* 觀眾頁連線數據：影片下方的小區塊，可用原生 details 收合。 */
-.live-page .media-stats {
-  margin: 0.75rem 0 0;
-  padding: 0.6rem 0.9rem;
-  border: 1px solid #d9e3e7;
-  border-radius: 0.5rem;
-  background: #f7fafb;
-  font-size: 0.9rem;
-}
-
+/* 連線數據：原生 details 可收合 */
 .live-page .media-stats summary {
-  color: #163e4b;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-weight: 700;
   cursor: pointer;
+  list-style: none;
 }
 
-.live-page .media-stats summary:focus-visible {
-  outline: 3px solid #55a8ba;
-  outline-offset: 3px;
+.live-page .media-stats summary::-webkit-details-marker {
+  display: none;
+}
+
+.live-page .media-stats summary::before {
+  content: "▸";
+  color: var(--text-faint);
+  transition: transform 0.15s ease;
+}
+
+.live-page .media-stats[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.live-page .media-stats summary .muted {
+  font-size: var(--fs-xs);
+  font-weight: 400;
 }
 
 .live-page .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: 0.5rem 1rem;
-  margin: 0.6rem 0 0;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+}
+
+.live-page .stats-grid > div {
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
 }
 
 .live-page .stats-grid dt {
-  color: #526c79;
-  font-size: 0.8rem;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
 }
 
 .live-page .stats-grid dd {
-  margin: 0.1rem 0 0;
-  color: #172e39;
+  margin: 2px 0 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-.live-page .stats-note {
-  margin: 0.5rem 0 0;
-  color: #526c79;
-  font-size: 0.8rem;
-  line-height: 1.5;
+.playback-note {
+  text-align: center;
 }
 
-.live-page .media-error {
-  min-height: 1.5em;
-  color: #a32e2e;
+/* ===== 主播後台 /broadcast ===== */
+.studio-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
-.live-page .media-guidance {
-  margin-top: 1.25rem;
-  padding: 1rem;
-  border-left: 3px solid #55a8ba;
-  background: #f4f7f8;
+.studio-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
 }
 
-.live-page .media-guidance p:last-child {
-  margin-bottom: 0;
+.studio-title h1 {
+  font-size: var(--fs-xl);
 }
 
-.live-page .watch-chat .connection-status {
-  margin-top: 0;
+.studio-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  gap: var(--space-4);
+  align-items: start;
 }
 
-.live-page .watch-chat .conversation {
-  height: clamp(13rem, 33vh, 23rem);
+.studio-main,
+.studio-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
 }
 
+.studio-page .video-panel .card-title .muted {
+  font-size: var(--fs-xs);
+}
+
+.studio-page:has(#toggle-camera:not(:disabled)) .video-panel {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.studio-controls {
+  margin-top: var(--space-4);
+}
+
+.studio-controls button {
+  flex: 1 1 0;
+  min-width: 8rem;
+  min-height: 2.75rem;
+}
+
+.live-page #stop-broadcast:not(:disabled) {
+  color: #fff;
+  border-color: transparent;
+  background: var(--danger-strong);
+}
+
+.live-page #stop-broadcast:not(:disabled):hover {
+  background: #b91c1c;
+}
+
+/* 關閉攝影機／靜音時 broadcast.js 設 aria-pressed="true"，按鈕改成警示色。 */
+.live-page button[aria-pressed="true"]:not(:disabled) {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, 0.5);
+  background: var(--danger-soft);
+}
+
+.quality-text {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.studio-side .stat-value {
+  font-size: 3rem;
+}
+
+.studio-page:has(#toggle-camera:not(:disabled)) .stat-value {
+  color: var(--live);
+}
+
+.media-guidance p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.media-guidance p + p {
+  margin-top: var(--space-2);
+}
+
+/* ===== 平板：直播間改成上下排列，聊天在影片正下方 ===== */
 @media (max-width: 62rem) {
-  .live-page .watch-layout {
+  .watch-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "player"
+      "chat"
+      "details";
+  }
+
+  .watch-chat {
+    position: static;
+    height: auto;
+  }
+
+  .watch-chat .conversation {
+    flex: none;
+    height: 18rem;
+  }
+
+  .studio-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .live-page .stats-grid {
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  }
+}
+
+@media (max-width: 46rem) {
+  .details-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
+/* ===== 手機 ===== */
 @media (max-width: 38rem) {
   .live-page {
-    padding: 1rem;
+    padding: var(--space-2) var(--space-3) var(--space-6);
   }
 
-  .live-page .live-header {
-    align-items: flex-start;
-    flex-direction: column;
+  /* 手機影片貼齊兩側，像一般直播 App。 */
+  .watch-player {
+    margin: 0 calc(var(--space-3) * -1);
   }
 
-  .live-page .media-controls {
-    flex-direction: column;
+  .watch-player .video-stage,
+  .watch-player .reaction-layer {
+    border-radius: 0;
   }
 
-  .live-page button {
-    width: 100%;
+  .watch-chat {
+    padding: var(--space-3);
   }
 
-  /* 手機寬度仍讓四個表情按鈕排成一列，不沿用上方的整列按鈕。 */
-  .live-page .reaction-bar .reaction-button {
+  .streamer-row {
+    flex-wrap: wrap;
+  }
+
+  .streamer-actions {
+    flex: 1 1 100%;
+  }
+
+  .streamer-actions button {
     flex: 1 1 0;
-    width: auto;
   }
 
-  /* 手機寬度禮物按鈕兩兩一列，文字較長也不會撐出畫面。 */
-  .live-page .gift-bar .gift-button {
-    flex: 1 1 calc(50% - 0.25rem);
-    width: auto;
-    justify-content: center;
+  .reaction-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .live-page .reaction-bar {
+    justify-content: space-between;
+  }
+
+  .live-page .gift-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .studio-header .button {
+    flex: 1 1 100%;
+  }
+
+  .studio-controls button {
+    flex: 1 1 calc(50% - var(--space-1));
+    min-width: 0;
+  }
+
+  .live-page .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

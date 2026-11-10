@@ -24,6 +24,6 @@
 {% else %}
 <div class="chat-guest-prompt">
   <p>訪客可以觀看直播。登入後即可查看最近 50 則聊天紀錄，並以帳號名稱發言。</p>
-  <p><a href="{{ url_for('auth.login', next=request.path) }}">登入聊天</a> · <a href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a></p>
+  <p class="chat-guest-actions"><a class="button" href="{{ url_for('auth.login', next=request.path) }}">登入聊天</a> <a class="button secondary" href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a></p>
 </div>
 {% endif %}

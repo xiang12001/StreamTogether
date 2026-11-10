@@ -1,16 +1,103 @@
+/* 全站頂部導覽列：品牌、頁面連結、登入帳號。 */
 .account-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.65rem 1rem;
-  padding-bottom: 1rem;
-  margin-bottom: 1.25rem;
-  border-bottom: 1px solid #d9e3e7;
-  font-size: 0.9rem;
+  gap: var(--space-4);
+  min-height: var(--topbar-h);
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: rgba(15, 15, 20, 0.92);
+  backdrop-filter: blur(8px);
+  font-size: var(--fs-sm);
 }
 
-.account-nav span {
-  overflow-wrap: anywhere;
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--text);
+}
+
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), #db2777);
+  font-size: 0.8rem;
+}
+
+/* 連結列在 nav 內橫向捲動，窄螢幕不會撐出頁面。 */
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nav-links::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-links a {
+  flex: 0 0 auto;
+  padding: 6px var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav-links a:hover,
+.nav-links a[aria-current="page"] {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.nav-account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* 帳號按鈕不縮、不換行；空間不足時由連結列橫向捲動。 */
+.nav-account form,
+.nav-account .button,
+.account-nav button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.nav-account span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-account strong {
+  color: var(--text);
 }
 
 .account-nav form {
@@ -18,69 +105,117 @@
   margin: 0;
 }
 
-.account-nav button {
-  border: 1px solid #9db2bd;
-  border-radius: 0.4rem;
-  padding: 0.35rem 0.65rem;
-  color: #086b7c;
-  background: #fff;
-  font: inherit;
-  cursor: pointer;
+.account-nav button,
+.nav-account .button {
+  min-height: 2rem;
+  padding: 4px var(--space-3);
+  font-size: var(--fs-sm);
 }
 
+/* ===== 登入／註冊／登出 ===== */
 .auth-page {
-  max-width: 32rem;
+  max-width: 28rem;
+  padding-top: var(--space-7);
+}
+
+.auth-card {
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.auth-card h1 {
+  font-size: var(--fs-xl);
+}
+
+.auth-intro {
+  margin: var(--space-2) 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 
 .auth-form label {
   display: block;
-  margin: 1rem 0 0.4rem;
+  margin: var(--space-4) 0 6px;
+  color: var(--text);
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
 .auth-form input:not([type="hidden"]) {
-  box-sizing: border-box;
   width: 100%;
-  border: 1px solid #9db2bd;
-  border-radius: 0.5rem;
-  padding: 0.75rem;
-  color: inherit;
-  background: #fff;
+  min-height: 2.75rem;
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
   font: inherit;
+}
+
+.auth-form input:not([type="hidden"]):focus-visible {
+  border-color: var(--accent);
 }
 
 .auth-form > button {
-  margin-top: 1.25rem;
-  border: 0;
-  border-radius: 0.5rem;
-  padding: 0.75rem 1.3rem;
-  color: #fff;
-  background: #086b7c;
-  font: inherit;
-  cursor: pointer;
-}
-
-.auth-form input:focus-visible,
-.auth-form button:focus-visible,
-.account-nav button:focus-visible {
-  outline: 3px solid #55a8ba;
-  outline-offset: 2px;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: var(--space-5);
 }
 
 .auth-help {
-  margin-top: 0.4rem;
-  color: #526c79;
-  font-size: 0.85rem;
+  margin: 6px 0 0;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
 }
 
 .auth-error {
-  border: 1px solid #dca3a3;
-  border-radius: 0.5rem;
-  padding: 0.75rem;
-  color: #8d2424;
-  background: #fff1f1;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  border-radius: var(--radius);
+  color: var(--danger);
+  background: var(--danger-soft);
+  font-size: var(--fs-sm);
+}
+
+.auth-switch {
+  margin: var(--space-5) 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
 }
 
 @media (max-width: 38rem) {
-  .auth-page { padding: 1rem; }
+  .account-nav {
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
+  }
+
+  /* 手機只留品牌圖示，把空間讓給連結。 */
+  .brand-name {
+    display: none;
+  }
+
+  .nav-account span {
+    display: none;
+  }
+
+  /* 右側漸層暗示連結列可以橫向滑動。 */
+  .nav-links {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    padding-right: 20px;
+  }
+
+  .auth-page {
+    padding-top: var(--space-5);
+  }
+
+  .auth-card {
+    padding: var(--space-5) var(--space-4);
+  }
 }

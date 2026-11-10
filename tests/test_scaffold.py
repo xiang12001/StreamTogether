@@ -32,6 +32,20 @@ class ScaffoldTests(unittest.TestCase):
                 self.assertEqual(asset.status_code, 200)
                 self.assertTrue(asset.data)
 
+    def test_home_shows_live_status_snapshot_without_broadcaster_details(self):
+        offline = self.client.get("/").get_data(as_text=True)
+        self.assertIn("目前沒有直播", offline)
+        self.assertNotIn("主播正在直播", offline)
+        self.assertIn('id="service-status"', offline)
+        # 模擬已有主播：首頁只顯示「直播中」，不帶出主播的連線 id 或場次 id。
+        room = self.app.extensions["webrtc_room"]
+        room.broadcaster_id, room.stream_id = "dummy-host-sid", "dummy-stream-id"
+        live = self.client.get("/").get_data(as_text=True)
+        self.assertIn("主播正在直播", live)
+        self.assertIn("is-live", live)
+        self.assertNotIn("dummy-host-sid", live)
+        self.assertNotIn("dummy-stream-id", live)
+
     def test_health_check_is_public_and_contains_no_configuration(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)

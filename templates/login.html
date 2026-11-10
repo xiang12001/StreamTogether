@@ -8,22 +8,24 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
   </head>
   <body>
+    {% include '_account_nav.html' %}
     <main class="auth-page">
-      {% include '_account_nav.html' %}
-      <p class="eyebrow">StreamTogether</p>
-      <h1>登入</h1>
-      <p>登入後可在聊天室發言並開啟主播頁面。觀看直播不需登入。</p>
-      {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
-      <form class="auth-form" action="{{ url_for('auth.login') }}" method="post">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="next" value="{{ next_destination }}">
-        <label for="username">帳號名稱</label>
-        <input id="username" name="username" type="text" value="{{ username }}" maxlength="30" autocomplete="username" required>
-        <label for="password">密碼</label>
-        <input id="password" name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required>
-        <button type="submit">登入</button>
-      </form>
-      <p>還沒有帳號？<a href="{{ url_for('auth.register', next=next_destination) }}">建立帳號</a></p>
+      <section class="auth-card" aria-labelledby="auth-heading">
+        <p class="eyebrow">StreamTogether</p>
+        <h1 id="auth-heading">登入</h1>
+        <p class="auth-intro">登入後可在聊天室發言並開啟主播頁面。觀看直播不需登入。</p>
+        {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+        <form class="auth-form" action="{{ url_for('auth.login') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ next_destination }}">
+          <label for="username">帳號名稱</label>
+          <input id="username" name="username" type="text" value="{{ username }}" maxlength="30" autocomplete="username" required>
+          <label for="password">密碼</label>
+          <input id="password" name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required>
+          <button type="submit">登入</button>
+        </form>
+        <p class="auth-switch">還沒有帳號？<a href="{{ url_for('auth.register', next=next_destination) }}">建立帳號</a></p>
+      </section>
     </main>
   </body>
 </html>
