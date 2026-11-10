@@ -15,12 +15,9 @@
     <main class="live-page studio-page">
       {# LIVE 徽章由 media.css 依攝影機按鈕是否啟用切換：broadcast.js 只在開播成功後啟用它。 #}
       <header class="studio-header">
-        <div>
-          <p class="eyebrow">StreamTogether · 主播頁面</p>
-          <div class="studio-title">
-            <h1>主播後台</h1>
-            <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
-          </div>
+        <div class="studio-title">
+          <h1>主播後台</h1>
+          <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
         </div>
         {# 另開分頁：離開這一頁會結束直播。 #}
         <a class="button secondary" href="{{ url_for('watch') }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
@@ -35,6 +32,14 @@
             </div>
             <div class="video-stage">
               <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
+              {# 未開播提示：media.css 在「停止直播」按鈕啟用（開始擷取後）時隱藏，不需要 JS。 #}
+              <div class="preview-placeholder" aria-hidden="true">
+                <svg class="preview-placeholder-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="6" width="13" height="12" rx="2.5"></rect>
+                  <path d="M15.5 10.5 21 7.5v9l-5.5-3"></path>
+                </svg>
+                <p>按「開始直播」開啟鏡頭</p>
+              </div>
               <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
               <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
             </div>
@@ -69,9 +74,11 @@
             <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
           </section>
           <section class="media-guidance card" aria-labelledby="guidance-heading">
-            <h2 id="guidance-heading" class="card-title">本機測試</h2>
-            <p>請從 http://127.0.0.1:5000 或 localhost 開啟，並允許攝影機與麥克風權限。另一個 Chrome 分頁開啟觀看頁面，即可測試影音。</p>
-            <p>同一台電腦測試時請使用耳機，避免觀眾播放的聲音被主播麥克風再次收音。關閉這個分頁會結束直播。</p>
+            <h2 id="guidance-heading" class="card-title">使用提示</h2>
+            <ul class="tip-list">
+              <li><span aria-hidden="true">🎧</span>同一台電腦測試請戴耳機</li>
+              <li><span aria-hidden="true">⚠️</span>關閉此分頁會結束直播</li>
+            </ul>
           </section>
         </aside>
       </div>
