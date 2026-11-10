@@ -106,6 +106,53 @@
   display: none;
 }
 
+/* 觀眾頁連線數據：影片下方的小區塊，可用原生 details 收合。 */
+.live-page .media-stats {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid #d9e3e7;
+  border-radius: 0.5rem;
+  background: #f7fafb;
+  font-size: 0.9rem;
+}
+
+.live-page .media-stats summary {
+  color: #163e4b;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-page .media-stats summary:focus-visible {
+  outline: 3px solid #55a8ba;
+  outline-offset: 3px;
+}
+
+.live-page .stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0.6rem 0 0;
+}
+
+.live-page .stats-grid dt {
+  color: #526c79;
+  font-size: 0.8rem;
+}
+
+.live-page .stats-grid dd {
+  margin: 0.1rem 0 0;
+  color: #172e39;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.live-page .stats-note {
+  margin: 0.5rem 0 0;
+  color: #526c79;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
 .live-page .media-error {
   min-height: 1.5em;
   color: #a32e2e;

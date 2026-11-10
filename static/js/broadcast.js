@@ -1,6 +1,10 @@
-import { loadIce, request, PeerSession, stopTracks, mediaErrorMessage } from "./webrtc-common.js";
+import {
+  loadIce, request, PeerSession, stopTracks, mediaErrorMessage,
+  captureMedia, videoBitrateForViewers, formatBitrate,
+} from "./webrtc-common.js";
 
 const video = document.getElementById("local-video");
+const quality = document.getElementById("broadcast-quality");
 const start = document.getElementById("start-broadcast");
 const stop = document.getElementById("stop-broadcast");
 const camera = document.getElementById("toggle-camera");
@@ -21,6 +25,9 @@ let claiming = false;
 let stopping = false;
 let pageActive = true;
 let mediaUpdates = Promise.resolve();
+let captureSummary = "";
+let bitrateRound = 0;
+let bitrateRejected = false;
 
 function updateControls() {
   const otherHost = roomState.live && roomState.broadcaster_id !== socket.id;
@@ -36,24 +43,67 @@ function updateControls() {
   viewerCount.textContent = String(peers.size);
 }
 
-function closePeer(viewerId) {
+// 顯示實際擷取到的設定；瀏覽器可能因鏡頭能力給出與要求不同的值。
+function describeCapture(stream) {
+  const videoSettings = stream.getVideoTracks()[0]?.getSettings?.() || {};
+  const audioSettings = stream.getAudioTracks()[0]?.getSettings?.() || {};
+  const parts = [];
+  if (videoSettings.width && videoSettings.height) parts.push(`${videoSettings.width}×${videoSettings.height}`);
+  if (videoSettings.frameRate) parts.push(`${Math.round(videoSettings.frameRate)} fps`);
+  const toggle = (value) => value === false ? "關" : "開";
+  if (audioSettings.echoCancellation !== undefined) parts.push(`回音消除 ${toggle(audioSettings.echoCancellation)}`);
+  if (audioSettings.noiseSuppression !== undefined) parts.push(`降噪 ${toggle(audioSettings.noiseSuppression)}`);
+  return parts.length ? `擷取：${parts.join("・")}` : "擷取：瀏覽器未提供實際設定";
+}
+
+function renderQuality() {
+  if (!localStream) {
+    quality.textContent = "尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。";
+    return;
+  }
+  const limit = bitrateRejected
+    ? "位元率上限未套用（瀏覽器拒絕設定）"
+    : `每位觀眾影像上限 ${formatBitrate(videoBitrateForViewers(peers.size))}`;
+  quality.textContent = `${captureSummary}；${limit}`;
+}
+
+// 觀眾數變動時重新平分上傳預算；每個 session 的設定排在自己的 SDP 佇列之後。
+function rebalanceBitrates() {
+  const round = ++bitrateRound;
+  const maxBitrate = videoBitrateForViewers(peers.size);
+  const targets = [...peers.values()];
+  renderQuality();
+  return Promise.all(targets.map((peer) => peer.session.limitSenders({ maxBitrate }))).then((results) => {
+    if (round !== bitrateRound || !localStream) return;
+    // 套用途中已關閉的連線不算瀏覽器拒絕。
+    bitrateRejected = results.some((applied, index) => !applied && currentPeer(targets[index]));
+    renderQuality();
+  });
+}
+
+function closePeer(viewerId, { rebalance = true } = {}) {
   const peer = peers.get(viewerId);
   if (peer) {
     clearTimeout(peer.timer);
     peer.session.close();
     peers.delete(viewerId);
+    if (rebalance && localStream) void rebalanceBitrates();
   }
   updateControls();
 }
 
 function releaseMedia() {
-  for (const viewerId of [...peers.keys()]) closePeer(viewerId);
+  for (const viewerId of [...peers.keys()]) closePeer(viewerId, { rebalance: false });
   waitingViewers.clear();
   stopTracks(localStream);
   localStream = null;
   streamId = null;
   starting = claiming = false;
   video.srcObject = null;
+  captureSummary = "";
+  bitrateRound += 1;
+  bitrateRejected = false;
+  renderQuality();
   updateControls();
 }
 
@@ -101,7 +151,10 @@ async function addViewer(info) {
   }, 20000);
   updateControls();
   try {
-    const description = await peer.session.createOffer();
+    const offering = peer.session.createOffer();
+    // createOffer 已先排入佇列，位元率設定排在其後，確保 encodings 已由 setLocalDescription 產生。
+    void rebalanceBitrates();
+    const description = await offering;
     if (description && currentPeer(peer)) await signal("webrtc:offer", peer, { description });
   } catch (failure) {
     if (currentPeer(peer)) {
@@ -150,12 +203,17 @@ start.addEventListener("click", async () => {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       throw new Error("無法使用影音裝置，請用 localhost、127.0.0.1 或 HTTPS 開啟。");
     }
-    const captured = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    // 先要求 720p／30fps 與回音消除、降噪；鏡頭不支援時自動退回瀏覽器預設，不因此無法開播。
+    const { stream: captured, fallback } = await captureMedia(navigator.mediaDevices, {
+      isCancelled: () => generation !== token,
+    });
     if (generation !== token || !socket.connected) {
       stopTracks(captured);
       return;
     }
     localStream = captured;
+    captureSummary = describeCapture(captured);
+    renderQuality();
     video.srcObject = captured;
     void video.play().catch(() => {});
     for (const track of captured.getTracks()) {
@@ -167,7 +225,9 @@ start.addEventListener("click", async () => {
     claiming = starting = false;
     roomState = result.state;
     streamId = result.state.stream_id;
-    status.textContent = "直播中。觀眾可從觀看頁面連線。";
+    status.textContent = fallback
+      ? "直播中（鏡頭不支援 720p／30fps，已改用瀏覽器預設）。觀眾可從觀看頁面連線。"
+      : "直播中。觀眾可從觀看頁面連線。";
     updateControls();
     // 伺服器會先通知既有觀眾，再回 ACK；收到 ACK 前先暫存，避免漏掉第一份 offer。
     for (const info of waitingViewers.values()) void addViewer(info);

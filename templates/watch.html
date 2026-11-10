@@ -31,6 +31,18 @@
           <h2 id="watch-heading">直播畫面</h2>
           <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
           <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
+          <details id="watch-stats" class="media-stats" open>
+            <summary>連線數據（每秒更新）</summary>
+            <dl class="stats-grid">
+              <div><dt>估計延遲</dt><dd id="stat-latency">—</dd></div>
+              <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>
+              <div><dt>影格率</dt><dd id="stat-fps">—</dd></div>
+              <div><dt>接收位元率</dt><dd id="stat-bitrate">—</dd></div>
+              <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
+            </dl>
+            <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
+            <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示；完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
+          </details>
           <p id="media-state" class="media-note">尚未收到主播的攝影機與麥克風狀態。</p>
           <div class="media-controls">
             <button id="play-media" type="button" hidden>播放影像與聲音</button>

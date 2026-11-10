@@ -19,10 +19,11 @@ async function settle() {
   for (let index = 0; index < 30; index += 1) await Promise.resolve();
 }
 
-function makeStream() {
+function makeStream(settings = {}) {
   const tracks = ["video", "audio"].map((kind) => ({
     kind, enabled: true, onended: null, stopCount: 0,
     stop() { this.stopCount += 1; },
+    ...(settings[kind] ? { getSettings: () => ({ ...settings[kind] }) } : {}),
   }));
   return {
     getTracks: () => tracks,
@@ -37,6 +38,36 @@ function liveState(host = "host", stream = "stream-one") {
 
 const waitingState = { live: false, broadcaster_id: null, stream_id: null, camera_enabled: false, mic_enabled: false };
 
+// 假的 RTCRtpSender：記錄每次 setParameters，getParameters 每次回傳新副本（模擬 transactionId）。
+function makeSender(track) {
+  return {
+    track, applied: [], parameters: { transactionId: "test-0", encodings: [{ active: true }] },
+    getParameters() { return structuredClone(this.parameters); },
+    async setParameters(parameters) {
+      this.applied.push(structuredClone(parameters));
+      this.parameters = { ...structuredClone(parameters), transactionId: `test-${this.applied.length}` };
+    },
+  };
+}
+
+const videoSender = (connection) => connection.tracks.find((item) => item.track.kind === "video").sender;
+const audioSender = (connection) => connection.tracks.find((item) => item.track.kind === "audio").sender;
+
+// 觀眾端 getStats 的固定回報：主機直連、1280×720、RTT 與 jitter buffer 都有值。
+function playbackReport({ timestamp, videoBytes, audioBytes, videoDelay, videoEmitted, audioDelay, audioEmitted, rtt }) {
+  return new Map([
+    ["IV", { id: "IV", type: "inbound-rtp", kind: "video", timestamp, bytesReceived: videoBytes, framesPerSecond: 30,
+      frameWidth: 1280, frameHeight: 720, jitterBufferDelay: videoDelay, jitterBufferEmittedCount: videoEmitted }],
+    ["IA", { id: "IA", type: "inbound-rtp", kind: "audio", timestamp, bytesReceived: audioBytes,
+      jitterBufferDelay: audioDelay, jitterBufferEmittedCount: audioEmitted }],
+    ["T", { id: "T", type: "transport", selectedCandidatePairId: "CP" }],
+    ["CP", { id: "CP", type: "candidate-pair", localCandidateId: "L", remoteCandidateId: "R",
+      nominated: true, state: "succeeded", currentRoundTripTime: rtt }],
+    ["L", { id: "L", type: "local-candidate", candidateType: "host", protocol: "udp" }],
+    ["R", { id: "R", type: "remote-candidate", candidateType: "srflx", protocol: "udp" }],
+  ]);
+}
+
 async function withPage(page, options, body) {
   const saved = new Map();
   function install(name, value) {
@@ -45,9 +76,12 @@ async function withPage(page, options, body) {
   }
   const elements = new Map();
   const elementIds = page === "broadcast" ? [
-    "local-video", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
+    "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
     "broadcast-status", "broadcast-error", "broadcast-viewers",
-  ] : ["remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch"];
+  ] : [
+    "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
+    "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
+  ];
   for (const id of elementIds) {
     elements.set(id, {
       id, textContent: "", disabled: false, hidden: false, muted: false, srcObject: null,
@@ -83,7 +117,12 @@ async function withPage(page, options, body) {
       this.candidates = [];
       connections.push(this);
     }
-    addTrack(track, stream) { this.tracks.push({ track, stream }); }
+    addTrack(track, stream) {
+      const sender = makeSender(track);
+      this.tracks.push({ track, stream, sender });
+      return sender;
+    }
+    getSenders() { return this.tracks.map((item) => item.sender); }
     async createOffer() { return { type: "offer", sdp: `v=0\r\noffer-${connections.indexOf(this)}` }; }
     async createAnswer() { return { type: "answer", sdp: "v=0\r\nanswer" }; }
     async setLocalDescription(description) { this.localDescription = description; }
@@ -94,6 +133,8 @@ async function withPage(page, options, body) {
     }
     close() { this.closeCount += 1; this.connectionState = "closed"; }
   }
+  // 只有測試指定時才提供 getStats，其餘測試沿用「瀏覽器不支援」的路徑。
+  if (options.getStats) FakePeerConnection.prototype.getStats = function getStats() { return options.getStats(this); };
 
   const socket = {
     connected: false, id: undefined, connectCount: 0, listeners: new Map(),
@@ -348,4 +389,164 @@ test("直播 stream 換代清理舊 peer，忽略舊 offer 並接受新配對", 
     assert.equal(answers[0].payload.connection_id, "new-connection");
     assert.equal(answers[0].payload.stream_id, "stream-two");
   });
+});
+
+test("主播先要求 720p／30fps 與回音消除；鏡頭不支援時改用瀏覽器預設仍可開播", async () => {
+  const stream = makeStream();
+  const requests = [];
+  await withPage("broadcast", {
+    capture: async (constraints) => {
+      requests.push(constraints);
+      if (requests.length === 1) throw Object.assign(new Error("test-only overconstrained"), { name: "OverconstrainedError" });
+      return stream;
+    },
+  }, async (context) => {
+    await startHost(context, stream);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0].video, { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } });
+    assert.equal(requests[0].audio.echoCancellation, true);
+    assert.equal(requests[0].audio.noiseSuppression, true);
+    assert.deepEqual(requests[1], { video: true, audio: true });
+    assert.equal(context.outgoing.filter((item) => item.event === "broadcast:start").length, 1);
+    assert.match(context.elements.get("broadcast-status").textContent, /直播中.*已改用瀏覽器預設/);
+    assert.equal(context.elements.get("broadcast-error").textContent, "");
+  });
+});
+
+test("主播拒絕鏡頭權限時不重試，顯示原本的權限錯誤", async () => {
+  const requests = [];
+  await withPage("broadcast", {
+    capture: async (constraints) => {
+      requests.push(constraints);
+      throw Object.assign(new Error("test-only denied"), { name: "NotAllowedError" });
+    },
+  }, async ({ elements, outgoing }) => {
+    elements.get("start-broadcast").click();
+    await settle();
+    assert.equal(requests.length, 1);
+    assert.match(elements.get("broadcast-error").textContent, /權限被拒絕/);
+    assert.equal(outgoing.some((item) => item.event === "broadcast:start"), false);
+    assert.equal(elements.get("start-broadcast").disabled, false);
+  });
+});
+
+test("每位觀眾的影像 sender 依觀眾數平分位元率並保持影格率，觀眾離開後重新分配", async () => {
+  const stream = makeStream({
+    video: { width: 1280, height: 720, frameRate: 30 },
+    audio: { echoCancellation: true, noiseSuppression: true },
+  });
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    await startHost(context, stream);
+    const { elements, socket, connections } = context;
+    const quality = elements.get("broadcast-quality");
+    assert.equal(quality.textContent, "擷取：1280×720・30 fps・回音消除 開・降噪 開；每位觀眾影像上限 2.50 Mbps");
+    for (const viewer of ["viewer-one", "viewer-two", "viewer-three"]) {
+      socket.server("viewer:joined", { viewer_id: viewer, stream_id: "stream-one", connection_id: `${viewer}-connection` });
+    }
+    await settle();
+    assert.equal(connections.length, 3);
+    for (const connection of connections) {
+      const latest = videoSender(connection).applied.at(-1);
+      assert.equal(latest.encodings[0].maxBitrate, 2_000_000, "三位觀眾平分 6 Mbps 預算");
+      assert.equal(latest.degradationPreference, "maintain-framerate");
+      assert.equal(audioSender(connection).applied.length, 0, "聲音 sender 不設定上限");
+    }
+    assert.match(quality.textContent, /每位觀眾影像上限 2\.00 Mbps$/);
+    socket.server("viewer:left", { viewer_id: "viewer-three", connection_id: "viewer-three-connection" });
+    await settle();
+    assert.equal(connections[2].closeCount, 1);
+    for (const connection of connections.slice(0, 2)) {
+      assert.equal(videoSender(connection).applied.at(-1).encodings[0].maxBitrate, 2_500_000);
+    }
+    assert.match(quality.textContent, /每位觀眾影像上限 2\.50 Mbps$/);
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.match(quality.textContent, /^尚未擷取影音/);
+  });
+});
+
+test("瀏覽器拒絕位元率設定時，主播頁顯示未套用且仍正常送出 offer", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    await startHost(context, stream);
+    const { elements, socket, connections, outgoing } = context;
+    socket.server("viewer:joined", { viewer_id: "viewer", stream_id: "stream-one", connection_id: "connection-one" });
+    // 在佇列中的 setParameters 執行前，讓這個 sender 拒絕所有設定。
+    videoSender(connections[0]).setParameters = async () => { throw new Error("test-only rejected parameters"); };
+    await settle();
+    assert.equal(outgoing.filter((item) => item.event === "webrtc:offer").length, 1);
+    assert.match(elements.get("broadcast-quality").textContent, /位元率上限未套用/);
+    assert.equal(elements.get("broadcast-error").textContent, "");
+  });
+});
+
+test("觀眾每秒以 getStats 顯示估計延遲等數據，設定 jitterBufferTarget，停播後重設", async () => {
+  const reports = [
+    playbackReport({ timestamp: 1000, videoBytes: 100_000, audioBytes: 4_000, videoDelay: 1.5, videoEmitted: 30,
+      audioDelay: 1920, audioEmitted: 48_000, rtt: 0.04 }),
+    playbackReport({ timestamp: 2000, videoBytes: 350_000, audioBytes: 10_000, videoDelay: 3.3, videoEmitted: 60,
+      audioDelay: 3360, audioEmitted: 96_000, rtt: 0.03 }),
+  ];
+  let reads = 0;
+  await withPage("watch", {
+    state: liveState(),
+    getStats: async () => reports[Math.min(reads++, reports.length - 1)],
+  }, async ({ elements, socket, connections, timers }) => {
+    const text = (id) => elements.get(id).textContent;
+    const statsTimers = () => [...timers].filter(([, timer]) => timer.delay === 1000);
+    async function tick() {
+      const [[id, timer]] = statsTimers();
+      timers.delete(id);
+      await timer.callback();
+      await settle();
+    }
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+    assert.equal(statsTimers().length, 1);
+    const stream = makeStream();
+    const receiver = { jitterBufferTarget: null };
+    connections[0].ontrack({ streams: [stream], track: stream.getVideoTracks()[0], receiver });
+    await settle();
+    assert.equal(receiver.jitterBufferTarget, 0);
+    assert.match(text("stat-buffer-target"), /已設為 0 ms/);
+
+    await tick();
+    assert.equal(text("stat-latency"), "約 70 ms（RTT/2 20＋緩衝 50）");
+    assert.equal(text("stat-resolution"), "1280×720");
+    assert.equal(text("stat-fps"), "30 fps");
+    assert.equal(text("stat-bitrate"), "—", "第一筆沒有前一筆可比較");
+    assert.equal(text("stat-route"), "直連（host↔srflx，UDP）");
+    assert.equal(statsTimers().length, 1, "讀完後才排下一次");
+
+    await tick();
+    assert.equal(text("stat-latency"), "約 75 ms（RTT/2 15＋緩衝 60）");
+    assert.equal(text("stat-bitrate"), "2.05 Mbps");
+
+    socket.server("stream:state", waitingState);
+    for (const id of ["stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route"]) {
+      assert.equal(text(id), "—", `${id} 停播後要重設`);
+    }
+    assert.match(text("stat-buffer-target"), /等待影音軌道/);
+    assert.equal(statsTimers().length, 0);
+  });
+});
+
+test("觀眾瀏覽器不支援 jitterBufferTarget 時照常播放並顯示使用預設", async () => {
+  await withPage("watch", { state: liveState() }, async ({ elements, socket, connections }) => {
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+    const stream = makeStream();
+    connections[0].ontrack({ streams: [stream], track: stream.getVideoTracks()[0], receiver: {} });
+    await settle();
+    assert.equal(elements.get("remote-video").srcObject, stream);
+    assert.match(elements.get("stat-buffer-target").textContent, /不支援，使用預設緩衝/);
+  });
+});
+
+test("頁面程式使用的 DOM id 都存在於實際 template", async () => {
+  for (const page of ["watch", "broadcast"]) {
+    const script = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
+    const template = await readFile(new URL(`../templates/${page}.html`, import.meta.url), "utf8");
+    const ids = [...script.matchAll(/getElementById\("([^"]+)"\)/g)].map((match) => match[1]);
+    assert.ok(ids.length > 0);
+    for (const id of ids) assert.ok(template.includes(`id="${id}"`), `${page}.html 缺少 id="${id}"`);
+  }
 });

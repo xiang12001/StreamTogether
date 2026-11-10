@@ -8,7 +8,10 @@ const test = (name, body) => nodeTest(name, { timeout: 5000 }, body);
 
 // 專案保持原生瀏覽器 ES module；不因測試引入 package.json 或打包工具。
 const moduleSource = await readFile(new URL("../static/js/webrtc-common.js", import.meta.url), "utf8");
-const { PeerSession } = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString("base64")}`);
+const {
+  PeerSession, captureMedia, videoBitrateForViewers, preferLowLatencyPlayback,
+  readPlaybackStats, formatPlaybackStats, formatBitrate,
+} = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString("base64")}`);
 
 const offer = { type: "offer", sdp: "v=0\r\ntest offer" };
 const answer = { type: "answer", sdp: "v=0\r\ntest answer" };
@@ -273,4 +276,254 @@ test("SDP 錯誤傳回呼叫端，其他觀眾不受影響", async () => {
     broken.close();
     healthy.close();
   }
+});
+
+// ===== 擷取設定 =====
+function namedError(name) {
+  return Object.assign(new Error(`test-only ${name}`), { name });
+}
+
+function fakeDevices(results) {
+  const requests = [];
+  return {
+    requests,
+    async getUserMedia(constraints) {
+      requests.push(constraints);
+      const result = results[requests.length - 1];
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  };
+}
+
+test("captureMedia 先要求 720p／30fps 與回音消除、降噪", async () => {
+  const stream = { id: "preferred" };
+  const devices = fakeDevices([stream]);
+  assert.deepEqual(await captureMedia(devices), { stream, fallback: false });
+  assert.equal(devices.requests.length, 1);
+  assert.deepEqual(devices.requests[0], {
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+});
+
+test("captureMedia 遇到裝置不支援設定時退回瀏覽器預設", async () => {
+  for (const name of ["OverconstrainedError", "NotReadableError"]) {
+    const stream = { id: `fallback-${name}` };
+    const devices = fakeDevices([namedError(name), stream]);
+    assert.deepEqual(await captureMedia(devices), { stream, fallback: true });
+    assert.deepEqual(devices.requests[1], { video: true, audio: true });
+  }
+});
+
+test("captureMedia 拒絕權限、找不到裝置或已取消時不重試", async () => {
+  for (const name of ["NotAllowedError", "NotFoundError"]) {
+    const devices = fakeDevices([namedError(name)]);
+    await assert.rejects(captureMedia(devices), (failure) => failure.name === name);
+    assert.equal(devices.requests.length, 1);
+  }
+  const devices = fakeDevices([namedError("OverconstrainedError"), { id: "late" }]);
+  await assert.rejects(captureMedia(devices, { isCancelled: () => true }), (failure) => failure.name === "OverconstrainedError");
+  assert.equal(devices.requests.length, 1);
+});
+
+// ===== 位元率上限 =====
+test("videoBitrateForViewers 以 6 Mbps 預算平分並限制在 500 kbps～2.5 Mbps", () => {
+  const expected = [[0, 2_500_000], [1, 2_500_000], [2, 2_500_000], [3, 2_000_000], [4, 1_500_000],
+    [6, 1_000_000], [12, 500_000], [50, 500_000], ["not-a-number", 2_500_000]];
+  for (const [count, bitrate] of expected) assert.equal(videoBitrateForViewers(count), bitrate, `觀眾數 ${count}`);
+});
+
+class FakeSender {
+  constructor(kind, { encodings = [{ active: true }], reject = () => false, log = [] } = {}) {
+    this.track = { kind };
+    this.parameters = { transactionId: "t-0", encodings };
+    this.applied = [];
+    this.reject = reject;
+    this.log = log;
+  }
+  getParameters() { return structuredClone(this.parameters); }
+  async setParameters(parameters) {
+    this.log.push(`setParameters:${this.track.kind}`);
+    if (this.reject(parameters)) throw new Error("test-only rejected parameters");
+    this.applied.push(structuredClone(parameters));
+  }
+}
+
+function sessionWithSenders(senders) {
+  class WithSenders extends FakePeerConnection {
+    getSenders() { return senders; }
+  }
+  return makeSession(WithSenders);
+}
+
+test("limitSenders 排在 SDP 之後，只設定影像 sender 的上限與 degradationPreference", async () => {
+  const log = [];
+  const video = new FakeSender("video", { log });
+  const audio = new FakeSender("audio", { log });
+  const session = sessionWithSenders([audio, video]);
+  try {
+    const offering = session.createOffer();
+    const limiting = session.limitSenders({ maxBitrate: 1_500_000 });
+    await offering;
+    assert.equal(await limiting, true);
+    assert.deepEqual([...session.pc.calls, ...log], ["createOffer", "setLocalDescription", "setParameters:video"]);
+    assert.equal(video.applied.length, 1);
+    assert.equal(video.applied[0].encodings[0].maxBitrate, 1_500_000);
+    assert.equal(video.applied[0].degradationPreference, "maintain-framerate");
+    assert.equal(video.applied[0].transactionId, "t-0");
+    assert.equal(audio.applied.length, 0);
+  } finally {
+    session.close();
+  }
+});
+
+test("limitSenders 不接受 degradationPreference 時仍套用位元率上限", async () => {
+  const video = new FakeSender("video", { reject: (parameters) => "degradationPreference" in parameters });
+  const session = sessionWithSenders([video]);
+  try {
+    assert.equal(await session.limitSenders({ maxBitrate: 800_000 }), true);
+    assert.equal(video.applied.length, 1);
+    assert.equal(video.applied[0].encodings[0].maxBitrate, 800_000);
+    assert.equal("degradationPreference" in video.applied[0], false);
+  } finally {
+    session.close();
+  }
+});
+
+test("limitSenders 無法設定時回傳 false，不拋錯也不影響 session", async () => {
+  const rejected = sessionWithSenders([new FakeSender("video", { reject: () => true })]);
+  const noEncodings = sessionWithSenders([new FakeSender("video", { encodings: [] })]);
+  const noSenders = makeSession();
+  const closedSender = new FakeSender("video");
+  const closed = sessionWithSenders([closedSender]);
+  closed.close();
+  try {
+    assert.equal(await rejected.limitSenders({ maxBitrate: 1_000_000 }), false);
+    assert.equal(rejected.closed, false);
+    assert.equal(await noEncodings.limitSenders({ maxBitrate: 1_000_000 }), false);
+    assert.equal(await noSenders.limitSenders({ maxBitrate: 1_000_000 }), false);
+    assert.equal(await closed.limitSenders({ maxBitrate: 1_000_000 }), false);
+    assert.equal(closedSender.applied.length, 0);
+    assert.deepEqual(await rejected.answerOffer(offer), answer, "失敗後 SDP 佇列仍可使用");
+  } finally {
+    rejected.close();
+    noEncodings.close();
+    noSenders.close();
+  }
+});
+
+// ===== 播放緩衝 =====
+test("preferLowLatencyPlayback 只在支援時把 jitterBufferTarget 設為 0", () => {
+  const supported = { jitterBufferTarget: null };
+  assert.equal(preferLowLatencyPlayback(supported), true);
+  assert.equal(supported.jitterBufferTarget, 0);
+  assert.equal(preferLowLatencyPlayback({}), false);
+  assert.equal(preferLowLatencyPlayback(undefined), false);
+  const throwing = { get jitterBufferTarget() { return null; }, set jitterBufferTarget(_value) { throw new RangeError("test-only"); } };
+  assert.equal(preferLowLatencyPlayback(throwing), false);
+});
+
+// ===== 連線數據 =====
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≠ ${expected}`);
+
+function statsReport(entries) {
+  return new Map(entries.map((entry) => [entry.id, entry]));
+}
+
+function directReport({ timestamp, videoBytes, audioBytes, videoDelay, videoEmitted, audioDelay, audioEmitted, rtt, framesPerSecond = 30, framesDecoded }) {
+  return statsReport([
+    { id: "IV", type: "inbound-rtp", kind: "video", timestamp, bytesReceived: videoBytes, framesPerSecond, framesDecoded,
+      frameWidth: 1280, frameHeight: 720, jitterBufferDelay: videoDelay, jitterBufferEmittedCount: videoEmitted },
+    { id: "IA", type: "inbound-rtp", kind: "audio", timestamp, bytesReceived: audioBytes,
+      jitterBufferDelay: audioDelay, jitterBufferEmittedCount: audioEmitted },
+    { id: "T", type: "transport", selectedCandidatePairId: "CP" },
+    { id: "CP-old", type: "candidate-pair", localCandidateId: "L2", remoteCandidateId: "R", state: "failed", currentRoundTripTime: 9 },
+    { id: "CP", type: "candidate-pair", localCandidateId: "L", remoteCandidateId: "R", nominated: true, state: "succeeded", currentRoundTripTime: rtt },
+    { id: "L", type: "local-candidate", candidateType: "host", protocol: "udp" },
+    { id: "L2", type: "local-candidate", candidateType: "relay", protocol: "udp" },
+    { id: "R", type: "remote-candidate", candidateType: "srflx", protocol: "udp" },
+  ]);
+}
+
+test("readPlaybackStats 第一筆用累計緩衝，第二筆計算位元率與本期緩衝", () => {
+  const first = readPlaybackStats(directReport({ timestamp: 1000, videoBytes: 100_000, audioBytes: 4_000,
+    videoDelay: 1.5, videoEmitted: 30, audioDelay: 1920, audioEmitted: 48_000, rtt: 0.04 }));
+  near(first.view.bufferMs, 50);
+  near(first.view.rttMs, 40);
+  near(first.view.latencyMs, 70);
+  assert.equal(first.view.bitrateBps, null);
+  assert.equal(first.view.width, 1280);
+  assert.equal(first.view.height, 720);
+  assert.equal(first.view.fps, 30);
+  assert.deepEqual(first.view.route, { relay: false, local: "host", remote: "srflx", protocol: "udp" });
+
+  const second = readPlaybackStats(directReport({ timestamp: 2000, videoBytes: 350_000, audioBytes: 10_000,
+    videoDelay: 3.3, videoEmitted: 60, audioDelay: 3360, audioEmitted: 96_000, rtt: 0.03 }), first.sample);
+  near(second.view.bitrateBps, 2_048_000);
+  near(second.view.bufferMs, 60);
+  near(second.view.latencyMs, 75);
+  assert.deepEqual(formatPlaybackStats(second.view), {
+    latency: "約 75 ms（RTT/2 15＋緩衝 60）",
+    resolution: "1280×720",
+    fps: "30 fps",
+    bitrate: "2.05 Mbps",
+    route: "直連（host↔srflx，UDP）",
+  });
+});
+
+test("readPlaybackStats 缺 framesPerSecond 時以 framesDecoded 計算，計數器重設時不顯示位元率", () => {
+  const base = { videoBytes: 500_000, audioBytes: 0, videoDelay: 1, videoEmitted: 10, audioDelay: 0, audioEmitted: 0, rtt: 0.01, framesPerSecond: null };
+  const first = readPlaybackStats(directReport({ ...base, timestamp: 1000, framesDecoded: 100 }));
+  assert.equal(first.view.fps, null);
+  const second = readPlaybackStats(directReport({ ...base, timestamp: 1500, framesDecoded: 112, videoBytes: 1_000 }), first.sample);
+  near(second.view.fps, 24);
+  assert.equal(second.view.bitrateBps, null, "bytesReceived 變小代表新串流，不計算負的位元率");
+});
+
+test("readPlaybackStats 判定 TURN relay，並支援 Firefox 的 selected candidate-pair", () => {
+  const report = statsReport([
+    { id: "P1", type: "candidate-pair", localCandidateId: "L1", remoteCandidateId: "R1", nominated: false, state: "succeeded", currentRoundTripTime: 0.2 },
+    { id: "P2", type: "candidate-pair", localCandidateId: "L2", remoteCandidateId: "R1", selected: true, state: "succeeded", currentRoundTripTime: 0.08 },
+    { id: "L1", type: "local-candidate", candidateType: "host", protocol: "udp" },
+    { id: "L2", type: "local-candidate", candidateType: "relay", protocol: "udp" },
+    { id: "R1", type: "remote-candidate", candidateType: "host", protocol: "udp" },
+  ]);
+  const { view } = readPlaybackStats(report);
+  near(view.rttMs, 80);
+  assert.equal(view.route.relay, true);
+  const text = formatPlaybackStats(view);
+  assert.equal(text.route, "TURN 中繼（relay↔host，UDP）");
+  assert.equal(text.latency, "—（RTT/2 40 ms，尚無緩衝資料）");
+});
+
+test("沒有數據時所有欄位顯示佔位符號", () => {
+  const empty = { latency: "—", resolution: "—", fps: "—", bitrate: "—", route: "—" };
+  assert.deepEqual(formatPlaybackStats(null), empty);
+  const { view } = readPlaybackStats(new Map());
+  assert.deepEqual(view, { latencyMs: null, rttMs: null, bufferMs: null, width: null, height: null, fps: null, bitrateBps: null, route: null });
+  assert.deepEqual(formatPlaybackStats(view), empty);
+  assert.deepEqual(readPlaybackStats(null).view, view);
+});
+
+test("formatBitrate 以 kbps／Mbps 顯示", () => {
+  assert.equal(formatBitrate(850_000), "850 kbps");
+  assert.equal(formatBitrate(1_000_000), "1.00 Mbps");
+  assert.equal(formatBitrate(2_500_000), "2.50 Mbps");
+  assert.equal(formatBitrate(null), "—");
+  assert.equal(formatBitrate(Number.NaN), "—");
+});
+
+test("PeerSession.getStats 在關閉或不支援時回傳 null", async () => {
+  const report = new Map();
+  class WithStats extends FakePeerConnection {
+    async getStats() { return report; }
+  }
+  const supported = makeSession(WithStats);
+  const unsupported = makeSession();
+  assert.equal(await supported.getStats(), report);
+  assert.equal(await unsupported.getStats(), null);
+  supported.close();
+  unsupported.close();
+  assert.equal(await supported.getStats(), null);
 });
