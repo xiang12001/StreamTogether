@@ -124,7 +124,9 @@ class DeploymentMigrationTests(unittest.TestCase):
         self.source = self.directory / "source.sqlite3"
         with closing(sqlite3.connect(self.source)) as connection:
             connection.executescript((BASE_DIR / "schema.sql").read_text(encoding="utf-8"))
-            connection.execute("INSERT INTO users VALUES (?, ?, ?, ?, ?)",
+            # users 已多出禮物點數欄位，明確列出遷移工具搬移的五個欄位。
+            connection.execute("INSERT INTO users (id, username, username_key, password_hash, created_at) "
+                               "VALUES (?, ?, ?, ?, ?)",
                                (7, "測試帳號", "測試帳號", HASH, "2026-11-09T00:00:00+00:00"))
             connection.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?)", [
                 (3, None, "歷史匿名", "原始留言😀", "2026-11-08T10:00:00+00:00"),

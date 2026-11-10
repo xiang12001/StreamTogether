@@ -33,6 +33,7 @@
           <div class="video-stage">
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
+            <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
           </div>
           <div class="reaction-bar" role="group" aria-label="表情反應（直播中才能使用）">
             <button id="reaction-heart" class="reaction-button" type="button" disabled aria-label="送出愛心" title="愛心">❤️</button>
@@ -40,6 +41,25 @@
             <button id="reaction-clap" class="reaction-button" type="button" disabled aria-label="送出拍手" title="拍手">👏</button>
             <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
           </div>
+          <section class="gift-panel" aria-labelledby="gift-heading">
+            <div class="gift-panel-heading">
+              <h3 id="gift-heading">送禮物</h3>
+              <p class="gift-balance">剩餘點數：<strong id="gift-balance">—</strong></p>
+            </div>
+            {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
+            <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
+            <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
+            {% if not current_user %}
+            <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
+            {% endif %}
+            <p id="gift-error" class="media-error" role="alert"></p>
+            <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點。</p>
+          </section>
+          <section class="gift-board" aria-labelledby="gift-board-heading">
+            <h3 id="gift-board-heading">本場斗內排行榜（前 5 名）</h3>
+            <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+            <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+          </section>
           <details id="watch-stats" class="media-stats" open>
             <summary>連線數據（每秒更新）</summary>
             <dl class="stats-grid">

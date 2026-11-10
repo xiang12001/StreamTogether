@@ -2,6 +2,7 @@ import {
   loadIce, request, PeerSession, stopTracks, mediaErrorMessage,
   captureMedia, videoBitrateForViewers, formatBitrate, ReactionLayer,
 } from "./webrtc-common.js";
+import { GiftLayer, Leaderboard } from "./gifts.js";
 
 const video = document.getElementById("local-video");
 const quality = document.getElementById("broadcast-quality");
@@ -14,6 +15,11 @@ const error = document.getElementById("broadcast-error");
 const viewerCount = document.getElementById("broadcast-viewers");
 // 觀眾送出的表情疊在本機預覽上；數量上限與移除由 ReactionLayer 控制。
 const reactions = new ReactionLayer(document.getElementById("reaction-layer"));
+// 觀眾送的禮物疊在預覽上，並顯示本場排行榜；主播頁不能送禮。
+const gifts = new GiftLayer(document.getElementById("gift-layer"));
+const leaderboard = new Leaderboard(
+  document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
+);
 const socket = io("/webrtc", { autoConnect: false });
 const peers = new Map();
 const waitingViewers = new Map();
@@ -103,6 +109,8 @@ function releaseMedia() {
   starting = claiming = false;
   video.srcObject = null;
   reactions.clear();
+  gifts.clear();
+  leaderboard.reset(null);
   captureSummary = "";
   bitrateRound += 1;
   bitrateRejected = false;
@@ -228,6 +236,8 @@ start.addEventListener("click", async () => {
     claiming = starting = false;
     roomState = result.state;
     streamId = result.state.stream_id;
+    // 新的一場從空白排行榜開始；之後由 gift:leaderboard 推播更新。
+    leaderboard.reset(streamId);
     status.textContent = fallback
       ? "直播中（鏡頭不支援 720p／30fps，已改用瀏覽器預設）。觀眾可從觀看頁面連線。"
       : "直播中。觀眾可從觀看頁面連線。";
@@ -301,6 +311,9 @@ for (const event of ["webrtc:answer", "webrtc:ice"]) {
 }
 // 只在自己正在直播時顯示；另一位主播的直播不疊在這頁的空白預覽上。
 socket.on("reaction:show", (data) => { if (streamId) reactions.show(data?.reaction); });
+// 只顯示送給自己這一場的禮物；Leaderboard 另外檢查場次與 version。
+socket.on("gift:show", (data) => { if (streamId && data?.stream_id === streamId) gifts.show(data); });
+socket.on("gift:leaderboard", (data) => { if (streamId) leaderboard.apply(data); });
 socket.on("connect", updateControls);
 socket.on("disconnect", () => {
   ++generation;

@@ -16,7 +16,11 @@ export function request(socket, event, payload) {
         timeout.code = "ACK_TIMEOUT";
         reject(timeout);
       } else if (!response?.ok) {
-        reject(new Error(response?.error || "影音操作未能完成。"));
+        // 附上伺服器的錯誤代碼與完整回應（例如送禮失敗時的目前餘額）；原有呼叫端只讀 message。
+        const failure = new Error(response?.error || "影音操作未能完成。");
+        failure.code = response?.code;
+        failure.response = response;
+        reject(failure);
       } else {
         resolve(response);
       }

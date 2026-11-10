@@ -33,6 +33,7 @@
         <div class="video-stage">
           <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
           <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
+          <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
         </div>
         <p id="broadcast-quality" class="media-note">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
         <p class="media-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
@@ -43,6 +44,11 @@
           <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
         </div>
         <p id="broadcast-error" class="media-error" role="alert"></p>
+        <section class="gift-board" aria-labelledby="gift-board-heading">
+          <h3 id="gift-board-heading">本場斗內排行榜（前 5 名）</h3>
+          <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+          <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+        </section>
       </section>
       <aside class="media-guidance" aria-label="本機測試提示">
         <h2>本機測試</h2>

@@ -74,6 +74,20 @@ label span {
   white-space: pre-wrap;
 }
 
+/* 禮物通知行：只即時顯示，與一般訊息用底色區分，避免被誤認為使用者輸入的文字。 */
+.chat-message.chat-gift {
+  margin: 0.25rem 0;
+  padding: 0.6rem 0.75rem;
+  border-top: 0;
+  border-radius: 0.5rem;
+  background: #fff3dc;
+}
+
+.chat-gift .message-content {
+  color: #4a3410;
+  font-weight: 600;
+}
+
 #chat-form {
   margin-top: 1.25rem;
 }

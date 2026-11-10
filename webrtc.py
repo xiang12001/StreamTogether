@@ -56,6 +56,8 @@ class LiveRoom:
 
     broadcaster_id: str | None = None
     broadcaster_session_id: str | None = None
+    # 主播帳號 id：禮物紀錄的 receiver_id，也用來拒絕主播送禮給自己；不放進 state()。
+    broadcaster_user_id: int | None = None
     stream_id: str | None = None
     camera_enabled: bool = False
     mic_enabled: bool = False
@@ -180,6 +182,7 @@ def register_webrtc_handlers(socketio):
     def stop(live_room):
         live_room.broadcaster_id = None
         live_room.broadcaster_session_id = None
+        live_room.broadcaster_user_id = None
         live_room.stream_id = None
         live_room.camera_enabled = False
         live_room.mic_enabled = False
@@ -188,19 +191,20 @@ def register_webrtc_handlers(socketio):
         emit_state(live_room)
 
     def publisher_authorization(live_room, require_owner=False):
+        """回傳 (failure, user)；通過時 failure 為 None，開播用 user 記錄主播帳號。"""
         # 在房間鎖內驗證：登出先撤銷資料庫 token，再取得此鎖停止直播。
         # 如此即使 HTTP 與 Socket.IO 同時執行，登出完成後也不會留下新直播。
         try:
             user = get_current_user()
         except StorageError:
             current_app.logger.error("無法驗證主播登入狀態。")
-            return _failure("暫時無法驗證登入，請稍後再試。")
+            return _failure("暫時無法驗證登入，請稍後再試。"), None
         token_hash = session_token_hash()
         if user is None or (require_owner and token_hash != live_room.broadcaster_session_id):
             if live_room.broadcaster_id == request.sid:
                 stop(live_room)
-            return {"ok": False, "code": "AUTH_REQUIRED", "error": "請登入後開始直播。"}
-        return None
+            return {"ok": False, "code": "AUTH_REQUIRED", "error": "請登入後開始直播。"}, None
+        return None, user
 
     def connect(auth=None):
         live_room = room()
@@ -213,7 +217,7 @@ def register_webrtc_handlers(socketio):
             return _failure("請提供攝影機與麥克風狀態。")
         live_room = room()
         with live_room.lock:
-            failure = publisher_authorization(live_room)
+            failure, user = publisher_authorization(live_room)
             if failure:
                 return failure
             if request.sid not in live_room.connected:
@@ -225,6 +229,7 @@ def register_webrtc_handlers(socketio):
             live_room.viewers.discard(request.sid)
             live_room.broadcaster_id = request.sid
             live_room.broadcaster_session_id = session_token_hash()
+            live_room.broadcaster_user_id = user["id"]
             live_room.stream_id = str(uuid4())
             live_room.camera_enabled = data["camera_enabled"]
             live_room.mic_enabled = data["mic_enabled"]
@@ -242,7 +247,7 @@ def register_webrtc_handlers(socketio):
     def broadcast_stop(data=None):
         live_room = room()
         with live_room.lock:
-            failure = publisher_authorization(live_room, require_owner=True)
+            failure, _ = publisher_authorization(live_room, require_owner=True)
             if failure:
                 return failure
             if not broadcaster_matches(live_room, data):
@@ -255,7 +260,7 @@ def register_webrtc_handlers(socketio):
             return _failure("請提供攝影機與麥克風狀態。")
         live_room = room()
         with live_room.lock:
-            failure = publisher_authorization(live_room, require_owner=True)
+            failure, _ = publisher_authorization(live_room, require_owner=True)
             if failure:
                 return failure
             if not broadcaster_matches(live_room, data):
@@ -325,7 +330,7 @@ def register_webrtc_handlers(socketio):
         with live_room.lock:
             sender = request.sid
             if sender == live_room.broadcaster_id:
-                failure = publisher_authorization(live_room, require_owner=True)
+                failure, _ = publisher_authorization(live_room, require_owner=True)
                 if failure:
                     return failure
                 viewer_id = target

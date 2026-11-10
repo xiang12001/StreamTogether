@@ -8,6 +8,8 @@ L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資
 
 靜音、鏡頭開關、停重播、重連、多觀眾、跨裝置／跨網路、登出撤銷、VM 重開機恢復及有效 NSG 複核，仍待逐項驗收；TURN 尚未部署。下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。
 
+禮物斗內（`feature/gifts`）合併後的正式升級與回復步驟見本文第 14 節。撰寫時**沒有連線 Azure、啟動 VM 或連線正式 MySQL**，也沒有執行任何遷移。
+
 ## 0. 原始準備階段的範圍與執行界線
 
 原始 Step 05 準備階段只準備檔案、資料保護流程及本機檢查，當時**沒有實際部署**。第 3 節之後的 SSH、Ubuntu、MySQL、Caddy、systemd、DNS 與 NSG 操作，是 VM 資訊及部署範圍另經確認後才執行的作業手冊，不是準備階段已執行的紀錄。後續實際進度以本文頂端為準。不要整份貼入終端機執行。
@@ -447,3 +449,116 @@ Caddy 有變更則先原生驗證再 `sudo systemctl reload caddy`。其 WebSock
 ```
 
 若有 Node.js：`node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs`。本次使用工具內建 Node runtime 執行，沒有安裝全機 Node.js。
+
+## 14. 禮物功能升級與回復（feature/gifts，尚未執行）
+
+本節是 `feature/gifts` 合併後要用的正式升級步驟。**撰寫時沒有連線 Azure、沒有啟動 VM、沒有連線正式 MySQL，也沒有對任何資料庫執行遷移或回復。**實際執行前，須由葉典其確認 VM 狀態、維護時段與授權範圍；不得在沒有新授權時自行啟動 L12。
+
+### 14.0 變更內容與權限
+
+結構只新增、不修改既有資料：
+
+| 項目 | 內容 |
+| --- | --- |
+| `users.points` | `INT NOT NULL DEFAULT 1000`，另加 `chk_users_points CHECK (points >= 0)`。`ADD COLUMN` 的 DEFAULT 會直接套用到既有列，所以既有帳號都會有 1000 點，**不執行 UPDATE** |
+| `gift_transactions` | 新增的 InnoDB 表：送禮紀錄兼點數帳本，`sender_id`／`receiver_id` 都有外鍵指向 `users(id)` |
+| 禮物目錄與價格 | 定義在 `gifts.py`，不存資料庫，所以遷移不寫入任何資料列 |
+| 新增檔案 | `gifts.py`、`static/js/gifts.js`、`deploy/migrate_gifts.py`、`deploy/rollback_gifts.py`。其餘為既有檔案更新，以 PR 與 release manifest 為準 |
+
+§7 的 app 帳號已有 CREATE、ALTER、INDEX、REFERENCES 權限，足夠執行遷移。回復要用到的 `DROP TABLE` 需要 root 透過本機 Unix socket 執行；app 帳號仍不授予 DROP 權限。
+
+### 14.1 升級
+
+1. 前置條件：VM 已由負責組員依授權啟動，且在約定的維護時段內。先告知組員停播，再停止網站：
+
+   ```bash
+   sudo systemctl stop streamtogether
+   ```
+
+2. 依 §11 建立 MySQL 私有備份（`mysqldump --single-transaction`），並依 §12 備份目前原始碼。記下兩個備份檔名；MySQL 的 DDL 會隱式 commit，這一步必須在遷移前完成。
+3. 依 §12 用 `package_release --production` 產生新 ZIP，先解到另一個目錄比較，再按允許清單更新 `/opt/streamtogether`。
+4. 唯讀檢查。預期 `status` 為 `migration_needed`、`missing_base_tables` 為空；記下 `counts.users` 和 `counts.messages`：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_gifts --env-file /etc/streamtogether/streamtogether.env
+   ```
+
+5. 執行遷移：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_gifts --env-file /etc/streamtogether/streamtogether.env --apply
+   ```
+
+   預期結果：
+   - `after.status` 為 `ready`
+   - `after.counts.users`、`after.counts.messages` 與第 4 步相同
+   - `users_with_starting_points` 等於帳號數
+   - `gift_transactions` 為 0
+
+   工具會自行比對筆數，不一致時回傳失敗。若失敗，**不要啟動網站**，保留備份並人工確認。
+
+6. 再做一次唯讀檢查，並執行既有的結構檢查：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_gifts --env-file /etc/streamtogether/streamtogether.env
+   sudo -u streamtogether .venv/bin/python -m deploy.init_mysql --env-file /etc/streamtogether/streamtogether.env --check
+   ```
+
+7. 啟動網站：
+
+   ```bash
+   sudo systemctl start streamtogether
+   curl --fail http://127.0.0.1:5000/health
+   sudo journalctl -u streamtogether -n 50 --no-pager
+   ```
+
+   接著用兩個帳號依 README 第 5 節第 11 步驗收送禮。`/health` 不能代替送禮驗收。
+
+App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，所以即使漏做第 5 步，網站仍能啟動並自動新增欄位與資料表。但正式環境應先備份，再明確執行第 4～6 步，才能核對結果。
+
+### 14.2 回復
+
+**首選：只回復程式。**舊版程式不讀寫 `points` 和 `gift_transactions`，與新增的結構相容。依 §12 換回上一份 release 並重啟即可；送禮紀錄與點數都會保留，之後可以再升級。
+
+只有組員**明確決定刪除禮物資料**時，才回復結構。這會刪除所有送禮紀錄和每個帳號的點數，之後只能從回復前的 dump 還原。
+
+1. 停止網站，並依 §11 再建立一份 mysqldump：
+
+   ```bash
+   sudo systemctl stop streamtogether
+   ```
+
+2. 唯讀檢查會失去哪些資料（`gift_transactions` 筆數、`points_spent` 與 `will_drop`）：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo -u streamtogether .venv/bin/python -m deploy.rollback_gifts --env-file /etc/streamtogether/streamtogether.env
+   ```
+
+3. 以 root 透過本機 socket 執行刪除。兩個旗標缺一不可：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo .venv/bin/python -m deploy.rollback_gifts --env-file /etc/streamtogether/streamtogether.env --apply --confirm-drop-gift-data --admin-socket /var/run/mysqld/mysqld.sock
+   ```
+
+   工具只會執行 `DROP TABLE IF EXISTS gift_transactions` 和 `ALTER TABLE users DROP CHECK chk_users_points, DROP COLUMN points`。DDL 會隱式 commit，無法整段回滾；中途失敗時，這兩句可以安全重跑。
+
+4. 依 §12 換回上一版程式後才啟動網站。如果仍是新版程式，啟動時會重新新增欄位與資料表，所有帳號會回到 1000 點。
+
+本機 SQLite 的回復指令如下。工具會先建立備份（目的檔已存在就停止），再在單一交易內刪除；需要 SQLite 3.35 以上：
+
+```powershell
+.\.venv\Scripts\python.exe -m deploy.rollback_gifts --sqlite instance/streamtogether.sqlite3 --apply --confirm-drop-gift-data --backup-to instance/backups/before-gift-rollback.sqlite3
+```
+
+### 14.3 本次驗證範圍
+
+- 只在 Windows 用暫存 SQLite 和 MySQL 替身測試（見 README 第 7 節）。沒有對 L12、正式 MySQL 或本機 `instance/` 資料庫執行遷移或回復。
+- 在真實 MySQL 8 引擎上，以下項目尚未實測：
+  - 含 CHECK 的 `ADD COLUMN`
+  - `SELECT ... FOR UPDATE` 的鎖定行為
+  - 回復用的 DDL
+
+  正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，設定 `STREAMTOGETHER_TEST_MYSQL=1` 執行整合測試，並演練一次升級與回復。
