@@ -1,6 +1,6 @@
 # StreamTogether
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試，尚待人工驗收。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態
 
@@ -21,7 +21,7 @@
 | 跨裝置／跨網路、TURN、NSG 複核、VM 重開機恢復 | **尚未完成本輪驗收**；TURN 尚未部署 |
 | 觀眾頁連線數據、主播擷取預設、每位觀眾位元率上限（`feature/latency-stats`） | 自動測試通過；使用者回報本機單一觀眾通過（2026/11/11）。多觀眾位元率分配、鏡頭不支援時退回、碼表實測與跨網路**尚未人工驗收** |
 | 表情反應（`feature/reactions`） | 自動測試通過；使用者回報本機通過（2026/11/11）：開播前按鈕停用、主播與觀眾頁都顯示、連按限流、停播後清除。同時 20 個上限、兩位觀眾各自限流、手機版面、跨網路**尚未人工驗收** |
-| 虛擬禮物斗內（`feature/gifts`） | 自動測試通過（2026/11/11），MySQL 只以替身驗證。第 5 節第 11 步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 14 節）**尚未執行** |
+| 虛擬禮物斗內（`feature/gifts`） | 自動測試通過，MySQL 只以替身驗證。使用者回報本機通過（2026/11/11）：送火箭後剩 800 點，動畫、聊天室通知、排行榜正常；送皇冠後剩 300 點、按鈕變灰；停播後排行榜清空。第 5 節第 11 步其餘項目**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 14 節）**尚未執行** |
 
 `/health` 只代表程式可回應，不能代表資料庫、影音或 TURN 已通過驗收。組員分工：林鼎翔負責前端與影音介面，吳建鄅負責後端／帳號／資料庫，葉典其負責部署與環境。協作方式請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 與 [CLAUDE.md](CLAUDE.md)。
 
@@ -227,7 +227,17 @@ node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_c
   - 主播頁：只顯示自己這一場。
   - 聊天室禮物行的位置與純文字顯示。
 - `pip check` 通過。也以暫存 SQLite 實際啟動網站：`/watch` 顯示禮物區與排行榜，靜態檔正常，`migrate_gifts` 檢查為 `ready`。
-- **尚未人工驗收：**第 5 節第 11 步全部；真實 MySQL 8 引擎（CHECK、FOR UPDATE、回復 DDL）；正式環境升級；跨網路與多人同時送禮的畫面表現。本機 `instance/` 資料庫沒有被執行遷移。
+- 本機 SQLite 遷移（使用者授權後執行）：先以 `deploy.backup_sqlite` 備份到被 Git 忽略的 `instance/backups/`，再執行 `migrate_gifts` 的 check → apply → check，狀態由 `migration_needed` 變為 `ready`。備份與遷移後的 `users` 原 5 欄、`auth_sessions`、`messages` 逐欄摘要相同，integrity 為 ok、外鍵違規為 0，唯一帳號為 1000 點。
+- 使用者本機人工驗收：觀眾 B 送火箭後剩 800 點，禮物動畫、聊天室通知、排行榜都正常；送皇冠後剩 300 點，皇冠按鈕變灰；停播後排行榜清空。
+- **尚未人工驗收：**第 5 節第 11 步的下列項目：
+  - 訪客頁的停用按鈕與動畫
+  - 過期分頁的點數不足處理（第 5 小步）
+  - Console 價格竄改（第 6 小步）
+  - 主播自送、登出後送禮
+  - 重新開播、重新整理與重啟網站後的保留狀態
+  - 手機版面
+
+  另外尚未驗收：真實 MySQL 8 引擎（CHECK、FOR UPDATE、回復 DDL）、正式環境升級、跨網路與多人同時送禮的畫面表現。
 
 `feature/reactions` 本機驗證（2026/11/11）：
 
