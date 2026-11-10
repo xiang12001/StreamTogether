@@ -1,6 +1,6 @@
 # StreamTogether
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 與禮物尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態
 
@@ -21,6 +21,7 @@
 | 跨裝置／跨網路、TURN、NSG 複核、VM 重開機恢復 | **尚未完成本輪驗收**；TURN 尚未部署 |
 | 觀眾頁連線數據、主播擷取預設、每位觀眾位元率上限（`feature/latency-stats`） | 自動測試通過；使用者回報本機單一觀眾通過（2026/11/11）。多觀眾位元率分配、鏡頭不支援時退回、碼表實測與跨網路**尚未人工驗收** |
 | 表情反應（`feature/reactions`） | 自動測試通過；使用者回報本機通過（2026/11/11）：開播前按鈕停用、主播與觀眾頁都顯示、連按限流、停播後清除。同時 20 個上限、兩位觀眾各自限流、手機版面、跨網路**尚未人工驗收** |
+| 虛擬禮物斗內（`feature/gifts`） | 自動測試通過，MySQL 只以替身驗證。使用者回報本機通過（2026/11/11）：送火箭後剩 800 點，動畫、聊天室通知、排行榜正常；送皇冠後剩 300 點、按鈕變灰；停播後排行榜清空。第 5 節第 11 步其餘項目**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 14 節）**尚未執行** |
 
 `/health` 只代表程式可回應，不能代表資料庫、影音或 TURN 已通過驗收。組員分工：林鼎翔負責前端與影音介面，吳建鄅負責後端／帳號／資料庫，葉典其負責部署與環境。協作方式請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 與 [CLAUDE.md](CLAUDE.md)。
 
@@ -78,6 +79,8 @@ if (-not (Test-Path -LiteralPath .env)) {
 
 啟動時會以只增不刪的方式建立 `users`、`auth_sessions`、`messages`，舊 `messages` 補上可為 NULL 的 `user_id`。舊訊息的 ID、暱稱、內容與時間保持原值，不自動將歷史匿名暱稱歸屬給後來註冊的同名帳號。SQLite 結構遷移使用交易；遇到不相容結構或重複資料會報錯，不刪表重建。最近 50 則只是顯示上限，較舊資料仍保留。
 
+禮物功能另外只新增 `users.points`（`DEFAULT 1000`，既有帳號直接取得 1000 點，不 UPDATE 任何列）與 `gift_transactions` 表。App 啟動時會自動補上；也可以先執行唯讀檢查 `.\.venv\Scripts\python.exe -m deploy.migrate_gifts --sqlite instance/streamtogether.sqlite3`，加上 `--apply` 才會執行。回復工具 `deploy.rollback_gifts` 會刪除送禮紀錄與點數，用法與正式環境步驟見 [DEPLOY.md](deploy/DEPLOY.md) 第 14 節。
+
 Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 Git 忽略。資料庫備份透過 SQLite `Connection.backup()` 建立，包含已提交的 WAL 資料；請勿在服務運行時只複製 `.sqlite3` 主檔。可用下列命令再次建立備份（專案根目錄執行，不覆蓋舊備份）：
 
 ```powershell
@@ -116,6 +119,11 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 - 訊息顯示資料庫帳號名稱、純文字內容及時間。後端忽略客戶端傳來的 `nickname`，使用參數化 SQL；前端以 `textContent` 顯示舊暱稱與內容，避免 HTML 注入。
 - 訊息去除前後空白後為 1～200 個 Unicode 字元。Enter 送出、Shift+Enter 換行；emoji 以前後端一致的 code point 計數。
 - 表情反應：觀眾頁影片下方有 ❤️ 😂 👏 😮 四個按鈕，訪客也能按，只在直播中啟用。伺服器只接受 `heart`／`laugh`／`clap`／`wow` 四個代號並轉發，不寫入資料庫；每個連線在任意 1 秒內最多轉發 3 次（滑動視窗），超過的直接丟掉。主播頁與所有觀眾頁的影片上飄出表情約 2 秒，每頁同時最多顯示 20 個，超過的新表情不顯示。
+- 禮物斗內（Demo 點數，不能儲值或兌現）：每個帳號（含既有帳號）都有 1000 點。目錄在 `gifts.py`：🌹 玫瑰 10、🍰 蛋糕 50、🚀 火箭 200、👑 皇冠 500。
+  - **送禮資格**：只有登入、已加入觀眾的連線在直播中才能送；主播不能送給自己（同帳號開觀眾頁也不行）。
+  - **扣點**：瀏覽器只送禮物代號，價格與扣點以伺服器為準。伺服器在同一筆交易內重新驗證登入、條件式扣點並寫入 `gift_transactions`；點數不足會整筆拒絕，不會扣點。
+  - **顯示**：成功後，主播頁與所有觀眾頁（含訪客）的影片上會出現「某某 送了 某禮物」約 3 秒（同時最多 3 個，其餘排隊），聊天室同時加一行禮物通知。這行只即時顯示、不存進 `messages`，重新整理後不會出現在歷史紀錄中。觀眾頁顯示自己的剩餘點數。
+  - **排行榜**：「本場」指一次開播到停播（同一個 `stream_id`），依送禮總點數列前 5 名，同分時先達到的排前面；停播後清空，重新開播從零開始，點數保留。
 
 | namespace | 事件 | 資料／行為 |
 | --- | --- | --- |
@@ -128,6 +136,11 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/webrtc` | `webrtc:offer/answer/ice` | 驗證 SID、stream_id、connection_id 與方向，僅轉送對應的另一端 |
 | `/webrtc` | `reaction:send` | 已加入的觀眾（含訪客）送 `{reaction}`；只在直播中、代號合法且未超過每連線 3 次／秒時轉發 |
 | `/webrtc` | `reaction:show` | 廣播 `{reaction}` 給 namespace 內所有連線（含送出者），不存資料庫 |
+| `/webrtc` | `gift:sync` | 任何連線都可呼叫，ACK 回 `{catalog, balance, leaderboard}`；訪客或登入失效時 `balance` 為 `null` |
+| `/webrtc` | `gift:send` | 客戶端只送 `{gift}`；成功 ACK `{balance, gift}`，失敗帶 `code`（`AUTH_REQUIRED`、`INSUFFICIENT_POINTS`、`SELF_GIFT`、`NOT_LIVE`、`NOT_VIEWER`、`INVALID_GIFT`），點數不足時附目前 `balance` |
+| `/webrtc` | `gift:show` | 交易 commit 後廣播 `{id, stream_id, sender, gift, created_at}` 給所有連線 |
+| `/webrtc` | `gift:leaderboard` | 本場前 5 名 `{stream_id, version, entries}`；前端只套用本場且 `version` 不比目前舊的資料 |
+| `/chat` | `chat:gift` | 廣播禮物通知 `{id, nickname, gift_name, emoji, price, created_at}`，只即時顯示 |
 
 同一 Chrome 一般視窗的分頁共用 Cookie，登入／登出會影響同一瀏覽器工作階段。測試不同帳號或訪客，請使用一般視窗加無痕視窗，或兩個不同 Chrome 設定檔。登出另一個獨立登入工作階段不會停止本次登入的直播。
 
@@ -145,6 +158,32 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 8. 重新登入開播，另行驗收靜音／取消靜音、關閉／開啟鏡頭、停止／重開播、主播分頁關閉、觀眾離開與重新連線。這些尚未完成的實體測試請逐一紀錄，不能以自動測試結果代替。
 9. 開播後主播頁應顯示實際擷取設定（目標 1280×720・30 fps・回音消除／降噪開）及每位觀眾影像上限；鏡頭不支援 720p 時應改用瀏覽器預設照常開播。觀眾頁影片下方「連線數據」每秒更新估計延遲、解析度、影格率、接收位元率與連線類型，可收合。再開第二、第三個觀眾頁，上限依 6 Mbps 預算平分（3 位為 2 Mbps），關閉一個後回升；停播後數字回到「—」。
 10. 表情反應：無痕視窗開兩個 `/watch` 分頁當訪客 A、B。未開播時四個表情按鈕為灰色、按了沒反應；開播後啟用，A 按任一表情，主播預覽與 A、B 的影片上都會飄出相同表情，約 2 秒後消失，播放器控制列仍可點。A 在 1 秒內連按約 10 次，各頁每秒最多出現 3 個；A、B 同時連按時各自最多 3 個／秒。A、B 持續連按約 10 秒，在 DevTools Console 執行 `document.querySelectorAll('#reaction-layer .reaction').length`，數值始終不超過 20，畫面與影音保持順暢。停播後按鈕回到停用、殘留表情立即消失。表情不出現在聊天室，重整後也沒有紀錄。DevTools 手機寬度（約 375px）四個按鈕維持一列。已知限制：限流以連線為單位（同一人開多個分頁額度會倍增）；播放器原生全螢幕只放大 `<video>`，看不到表情圖層。
+11. 禮物斗內（`feature/gifts`）。驗收前先建立本機 SQLite 備份（第 2 節的命令），再依序執行：
+    1. 執行 `.\.venv\Scripts\python.exe -m deploy.migrate_gifts --sqlite instance/streamtogether.sqlite3`，應顯示 `migration_needed`。加上 `--apply` 再執行一次，`after.status` 應為 `ready`，且帳號數、訊息數不變。然後啟動網站。
+    2. 一般視窗以帳號 A 開 `/broadcast` 開播；無痕視窗以帳號 B 開 `/watch`；另一個 Chrome 設定檔以訪客身分開 `/watch`。
+       - B 看到「剩餘點數 1,000 點」和 4 個禮物按鈕（含價格）。
+       - 訪客的按鈕停用，並有登入連結。
+       - 未開播時所有按鈕停用。
+    3. B 送 🚀 火箭：
+       - B 剩 800 點。
+       - 主播頁、B 與訪客頁的影片左上都出現 🚀「B 送了 火箭」，約 3 秒後消失。
+       - B 的聊天室與 A 另開的 `/chat` 分頁各多一行禮物通知。
+       - 兩邊的排行榜都顯示 B 200 點。
+    4. B 再送 👑 皇冠，剩 300 點；價格高於餘額的皇冠按鈕應變灰。
+    5. 驗證點數以伺服器為準：在 B 的無痕視窗另開一個 `/watch` 分頁（同一帳號）。在舊分頁把點數花到不足後，回到新分頁（顯示的點數已過期）按一個已不夠點數的禮物。應顯示「點數不足」並更新為正確餘額，排行榜不變。
+    6. 驗證價格竄改無效：在 B 的 DevTools Console 執行下列程式。回應的 `balance` 應只少 10（伺服器價格，不是 0）；把 `gift` 改成 `"diamond"` 應回傳 `INVALID_GIFT`。
+       ```js
+       const s = io("/webrtc");
+       s.on("connect", () => s.emit("viewer:join", {}, () => s.emit("gift:send", { gift: "rose", price: 0 }, console.log)));
+       ```
+    7. A 自己開 `/watch` 送禮，應顯示「主播不能送禮給自己」，A 的點數不變。
+    8. B 在另一分頁登出後，回原分頁送禮，應要求重新登入，點數不變。
+    9. 停播：排行榜清空、按鈕停用。重新開播後排行榜是空的。
+       - 直播中重新整理觀眾頁，排行榜與點數仍正確；聊天室的禮物行會消失（設計如此）。
+       - 重啟網站後點數仍保留。
+    10. 以 DevTools 手機寬度（約 375px）檢查：禮物按鈕兩兩一列，橫幅不超出影片。
+
+    已知限制：送禮沒有另外限流（每次都要扣點）；同時大量送禮時，畫面最多 3 個橫幅，最多再排隊 20 個，其餘只出現在聊天室。點數不轉給主播。
 
 本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
 
@@ -170,10 +209,35 @@ Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷�
 若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
 
 ```powershell
-node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs
 ```
 
 前端測試使用假的 Socket／RTCPeerConnection／裝置，不會要求真實鏡頭或麥克風。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過。
+
+`feature/gifts` 本機驗證（2026/11/11）：
+
+- Python unittest：共 **169 項，165 通過、0 失敗／錯誤、4 跳過**。跳過的是選用的 MySQL 整合（原有一項、禮物一項）、Bash、Caddy。新增 42 項：
+  - **資料層（SQLite）**：新帳號與既有帳號 1000 點，舊資料列逐欄不變且可重複初始化；同一交易扣點與寫紀錄；點數不足或送給自己整筆回滾；登出、過期或無登入無法扣點；寫紀錄失敗時不扣點（測試庫 trigger 模擬）；8 條執行緒併發不超支；排行榜依場次、前 5 名、同分時先達到的排前面。
+  - **MySQL 替身**：`FOR UPDATE`、參數化 SQL、條件式扣點、begin／commit 各一次、點數不足時 rollback、Decimal 轉 int；既有帳號只多一個 `ADD COLUMN`。
+  - **Socket.IO**：只扣伺服器價格（忽略 price／quantity）；主播、觀眾、訪客與聊天室都收到通知；訪客、已登出的舊 socket、未開播、未加入的連線、主播本人與無效代號都被拒絕；sync 與換場。
+  - **遷移工具**：check 不改檔、不建檔；apply 只新增結構且可重跑；rollback 缺少旗標或備份就拒絕，成功時只少了禮物結構；MySQL 回復只用 root socket 執行既定 DDL，錯誤訊息不洩漏密碼；release 允許清單已包含新檔。
+- JavaScript node:test：**61 通過、0 失敗**。新增 13 項：
+  - 禮物橫幅的 textContent、3 個上限與排隊、clear；排行榜場次與 version 判斷。
+  - 觀眾頁：按鈕依目錄與餘額啟用；送出只帶代號且不能連點；拒絕、登入失效與 ACK 逾時的處理；只顯示本場、換場時清除。
+  - 主播頁：只顯示自己這一場。
+  - 聊天室禮物行的位置與純文字顯示。
+- `pip check` 通過。也以暫存 SQLite 實際啟動網站：`/watch` 顯示禮物區與排行榜，靜態檔正常，`migrate_gifts` 檢查為 `ready`。
+- 本機 SQLite 遷移（使用者授權後執行）：先以 `deploy.backup_sqlite` 備份到被 Git 忽略的 `instance/backups/`，再執行 `migrate_gifts` 的 check → apply → check，狀態由 `migration_needed` 變為 `ready`。備份與遷移後的 `users` 原 5 欄、`auth_sessions`、`messages` 逐欄摘要相同，integrity 為 ok、外鍵違規為 0，唯一帳號為 1000 點。
+- 使用者本機人工驗收：觀眾 B 送火箭後剩 800 點，禮物動畫、聊天室通知、排行榜都正常；送皇冠後剩 300 點，皇冠按鈕變灰；停播後排行榜清空。
+- **尚未人工驗收：**第 5 節第 11 步的下列項目：
+  - 訪客頁的停用按鈕與動畫
+  - 過期分頁的點數不足處理（第 5 小步）
+  - Console 價格竄改（第 6 小步）
+  - 主播自送、登出後送禮
+  - 重新開播、重新整理與重啟網站後的保留狀態
+  - 手機版面
+
+  另外尚未驗收：真實 MySQL 8 引擎（CHECK、FOR UPDATE、回復 DDL）、正式環境升級、跨網路與多人同時送禮的畫面表現。
 
 `feature/reactions` 本機驗證（2026/11/11）：
 
@@ -253,15 +317,16 @@ streamtogether/
 ├── database.py                  SQLite／MySQL 資料層與非破壞性遷移
 ├── chat.py                      登入聊天室、輸入驗證與即時事件
 ├── webrtc.py                    主播權限、逐觀眾 signaling、登出清理
-├── schema.sql                   SQLite users／auth_sessions／messages
+├── gifts.py                     禮物目錄（伺服器價格）、送禮交易與廣播
+├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions
 ├── schema.mysql.sql             MySQL 對應結構
 ├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
 ├── static/css/                  style、chat、media、auth
-├── static/js/                   app、chat、broadcast、watch、webrtc-common
+├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts
 ├── static/vendor/               Socket.IO 固定版本、授權及來源
-├── tests/                       帳號、資料、聊天、影音、首頁與 JS 模擬測試
-├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南
-├── deploy/                      正式入口、設定範本、檢查／備份／封裝／遷移工具
+├── tests/                       帳號、資料、聊天、影音、禮物、首頁與 JS 模擬測試
+├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級
+├── deploy/                      正式入口、設定範本、檢查／備份／封裝／遷移工具（含 migrate_gifts／rollback_gifts）
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore

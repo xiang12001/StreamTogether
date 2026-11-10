@@ -143,6 +143,38 @@ test("登出或工作階段失效後停止 chat 連線、保留草稿並顯示�
   assert.equal(outgoing.length, 1);
 });
 
+const giftLine = (id, nickname = "帳號甲") => ({
+  id, nickname, gift_code: "rocket", gift_name: "火箭", emoji: "🚀", price: 200,
+  created_at: "2026-11-11T00:00:00.000+00:00",
+});
+const rowKeys = (elements) => elements.get("messages").children.map((row) => (
+  row.dataset.giftId ? `gift-${row.dataset.giftId}` : row.dataset.messageId
+));
+
+test("禮物行只以文字呈現，固定在收到當下最新訊息之後，重複或格式錯誤不顯示", () => {
+  const { socket, elements } = withChat();
+  socket.server("chat:history", { messages: [message(1), message(3)] });
+  socket.server("chat:gift", giftLine(7, "<b>帳號</b>"));
+  socket.server("chat:gift", giftLine(7));
+  socket.server("chat:gift", { ...giftLine(8), price: "200" });
+  socket.server("chat:message", message(4));
+  socket.server("chat:message", message(2, "較晚抵達但 id 較小"));
+  assert.deepEqual(rowKeys(elements), ["1", "2", "3", "gift-7", "4"]);
+  const row = elements.get("messages").children[3];
+  assert.equal(row.className, "chat-message chat-gift");
+  assert.equal(row.children[0].children[0].textContent, "<b>帳號</b>");
+  assert.equal(row.children[1].textContent, "🎁 送了 🚀 火箭（200 點）");
+});
+
+test("歷史紀錄載入前收到的禮物，在載入後接在最新訊息之後", () => {
+  const { socket, elements } = withChat();
+  socket.server("chat:gift", giftLine(5));
+  socket.server("chat:history", { messages: [message(1), message(2)] });
+  socket.server("chat:message", message(3));
+  assert.deepEqual(rowKeys(elements), ["1", "2", "gift-5", "3"]);
+  assert.equal(elements.get("empty-chat").hidden, true);
+});
+
 test("網路暫斷保留草稿，namespace 拒絕則提示重新登入", () => {
   const { socket, elements } = withChat();
   socket.server("chat:history", { messages: [] });

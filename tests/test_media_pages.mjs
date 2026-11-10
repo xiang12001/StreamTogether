@@ -6,6 +6,8 @@ import nodeTest from "node:test";
 const test = (name, body) => nodeTest(name, { timeout: 5000, concurrency: false }, body);
 const commonSource = await readFile(new URL("../static/js/webrtc-common.js", import.meta.url), "utf8");
 const commonUrl = `data:text/javascript;base64,${Buffer.from(commonSource).toString("base64")}`;
+const giftsSource = await readFile(new URL("../static/js/gifts.js", import.meta.url), "utf8");
+const giftsUrl = `data:text/javascript;base64,${Buffer.from(giftsSource).toString("base64")}`;
 let moduleNumber = 0;
 
 function deferred() {
@@ -75,42 +77,52 @@ async function withPage(page, options, body) {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const elements = new Map();
+  const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty"];
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
-    "broadcast-status", "broadcast-error", "broadcast-viewers", "reaction-layer",
+    "broadcast-status", "broadcast-error", "broadcast-viewers", "reaction-layer", ...giftIds,
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
     "reaction-heart", "reaction-laugh", "reaction-clap", "reaction-wow", "reaction-layer",
+    "gift-bar", "gift-balance", "gift-hint", "gift-error", ...giftIds,
   ];
-  // 表情圖層需要的最小 DOM：子節點、append、remove 與 style。
+  // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
-    append(child) { child.parent = this; this.children.push(child); },
+    append(...children) {
+      for (const child of children) { child.parent = this; this.children.push(child); }
+    },
+    replaceChildren(...children) {
+      for (const child of this.children) child.parent = null;
+      this.children = [];
+      this.append(...children);
+    },
     remove() {
       if (!this.parent) return;
       this.parent.children.splice(this.parent.children.indexOf(this), 1);
       this.parent = null;
     },
+    setAttribute(name, value) { this.attributes.set(name, value); },
+    addEventListener(name, listener) {
+      const listeners = this.listeners.get(name) || [];
+      listeners.push(listener);
+      this.listeners.set(name, listeners);
+    },
+    click() {
+      if (this.disabled) return [];
+      return (this.listeners.get("click") || []).map((listener) => listener({ type: "click" }));
+    },
   };
   const createElement = (tag) => ({
-    tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null, ...nodeMethods,
+    tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null,
+    dataset: {}, disabled: false, hidden: false, attributes: new Map(), listeners: new Map(), ...nodeMethods,
   });
   for (const id of elementIds) {
     elements.set(id, {
-      id, textContent: "", disabled: false, hidden: false, muted: false, srcObject: null,
+      id, textContent: "", disabled: false, hidden: false, muted: false, srcObject: null, dataset: {},
       attributes: new Map(), listeners: new Map(), playCount: 0, className: "", style: {}, children: [], parent: null,
       ...nodeMethods,
-      setAttribute(name, value) { this.attributes.set(name, value); },
-      addEventListener(name, listener) {
-        const listeners = this.listeners.get(name) || [];
-        listeners.push(listener);
-        this.listeners.set(name, listeners);
-      },
       play() { this.playCount += 1; return options.play ? options.play(this) : Promise.resolve(); },
-      click() {
-        if (this.disabled) return [];
-        return (this.listeners.get("click") || []).map((listener) => listener({ type: "click" }));
-      },
     });
   }
   const timers = new Map();
@@ -223,7 +235,9 @@ async function withPage(page, options, body) {
     install("clearTimeout", (id) => timers.delete(id));
     const pageSource = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
     assert.ok(pageSource.includes('from "./webrtc-common.js";'), "必須使用實際 common module，不能略過 import");
-    const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
+    assert.ok(pageSource.includes('from "./gifts.js";'), "必須使用實際 gifts module，不能略過 import");
+    const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
+      .replace('from "./gifts.js";', `from "${giftsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
     await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners });
@@ -621,6 +635,182 @@ test("主播預覽只在自己直播時顯示表情，到期移除，停播時�
     elements.get("stop-broadcast").click();
     await settle();
     assert.equal(layer.children.length, 0);
+    assert.equal(timers.size, 0);
+  });
+});
+
+// ===== 禮物斗內 =====
+const giftCatalog = [
+  { code: "rose", name: "玫瑰", emoji: "🌹", price: 10 },
+  { code: "cake", name: "蛋糕", emoji: "🍰", price: 50 },
+  { code: "rocket", name: "火箭", emoji: "🚀", price: 200 },
+  { code: "crown", name: "皇冠", emoji: "👑", price: 500 },
+];
+const emptyBoard = (streamId = null) => ({ stream_id: streamId, version: 0, entries: [] });
+function giftSync({ balance = 1000, leaderboard = emptyBoard(), calls } = {}) {
+  return (_payload, ack) => {
+    if (calls) calls.push(_payload);
+    ack(null, { ok: true, catalog: giftCatalog, balance, leaderboard });
+  };
+}
+const giftButtons = (elements) => Object.fromEntries(
+  elements.get("gift-bar").children.map((button) => [button.dataset.gift, button]),
+);
+const giftTimers = (timers) => [...timers].filter(([, timer]) => timer.delay === 3000);
+const giftShow = (streamId, sender = "觀眾甲") => ({
+  id: 1, stream_id: streamId, sender, gift: giftCatalog[2], created_at: "2026-11-11T00:00:00.000+00:00",
+});
+
+test("觀眾頁依伺服器目錄產生禮物按鈕；訪客與未開播停用，直播中依餘額啟用", async () => {
+  await withPage("watch", { handlers: { "gift:sync": giftSync({ balance: null }) } }, async ({ elements, socket }) => {
+    const buttons = giftButtons(elements);
+    assert.deepEqual(Object.keys(buttons), ["rose", "cake", "rocket", "crown"]);
+    assert.deepEqual(buttons.rocket.children.map((part) => part.textContent), ["🚀", "火箭・200 點"]);
+    assert.equal(buttons.rocket.attributes.get("aria-label"), "送出火箭（200 點）");
+    socket.server("stream:state", liveState());
+    assert.ok(Object.values(buttons).every((button) => button.disabled), "訪客不能送禮");
+    assert.equal(elements.get("gift-balance").textContent, "—");
+    assert.match(elements.get("gift-hint").textContent, /登入後才能送禮/);
+  });
+  await withPage("watch", { handlers: { "gift:sync": giftSync({ balance: 300 }) } }, async ({ elements, socket }) => {
+    const buttons = giftButtons(elements);
+    assert.ok(Object.values(buttons).every((button) => button.disabled), "未開播停用");
+    assert.match(elements.get("gift-hint").textContent, /直播開始後/);
+    socket.server("stream:state", liveState());
+    assert.equal(elements.get("gift-balance").textContent, "300 點");
+    assert.deepEqual(Object.values(buttons).map((button) => button.disabled), [false, false, false, true]);
+    socket.disconnect();
+    assert.ok(Object.values(buttons).every((button) => button.disabled), "斷線停用");
+  });
+});
+
+test("送禮只送禮物代號，送出中停用所有按鈕避免重複扣點，ACK 後以伺服器餘額更新", async () => {
+  const acks = [];
+  await withPage("watch", {
+    state: liveState(),
+    handlers: { "gift:sync": giftSync(), "gift:send": (_payload, ack) => acks.push(ack) },
+  }, async ({ elements, outgoing }) => {
+    const buttons = giftButtons(elements);
+    buttons.rocket.click();
+    buttons.rose.click();
+    const sent = outgoing.filter((item) => item.event === "gift:send");
+    assert.equal(sent.length, 1);
+    assert.deepEqual({ ...sent[0].payload }, { gift: "rocket" }, "不送價格或數量");
+    assert.ok(Object.values(buttons).every((button) => button.disabled));
+    assert.match(elements.get("gift-hint").textContent, /正在送出/);
+    acks[0](null, { ok: true, balance: 800, gift: giftShow("stream-one") });
+    await settle();
+    assert.equal(elements.get("gift-balance").textContent, "800 點");
+    assert.deepEqual(Object.values(buttons).map((button) => button.disabled), [false, false, false, false]);
+    assert.equal(elements.get("gift-error").textContent, "");
+  });
+});
+
+test("伺服器拒絕送禮時顯示原因並採用伺服器回報的餘額；登入失效改回訪客", async () => {
+  await withPage("watch", {
+    state: liveState(),
+    handlers: {
+      "gift:sync": giftSync(),
+      "gift:send": (_payload, ack) => ack(null, {
+        ok: false, code: "INSUFFICIENT_POINTS", error: "點數不足，無法送出這個禮物。", balance: 5,
+      }),
+    },
+  }, async ({ elements }) => {
+    giftButtons(elements).crown.click();
+    await settle();
+    assert.equal(elements.get("gift-error").textContent, "點數不足，無法送出這個禮物。");
+    assert.equal(elements.get("gift-balance").textContent, "5 點");
+    assert.ok(Object.values(giftButtons(elements)).every((button) => button.disabled));
+  });
+  await withPage("watch", {
+    state: liveState(),
+    handlers: {
+      "gift:sync": giftSync(),
+      "gift:send": (_payload, ack) => ack(null, { ok: false, code: "AUTH_REQUIRED", error: "登入已失效，請重新登入後送禮。" }),
+    },
+  }, async ({ elements }) => {
+    giftButtons(elements).rose.click();
+    await settle();
+    assert.equal(elements.get("gift-error").textContent, "登入已失效，請重新登入後送禮。");
+    assert.equal(elements.get("gift-balance").textContent, "—");
+    assert.match(elements.get("gift-hint").textContent, /登入後才能送禮/);
+  });
+});
+
+test("送禮 ACK 逾時提示可能已扣點，並重新向伺服器讀取餘額", async () => {
+  const syncs = [];
+  let balance = 1000;
+  await withPage("watch", {
+    state: liveState(),
+    handlers: {
+      "gift:sync": (payload, ack) => giftSync({ balance, calls: syncs })(payload, ack),
+      "gift:send": (_payload, ack) => { balance = 800; ack(new Error("test-only timeout")); },
+    },
+  }, async ({ elements }) => {
+    assert.equal(syncs.length, 1);
+    giftButtons(elements).rocket.click();
+    await settle();
+    assert.match(elements.get("gift-error").textContent, /點數可能已扣除/);
+    assert.equal(syncs.length, 2);
+    assert.equal(elements.get("gift-balance").textContent, "800 點");
+  });
+});
+
+test("觀眾頁只顯示本場禮物動畫與排行榜，舊版排行榜不覆蓋，換場或停播時清除", async () => {
+  const board = {
+    stream_id: "stream-one", version: 3, entries: [{ rank: 1, username: "甲", total: 200 }],
+  };
+  await withPage("watch", {
+    state: liveState(), handlers: { "gift:sync": giftSync({ leaderboard: board }) },
+  }, async ({ elements, socket, timers }) => {
+    const layer = elements.get("gift-layer");
+    const list = elements.get("gift-leaderboard");
+    const names = () => list.children.map((item) => item.children[0].textContent);
+    assert.deepEqual(names(), ["甲"]);
+    socket.server("gift:show", giftShow("stream-two"));
+    assert.equal(layer.children.length, 0, "其他場次的禮物不顯示");
+    socket.server("gift:show", giftShow("stream-one", "<b>乙</b>"));
+    assert.equal(layer.children.length, 1);
+    assert.equal(layer.children[0].children[1].textContent, "<b>乙</b> 送了 火箭");
+    assert.equal(giftTimers(timers).length, 1);
+    socket.server("gift:leaderboard", { stream_id: "stream-one", version: 2, entries: [] });
+    assert.deepEqual(names(), ["甲"], "較舊的排行榜被略過");
+    socket.server("gift:leaderboard", { stream_id: "stream-one", version: 4, entries: [
+      { rank: 1, username: "<b>乙</b>", total: 400 }, { rank: 2, username: "甲", total: 200 },
+    ] });
+    assert.deepEqual(names(), ["<b>乙</b>", "甲"]);
+    socket.server("stream:state", liveState("host", "stream-two"));
+    assert.equal(layer.children.length, 0);
+    assert.equal(giftTimers(timers).length, 0);
+    assert.equal(list.children.length, 0);
+    assert.match(elements.get("gift-leaderboard-empty").textContent, /本場還沒有人送禮/);
+    socket.server("stream:state", waitingState);
+    assert.equal(elements.get("gift-leaderboard-empty").textContent, "開播後顯示本場排行榜。");
+    socket.server("gift:show", giftShow("stream-two"));
+    assert.equal(layer.children.length, 0, "停播後忽略遲到的禮物");
+  });
+});
+
+test("主播預覽只顯示送給自己這一場的禮物與排行榜，停播時清除且不留計時器", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, timers } = context;
+    const layer = elements.get("gift-layer");
+    const list = elements.get("gift-leaderboard");
+    socket.server("gift:show", giftShow("stream-one"));
+    assert.equal(layer.children.length, 0, "尚未開播不顯示");
+    await startHost(context, stream);
+    assert.match(elements.get("gift-leaderboard-empty").textContent, /本場還沒有人送禮/);
+    socket.server("gift:show", giftShow("stream-other"));
+    socket.server("gift:show", giftShow("stream-one"));
+    assert.equal(layer.children.length, 1);
+    socket.server("gift:leaderboard", { stream_id: "stream-one", version: 1, entries: [{ rank: 1, username: "觀眾甲", total: 200 }] });
+    assert.equal(list.children.length, 1);
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(layer.children.length, 0);
+    assert.equal(list.children.length, 0);
+    assert.equal(elements.get("gift-leaderboard-empty").textContent, "開播後顯示本場排行榜。");
     assert.equal(timers.size, 0);
   });
 });

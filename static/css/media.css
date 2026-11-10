@@ -124,6 +124,159 @@
   opacity: 0.55;
 }
 
+/* 禮物橫幅：疊在影片左上，不攔截點擊；長度與 gifts.js 的 GIFT_DURATION_MS 一致。 */
+.live-page .gift-layer {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  left: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  pointer-events: none;
+}
+
+.live-page .gift-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem 0.95rem 0.35rem 0.5rem;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(20, 36, 45, 0.82);
+  box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.25);
+  font-weight: 600;
+  animation: gift-pop 3s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.live-page .gift-emoji {
+  font-size: clamp(1.6rem, 4vw, 2.3rem);
+  line-height: 1;
+}
+
+.live-page .gift-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes gift-pop {
+  0% { opacity: 0; transform: translateX(-12%) scale(0.85); }
+  10% { opacity: 1; transform: translateX(0) scale(1.06); }
+  18% { transform: scale(1); }
+  85% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-30%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-page .gift-banner {
+    animation-name: reaction-fade;
+  }
+}
+
+.live-page .gift-panel,
+.live-page .gift-board {
+  margin: 0.75rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid #d9e3e7;
+  border-radius: 0.5rem;
+  background: #fffaf2;
+}
+
+.live-page .gift-panel h3,
+.live-page .gift-board h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.live-page .gift-panel-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.live-page .gift-balance {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-page .gift-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.6rem 0 0;
+}
+
+.live-page .gift-bar .gift-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #ead8b6;
+  color: #4a3410;
+  background: #fff3dc;
+}
+
+.live-page .gift-bar .gift-button:hover:not(:disabled) {
+  background: #ffe7b8;
+}
+
+.live-page .gift-bar .gift-button:disabled {
+  color: #6c7a80;
+  background: #eef2f3;
+  border-color: #d9e3e7;
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.live-page .gift-button-emoji {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.live-page .gift-panel .media-note,
+.live-page .gift-panel .media-error,
+.live-page .gift-login {
+  margin: 0.5rem 0 0;
+}
+
+.live-page .gift-leaderboard {
+  margin: 0.5rem 0 0;
+  padding-left: 1.6rem;
+}
+
+.live-page .gift-rank {
+  padding: 0.2rem 0;
+}
+
+.live-page .gift-rank-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.live-page .gift-rank-total {
+  margin-left: 0.6rem;
+  color: #7a4f0c;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-page .gift-board .media-note {
+  margin: 0.4rem 0 0;
+}
+
+.live-page .gift-board .media-note[hidden] {
+  display: none;
+}
+
 .live-page .media-status {
   padding: 0.7rem 0.9rem;
   border-radius: 0.5rem;
@@ -272,5 +425,12 @@
   .live-page .reaction-bar .reaction-button {
     flex: 1 1 0;
     width: auto;
+  }
+
+  /* 手機寬度禮物按鈕兩兩一列，文字較長也不會撐出畫面。 */
+  .live-page .gift-bar .gift-button {
+    flex: 1 1 calc(50% - 0.25rem);
+    width: auto;
+    justify-content: center;
   }
 }

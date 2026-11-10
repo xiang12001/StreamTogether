@@ -15,6 +15,10 @@
   const conversation = document.querySelector(".conversation");
   const loginPrompt = document.getElementById("chat-login-prompt");
   const messages = new Map();
+  // 禮物行只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
+  const giftLines = new Map();
+  const MAX_GIFT_LINES = 50;
+  let latestMessageId = 0;
   let historyReady = false;
   let sending = false;
   let authRequired = false;
@@ -57,43 +61,74 @@
     updateForm();
   }
 
+  function messageItem(nickname, createdAt, content) {
+    const item = document.createElement("li");
+    item.className = "chat-message";
+    const metadata = document.createElement("div");
+    metadata.className = "message-meta";
+    const author = document.createElement("strong");
+    author.className = "message-nickname";
+    author.textContent = nickname;
+    const time = document.createElement("time");
+    time.dateTime = createdAt;
+    time.textContent = new Date(createdAt).toLocaleString("zh-TW", { hour12: false });
+    const body = document.createElement("p");
+    body.className = "message-content";
+    // 所有使用者文字只能作為文字節點顯示，絕不交給 HTML parser。
+    body.textContent = content;
+    metadata.append(author, time);
+    item.append(metadata, body);
+    return item;
+  }
+
   function renderMessages() {
     const nearBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 90;
     const fragment = document.createDocumentFragment();
-    for (const message of [...messages.values()].sort((a, b) => a.id - b.id)) {
-      const item = document.createElement("li");
-      item.className = "chat-message";
-      item.dataset.messageId = String(message.id);
-      const metadata = document.createElement("div");
-      metadata.className = "message-meta";
-      const author = document.createElement("strong");
-      author.className = "message-nickname";
-      author.textContent = message.nickname;
-      const time = document.createElement("time");
-      time.dateTime = message.created_at;
-      time.textContent = new Date(message.created_at).toLocaleString("zh-TW", { hour12: false });
-      const body = document.createElement("p");
-      body.className = "message-content";
-      // 所有使用者文字只能作為文字節點顯示，絕不交給 HTML parser。
-      body.textContent = message.content;
-      metadata.append(author, time);
-      item.append(metadata, body);
-      fragment.append(item);
+    // 排序鍵 [訊息 id, 種類, 禮物 id]：禮物行排在它的 anchor 訊息之後。
+    const rows = [...messages.values()].map((message) => ({ key: [message.id, 0, 0], message }));
+    for (const [id, line] of giftLines) rows.push({ key: [line.anchor ?? latestMessageId, 1, id], gift: line.gift });
+    rows.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2]);
+    for (const row of rows) {
+      if (row.message) {
+        const item = messageItem(row.message.nickname, row.message.created_at, row.message.content);
+        item.dataset.messageId = String(row.message.id);
+        fragment.append(item);
+      } else {
+        const { gift } = row;
+        const item = messageItem(gift.nickname, gift.created_at,
+          `🎁 送了 ${gift.emoji} ${gift.gift_name}（${gift.price} 點）`);
+        item.className = "chat-message chat-gift";
+        item.dataset.giftId = String(gift.id);
+        fragment.append(item);
+      }
     }
     messageList.replaceChildren(fragment);
-    emptyChat.hidden = messages.size > 0;
+    emptyChat.hidden = messages.size + giftLines.size > 0;
     emptyChat.textContent = "還沒有訊息，來打聲招呼吧。";
     if (nearBottom) conversation.scrollTop = conversation.scrollHeight;
   }
 
   function addMessage(message) {
     messages.set(message.id, message);
+    if (Number.isInteger(message.id)) latestMessageId = Math.max(latestMessageId, message.id);
+  }
+
+  function addGift(gift) {
+    const valid = Number.isInteger(gift?.id) && typeof gift.nickname === "string"
+      && typeof gift.gift_name === "string" && typeof gift.emoji === "string"
+      && Number.isInteger(gift.price) && typeof gift.created_at === "string";
+    if (!valid || giftLines.has(gift.id)) return false;
+    // 歷史紀錄到達前收到的禮物先不決定位置，等歷史載入後接在最新訊息之後。
+    giftLines.set(gift.id, { gift, anchor: historyReady ? latestMessageId : null });
+    while (giftLines.size > MAX_GIFT_LINES) giftLines.delete(giftLines.keys().next().value);
+    return true;
   }
 
   socket.on("connect", updateConnection);
   socket.on("chat:history", (data) => {
     if (authRequired) return;
     for (const message of data.messages) addMessage(message);
+    for (const line of giftLines.values()) line.anchor ??= latestMessageId;
     historyReady = true;
     renderMessages();
     updateConnection();
@@ -102,6 +137,10 @@
     if (authRequired) return;
     addMessage(message);
     renderMessages();
+  });
+  socket.on("chat:gift", (gift) => {
+    if (authRequired) return;
+    if (addGift(gift)) renderMessages();
   });
   socket.on("disconnect", () => {
     if (authRequired) return;

@@ -2,6 +2,7 @@ import {
   loadIce, request, PeerSession, mediaErrorMessage,
   preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
+import { GiftLayer, Leaderboard, formatPoints } from "./gifts.js";
 
 const video = document.getElementById("remote-video");
 const status = document.getElementById("watch-status");
@@ -26,6 +27,15 @@ const reactionButtons = [
   ["wow", document.getElementById("reaction-wow")],
 ];
 const reactions = new ReactionLayer(document.getElementById("reaction-layer"));
+// 禮物：按鈕依伺服器目錄產生；點數與價格都以伺服器回覆為準，這裡只負責顯示。
+const giftBar = document.getElementById("gift-bar");
+const giftBalance = document.getElementById("gift-balance");
+const giftHint = document.getElementById("gift-hint");
+const giftError = document.getElementById("gift-error");
+const gifts = new GiftLayer(document.getElementById("gift-layer"));
+const leaderboard = new Leaderboard(
+  document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
+);
 const STATS_INTERVAL_MS = 1000;
 const socket = io("/webrtc", { autoConnect: false });
 let configuration;
@@ -37,11 +47,111 @@ let automaticRetries = 0;
 let lifecycle = 0;
 let retryVersion = 0;
 let pageActive = true;
+let giftCatalog = [];
+// null 代表訪客、登入失效或尚未讀到點數。
+let balance = null;
+let giftReady = false;
+let giftPending = false;
+let giftSyncVersion = 0;
+// 只清除 sync 自己顯示的錯誤，不蓋掉送禮失敗（例如 ACK 逾時）的提示。
+let giftSyncFailed = false;
+
+function giftHintText() {
+  if (!giftReady) return "正在讀取禮物資料…";
+  if (balance === null) return "訪客可以看禮物動畫與排行榜；登入後才能送禮。";
+  if (!roomState.live) return "直播開始後才能送禮。";
+  if (giftPending) return "正在送出禮物…";
+  return "按下禮物即送出並扣點；點數不足的禮物會停用。";
+}
+
+function updateGiftControls() {
+  // 前端停用只是提示；點數是否足夠、價格多少都由伺服器在交易內判斷。
+  const canSend = socket.connected && roomState.live && giftReady && balance !== null && !giftPending;
+  for (const item of giftCatalog) item.button.disabled = !canSend || balance < item.price;
+  giftBalance.textContent = balance === null ? "—" : formatPoints(balance);
+  giftHint.textContent = giftHintText();
+}
 
 function updateControls() {
   retry.disabled = !socket.connected || retrying || !roomState.live;
   // 沒在直播或連線中斷時停用表情；伺服器同樣會拒絕。
   for (const [, button] of reactionButtons) button.disabled = !socket.connected || !roomState.live;
+  updateGiftControls();
+}
+
+function validCatalogItem(gift) {
+  return typeof gift?.code === "string" && typeof gift?.name === "string"
+    && typeof gift?.emoji === "string" && Number.isInteger(gift?.price) && gift.price > 0;
+}
+
+function renderGiftButtons(catalog) {
+  if (!Array.isArray(catalog)) return;
+  giftCatalog = catalog.filter(validCatalogItem).map((gift) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "gift-button";
+    button.dataset.gift = gift.code;
+    const emoji = document.createElement("span");
+    emoji.className = "gift-button-emoji";
+    emoji.textContent = gift.emoji;
+    const label = document.createElement("span");
+    label.className = "gift-button-label";
+    label.textContent = `${gift.name}・${formatPoints(gift.price)}`;
+    button.append(emoji, label);
+    button.setAttribute("aria-label", `送出${gift.name}（${gift.price} 點）`);
+    button.addEventListener("click", () => { void sendGift(gift.code); });
+    return { ...gift, button };
+  });
+  giftBar.replaceChildren(...giftCatalog.map((item) => item.button));
+}
+
+async function syncGifts() {
+  const version = ++giftSyncVersion;
+  const sid = socket.id;
+  try {
+    const result = await request(socket, "gift:sync", {});
+    if (version !== giftSyncVersion || socket.id !== sid) return;
+    renderGiftButtons(result.catalog);
+    balance = Number.isInteger(result.balance) ? result.balance : null;
+    giftReady = true;
+    leaderboard.apply(result.leaderboard);
+    if (giftSyncFailed) giftError.textContent = "";
+    giftSyncFailed = false;
+  } catch (failure) {
+    if (version === giftSyncVersion && socket.id === sid) {
+      giftSyncFailed = true;
+      giftError.textContent = mediaErrorMessage(failure);
+    }
+  } finally {
+    if (version === giftSyncVersion) updateControls();
+  }
+}
+
+// 只送禮物代號；送出中停用全部按鈕，避免連點重複扣點。
+async function sendGift(code) {
+  if (giftPending || !socket.connected || !roomState.live || balance === null) return;
+  const sid = socket.id;
+  giftPending = true;
+  giftError.textContent = "";
+  updateControls();
+  try {
+    const result = await request(socket, "gift:send", { gift: code });
+    if (socket.id === sid && Number.isInteger(result.balance)) balance = result.balance;
+  } catch (failure) {
+    if (socket.id !== sid) return;
+    if (failure.code === "ACK_TIMEOUT") {
+      giftError.textContent = "未收到送禮確認，點數可能已扣除；已重新讀取餘額。";
+      void syncGifts();
+      return;
+    }
+    // 點數不足等拒絕會附上伺服器端的目前餘額；登入失效時改回訪客狀態。
+    if (Number.isInteger(failure.response?.balance)) balance = failure.response.balance;
+    if (failure.code === "AUTH_REQUIRED") balance = null;
+    giftError.textContent = mediaErrorMessage(failure);
+  } finally {
+    giftPending = false;
+    updateControls();
+  }
 }
 function isCurrent(value) {
   return peer === value && !value.session.closed && roomState.live && roomState.stream_id === value.streamId;
@@ -139,6 +249,11 @@ for (const [code, button] of reactionButtons) {
   });
 }
 socket.on("reaction:show", (data) => { if (roomState.live) reactions.show(data?.reaction); });
+// 只顯示本場的禮物；排行榜由 Leaderboard 再檢查場次與 version。
+socket.on("gift:show", (data) => {
+  if (roomState.live && data?.stream_id === roomState.stream_id) gifts.show(data);
+});
+socket.on("gift:leaderboard", (data) => { leaderboard.apply(data); });
 
 function scheduleRetry(value, delay) {
   clearTimeout(retryTimer);
@@ -169,6 +284,9 @@ socket.on("stream:state", (state) => {
     retrying = false;
     closePeer();
     reactions.clear();
+    // 換場或停播：清掉上一場的禮物動畫，排行榜從新場次重新累計。
+    gifts.clear();
+    leaderboard.reset(state.live ? state.stream_id : null);
     automaticRetries = 0;
     error.textContent = "";
     status.textContent = state.live ? "主播已開播，正在建立影音連線…" : "主播尚未開播或已停止，請留在此頁等待。";
@@ -252,6 +370,8 @@ socket.on("connect", async () => {
   const sid = socket.id;
   error.textContent = "";
   updateControls();
+  // 每次（重新）連線都向伺服器取得目錄、自己的點數與本場排行榜。
+  void syncGifts();
   try { await request(socket, "viewer:join", {}); }
   catch (failure) {
     if (lifecycle === token && socket.id === sid) error.textContent = mediaErrorMessage(failure);
@@ -262,6 +382,11 @@ socket.on("disconnect", () => {
   retryVersion += 1;
   closePeer();
   reactions.clear();
+  gifts.clear();
+  leaderboard.reset(null);
+  // 重新連線後再 sync；期間停用送禮按鈕。
+  giftReady = false;
+  giftSyncVersion += 1;
   retrying = false;
   roomState = { live: false };
   status.textContent = "網站連線中斷，正在重新連線；聊天室有自己的連線狀態。";
@@ -275,6 +400,7 @@ window.addEventListener("pagehide", () => {
   retryVersion += 1;
   closePeer();
   reactions.clear();
+  gifts.clear();
   socket.disconnect();
 });
 window.addEventListener("pageshow", (event) => {

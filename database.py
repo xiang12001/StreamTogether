@@ -1,4 +1,4 @@
-"""SQLite／MySQL 的共用帳號、登入工作階段與聊天儲存介面。"""
+"""SQLite／MySQL 的共用帳號、登入工作階段、聊天與禮物點數儲存介面。"""
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -10,6 +10,17 @@ import pymysql
 
 
 HISTORY_LIMIT = 50
+# 新帳號與既有帳號的 Demo 點數；與 schema.sql／schema.mysql.sql 的 DEFAULT 一致（測試會檢查）。
+STARTING_POINTS = 1000
+LEADERBOARD_LIMIT = 5
+# 舊 users 補欄位：ADD COLUMN 的 DEFAULT 直接套用到既有列，不另外執行 UPDATE。
+SQLITE_ADD_POINTS = (
+    "ALTER TABLE users ADD COLUMN points INTEGER NOT NULL DEFAULT 1000 CHECK (points >= 0)"
+)
+MYSQL_ADD_POINTS = (
+    "ALTER TABLE users ADD COLUMN points INT NOT NULL DEFAULT 1000, "
+    "ADD CONSTRAINT chk_users_points CHECK (points >= 0)"
+)
 
 
 class StorageError(RuntimeError):
@@ -18,6 +29,15 @@ class StorageError(RuntimeError):
 
 class DuplicateUsername(ValueError):
     """帳號正規化後與既有使用者重複。"""
+
+
+class GiftError(ValueError):
+    """送禮被拒絕（點數不足、送給自己）；整筆交易已回滾，balance 為目前餘額。"""
+
+    def __init__(self, code, message, balance=None):
+        super().__init__(message)
+        self.code = code
+        self.balance = balance
 
 
 def _timestamp():
@@ -42,6 +62,8 @@ class DatabaseStore:
     """每次操作獨立連線，不在 Flask 執行緒間共用連線。"""
 
     placeholder = "?"
+    # SQLite 的 BEGIN IMMEDIATE 已鎖住整個資料庫寫入；MySQL 需要逐列鎖。
+    row_lock = ""
     errors = (sqlite3.Error,)
 
     def _sql(self, statement):
@@ -173,11 +195,102 @@ class DatabaseStore:
             )
             return dict(cursor.fetchone())
 
+    def get_points(self, token_hash, now=None):
+        """有效登入才回傳點數；訪客、登出或過期都回傳 None。"""
+        if not token_hash:
+            return None
+        now = int(time.time()) if now is None else int(now)
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "SELECT u.points FROM auth_sessions AS s JOIN users AS u ON u.id = s.user_id "
+                "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
+                (token_hash, now),
+            )
+            row = cursor.fetchone()
+            return int(row["points"]) if row is not None else None
+
+    def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, now=None):
+        """同一筆交易內：驗證登入 → 條件式扣點 → 寫入送禮紀錄，只 commit 一次。
+
+        任何一步失敗（含 GiftError）都整筆回滾，不會只扣點沒紀錄。price 由呼叫端的
+        伺服器目錄決定，這裡不接受瀏覽器傳來的值。登入無效時回傳 None。
+        """
+        if not token_hash:
+            return None
+        if type(price) is not int or price <= 0:
+            raise ValueError("禮物價格必須是正整數。")
+        now = int(time.time()) if now is None else int(now)
+        created_at = _timestamp()
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            # 與登出共用同一個寫入鎖（SQLite）／列鎖（MySQL），登出後的舊 socket 無法扣點。
+            self._execute(
+                cursor,
+                "SELECT u.id, u.username, u.points FROM auth_sessions AS s "
+                "JOIN users AS u ON u.id = s.user_id "
+                "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?" + self.row_lock,
+                (token_hash, now),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            sender = {"id": row["id"], "username": row["username"], "points": int(row["points"])}
+            if receiver_id is not None and sender["id"] == receiver_id:
+                raise GiftError("SELF_GIFT", "主播不能送禮給自己。", sender["points"])
+            # 條件式扣點：餘額不足時影響 0 列，同時保證點數不會變成負數。
+            self._execute(
+                cursor,
+                "UPDATE users SET points = points - ? WHERE id = ? AND points >= ?",
+                (price, sender["id"], price),
+            )
+            if cursor.rowcount != 1:
+                raise GiftError("INSUFFICIENT_POINTS", "點數不足，無法送出這個禮物。", sender["points"])
+            self._execute(cursor, "SELECT points FROM users WHERE id = ?", (sender["id"],))
+            balance = int(cursor.fetchone()["points"])
+            self._execute(
+                cursor,
+                "INSERT INTO gift_transactions (stream_id, sender_id, receiver_id, gift_code, "
+                "price, balance_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at),
+            )
+            return {
+                "id": cursor.lastrowid, "sender_id": sender["id"], "username": sender["username"],
+                "stream_id": stream_id, "gift_code": gift_code, "price": price,
+                "balance": balance, "created_at": created_at,
+            }
+
+    def gift_leaderboard(self, stream_id, limit=LEADERBOARD_LIMIT):
+        """本場直播依送禮總點數排名；同分時先達到該總額的人排前面。"""
+        if not stream_id:
+            return {"stream_id": None, "version": 0, "entries": []}
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "SELECT u.username AS username, SUM(g.price) AS gift_total, MAX(g.id) AS last_id "
+                "FROM gift_transactions AS g JOIN users AS u ON u.id = g.sender_id "
+                "WHERE g.stream_id = ? GROUP BY g.sender_id, u.username "
+                "ORDER BY gift_total DESC, last_id ASC LIMIT ?",
+                (stream_id, int(limit)),
+            )
+            rows = cursor.fetchall()
+            # version 是本場最新一筆紀錄 id；前端只套用不比目前舊的排行榜。
+            self._execute(
+                cursor, "SELECT MAX(id) AS version FROM gift_transactions WHERE stream_id = ?",
+                (stream_id,),
+            )
+            version = cursor.fetchone()["version"]
+        # MySQL 的 SUM 回傳 Decimal，轉成 int 才能放進 Socket.IO 的 JSON。
+        entries = [{"rank": index + 1, "username": row["username"], "total": int(row["gift_total"])}
+                   for index, row in enumerate(rows)]
+        return {"stream_id": stream_id, "version": int(version or 0), "entries": entries}
+
 
 _REQUIRED_COLUMNS = {
     "users": {"id", "username", "username_key", "password_hash", "created_at"},
     "auth_sessions": {"token_hash", "user_id", "expires_at", "revoked_at", "created_at"},
     "messages": {"id", "nickname", "content", "created_at"},
+    "gift_transactions": {"id", "stream_id", "sender_id", "receiver_id", "gift_code", "price",
+                          "balance_after", "created_at"},
 }
 
 
@@ -244,12 +357,17 @@ class SQLiteStore(DatabaseStore):
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id)"
             )
+            if "users" in tables and "points" not in columns["users"]:
+                # 既有帳號直接取得 DEFAULT 1000；其他欄位與資料維持原值。
+                connection.execute(SQLITE_ADD_POINTS)
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise StorageError("既有資料包含無效帳號關聯；未刪除資料，請先人工檢查。")
 
 
 class MySQLStore(DatabaseStore):
     placeholder = "%s"
+    # 鎖住登入與帳號列，扣點期間登出或同帳號另一筆送禮須等待本交易結束。
+    row_lock = " FOR UPDATE"
     errors = (pymysql.MySQLError,)
 
     def __init__(self, config):
@@ -332,6 +450,9 @@ class MySQLStore(DatabaseStore):
                     "ADD INDEX idx_messages_user_id (user_id), "
                     "ADD CONSTRAINT fk_messages_user FOREIGN KEY (user_id) REFERENCES users(id)"
                 )
+            if "users" in columns and "points" not in columns["users"]:
+                # 既有帳號由 DEFAULT 取得 1000；只新增欄位，不 UPDATE 任何既有列。
+                cursor.execute(MYSQL_ADD_POINTS)
             connection.commit()
 
 
