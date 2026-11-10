@@ -30,7 +30,16 @@
         <section class="video-panel" aria-labelledby="watch-heading">
           <h2 id="watch-heading">直播畫面</h2>
           <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
-          <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
+          <div class="video-stage">
+            <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
+            <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
+          </div>
+          <div class="reaction-bar" role="group" aria-label="表情反應（直播中才能使用）">
+            <button id="reaction-heart" class="reaction-button" type="button" disabled aria-label="送出愛心" title="愛心">❤️</button>
+            <button id="reaction-laugh" class="reaction-button" type="button" disabled aria-label="送出大笑" title="大笑">😂</button>
+            <button id="reaction-clap" class="reaction-button" type="button" disabled aria-label="送出拍手" title="拍手">👏</button>
+            <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
+          </div>
           <details id="watch-stats" class="media-stats" open>
             <summary>連線數據（每秒更新）</summary>
             <dl class="stats-grid">

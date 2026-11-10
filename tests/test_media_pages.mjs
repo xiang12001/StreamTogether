@@ -77,15 +77,29 @@ async function withPage(page, options, body) {
   const elements = new Map();
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
-    "broadcast-status", "broadcast-error", "broadcast-viewers",
+    "broadcast-status", "broadcast-error", "broadcast-viewers", "reaction-layer",
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
+    "reaction-heart", "reaction-laugh", "reaction-clap", "reaction-wow", "reaction-layer",
   ];
+  // 表情圖層需要的最小 DOM：子節點、append、remove 與 style。
+  const nodeMethods = {
+    append(child) { child.parent = this; this.children.push(child); },
+    remove() {
+      if (!this.parent) return;
+      this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = null;
+    },
+  };
+  const createElement = (tag) => ({
+    tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null, ...nodeMethods,
+  });
   for (const id of elementIds) {
     elements.set(id, {
       id, textContent: "", disabled: false, hidden: false, muted: false, srcObject: null,
-      attributes: new Map(), listeners: new Map(), playCount: 0,
+      attributes: new Map(), listeners: new Map(), playCount: 0, className: "", style: {}, children: [], parent: null,
+      ...nodeMethods,
       setAttribute(name, value) { this.attributes.set(name, value); },
       addEventListener(name, listener) {
         const listeners = this.listeners.get(name) || [];
@@ -181,7 +195,10 @@ async function withPage(page, options, body) {
   };
 
   try {
-    install("document", { getElementById(id) { assert.ok(elements.has(id), `未知 DOM id: ${id}`); return elements.get(id); } });
+    install("document", {
+      getElementById(id) { assert.ok(elements.has(id), `未知 DOM id: ${id}`); return elements.get(id); },
+      createElement,
+    });
     install("window", {
       isSecureContext: true,
       addEventListener(name, listener) { windowListeners.set(name, listener); },
@@ -538,6 +555,73 @@ test("觀眾瀏覽器不支援 jitterBufferTarget 時照常播放並顯示使用
     await settle();
     assert.equal(elements.get("remote-video").srcObject, stream);
     assert.match(elements.get("stat-buffer-target").textContent, /不支援，使用預設緩衝/);
+  });
+});
+
+const reactionTimers = (timers) => [...timers].filter(([, timer]) => timer.delay === 2000);
+
+test("觀眾表情按鈕只在直播中啟用，按下只送代號且不等 ACK", async () => {
+  await withPage("watch", {}, async ({ elements, socket, outgoing }) => {
+    const buttons = ["heart", "laugh", "clap", "wow"].map((code) => elements.get(`reaction-${code}`));
+    const sent = () => outgoing.filter((item) => item.event === "reaction:send");
+    assert.ok(buttons.every((button) => button.disabled), "未開播時停用");
+    buttons[0].click();
+    assert.equal(sent().length, 0);
+    socket.server("stream:state", liveState());
+    assert.ok(buttons.every((button) => !button.disabled), "開播後啟用");
+    for (const button of buttons) button.click();
+    assert.deepEqual(sent().map((item) => item.payload), [
+      { reaction: "heart" }, { reaction: "laugh" }, { reaction: "clap" }, { reaction: "wow" },
+    ]);
+    assert.ok(sent().every((item) => item.ack === undefined), "表情不使用 ACK，避免 7 秒逾時與錯誤提示");
+    assert.equal(elements.get("reaction-layer").children.length, 0, "自己的表情等伺服器廣播回來才顯示");
+    socket.server("stream:state", waitingState);
+    assert.ok(buttons.every((button) => button.disabled), "停播後停用");
+    socket.server("stream:state", liveState());
+    socket.disconnect();
+    assert.ok(buttons.every((button) => button.disabled), "斷線時停用");
+  });
+});
+
+test("觀眾頁收到 reaction:show 在影片上顯示，數量有上限，停播立即清除", async () => {
+  await withPage("watch", { state: liveState() }, async ({ elements, socket, timers }) => {
+    const layer = elements.get("reaction-layer");
+    socket.server("reaction:show", { reaction: "clap" });
+    socket.server("reaction:show", { reaction: "not-a-reaction" });
+    socket.server("reaction:show", null);
+    assert.deepEqual(layer.children.map((node) => node.textContent), ["👏"]);
+    assert.equal(layer.children[0].className, "reaction");
+    assert.equal(reactionTimers(timers).length, 1);
+    for (let index = 0; index < 30; index += 1) socket.server("reaction:show", { reaction: "heart" });
+    assert.equal(layer.children.length, 20, "同時最多顯示 20 個");
+    assert.equal(reactionTimers(timers).length, 20);
+    socket.server("stream:state", waitingState);
+    assert.equal(layer.children.length, 0);
+    assert.equal(reactionTimers(timers).length, 0);
+    socket.server("reaction:show", { reaction: "heart" });
+    assert.equal(layer.children.length, 0, "沒在直播時忽略遲到的表情");
+  });
+});
+
+test("主播預覽只在自己直播時顯示表情，到期移除，停播時清除且不留計時器", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, timers } = context;
+    const layer = elements.get("reaction-layer");
+    socket.server("reaction:show", { reaction: "heart" });
+    assert.equal(layer.children.length, 0, "尚未開播不顯示");
+    await startHost(context, stream);
+    socket.server("reaction:show", { reaction: "heart" });
+    socket.server("reaction:show", { reaction: "wow" });
+    assert.deepEqual(layer.children.map((node) => node.textContent), ["❤️", "😮"]);
+    const [[id, timer]] = reactionTimers(timers);
+    timers.delete(id);
+    timer.callback();
+    assert.deepEqual(layer.children.map((node) => node.textContent), ["😮"]);
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(layer.children.length, 0);
+    assert.equal(timers.size, 0);
   });
 });
 

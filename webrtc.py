@@ -1,9 +1,11 @@
 """單一主播、多位觀眾的 WebRTC signaling；影音不經過 Flask 傳送。"""
 
+from collections import deque
 from dataclasses import dataclass, field
 from ipaddress import IPv6Address
 import re
 from threading import RLock
+import time
 from uuid import uuid4
 
 from flask import current_app, request
@@ -16,6 +18,11 @@ WEBRTC_NAMESPACE = "/webrtc"
 DEFAULT_STUN_URLS = "stun:stun.l.google.com:19302"
 MAX_SDP_LENGTH = 131072
 MAX_CANDIDATE_LENGTH = 8192
+# 表情反應只轉發這四種代號；畫面上的 emoji 由前端對照，不存資料庫。
+REACTION_CODES = frozenset({"heart", "laugh", "clap", "wow"})
+# 防洗版：每個連線在任意 1 秒內最多轉發 3 次，超過的直接丟掉。
+REACTION_LIMIT = 3
+REACTION_WINDOW_SECONDS = 1.0
 
 
 def ice_servers_from_setting(value):
@@ -55,7 +62,24 @@ class LiveRoom:
     connected: set = field(default_factory=set)
     viewers: set = field(default_factory=set)
     pairs: dict = field(default_factory=dict)
+    # 每位觀眾最近幾次已轉發表情的時間；斷線時移除。
+    reaction_times: dict = field(default_factory=dict)
+    # 測試可替換成假時鐘；monotonic 不受系統校時影響。
+    clock: object = time.monotonic
     lock: RLock = field(default_factory=RLock)
+
+    def allow_reaction(self, sid):
+        """滑動視窗限流：最近 3 次已轉發的第一筆距今不到 1 秒就丟棄。
+
+        被丟棄的點擊不計入，因此持續連按仍能每秒送出 3 次。
+        滑動視窗避免固定視窗在秒數交界前後放行 6 次。呼叫端須持有 lock。
+        """
+        now = self.clock()
+        recent = self.reaction_times.setdefault(sid, deque(maxlen=REACTION_LIMIT))
+        if len(recent) == REACTION_LIMIT and now - recent[0] < REACTION_WINDOW_SECONDS:
+            return False
+        recent.append(now)
+        return True
 
     def state(self):
         return {
@@ -263,6 +287,23 @@ def register_webrtc_handlers(socketio):
                 pair(live_room, request.sid)
             return {"ok": True, "state": live_room.state()}
 
+    def reaction_send(data=None):
+        # 訪客也能按：不查登入、不碰資料庫，只驗證代號並轉發給整個 namespace。
+        code = data.get("reaction") if isinstance(data, dict) else None
+        if not isinstance(code, str) or code not in REACTION_CODES:
+            return _failure("不支援的表情。")
+        live_room = room()
+        with live_room.lock:
+            if request.sid not in live_room.viewers:
+                return _failure("請先加入觀眾，才能送出表情。")
+            if live_room.broadcaster_id is None:
+                return _failure("目前沒有直播，無法送出表情。")
+            if not live_room.allow_reaction(request.sid):
+                return {"ok": False, "code": "RATE_LIMITED", "error": "表情送出太快，請稍候。"}
+            # 送出者自己也會收到，各頁顯示的表情一致。
+            emit("reaction:show", {"reaction": code})
+            return {"ok": True}
+
     def relay(event, data, direction=None):
         if not isinstance(data, dict):
             return _failure("WebRTC 訊號格式不正確。")
@@ -311,6 +352,7 @@ def register_webrtc_handlers(socketio):
         live_room = room()
         with live_room.lock:
             live_room.connected.discard(request.sid)
+            live_room.reaction_times.pop(request.sid, None)
             if request.sid == live_room.broadcaster_id:
                 stop(live_room)
             else:
@@ -329,6 +371,7 @@ def register_webrtc_handlers(socketio):
         "broadcast:start": broadcast_start, "broadcast:stop": broadcast_stop,
         "broadcast:media": broadcast_media,
         "viewer:join": viewer_join, "viewer:retry": viewer_retry,
+        "reaction:send": reaction_send,
         "webrtc:offer": lambda data=None: relay("webrtc:offer", data, "offer"),
         "webrtc:answer": lambda data=None: relay("webrtc:answer", data, "answer"),
         "webrtc:ice": lambda data=None: relay("webrtc:ice", data),

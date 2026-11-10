@@ -57,6 +57,73 @@
   object-fit: contain;
 }
 
+/* 表情反應：圖層蓋在影片上但不攔截點擊，播放器控制列照常可用。 */
+.live-page .video-stage {
+  position: relative;
+}
+
+.live-page .reaction-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  pointer-events: none;
+}
+
+/* 只動 transform 與 opacity，交給合成器處理，不觸發重新排版；長度與 REACTION_DURATION_MS 一致。 */
+.live-page .reaction {
+  position: absolute;
+  bottom: 12%;
+  font-size: clamp(1.6rem, 4vw, 2.4rem);
+  line-height: 1;
+  transform: translateX(-50%);
+  animation: reaction-float 2s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes reaction-float {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(0.6); }
+  15% { opacity: 1; transform: translate(-50%, -12%) scale(1.1); }
+  100% { opacity: 0; transform: translate(-50%, -220%) scale(1); }
+}
+
+@keyframes reaction-fade {
+  0%, 100% { opacity: 0; }
+  20%, 70% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-page .reaction {
+    animation-name: reaction-fade;
+  }
+}
+
+.live-page .reaction-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+.live-page .reaction-bar .reaction-button {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid #d9e3e7;
+  background: #f7fafb;
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.live-page .reaction-bar .reaction-button:hover:not(:disabled) {
+  background: #e5eef1;
+}
+
+.live-page .reaction-bar .reaction-button:disabled {
+  background: #eef2f3;
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
 .live-page .media-status {
   padding: 0.7rem 0.9rem;
   border-radius: 0.5rem;
@@ -199,5 +266,11 @@
 
   .live-page button {
     width: 100%;
+  }
+
+  /* 手機寬度仍讓四個表情按鈕排成一列，不沿用上方的整列按鈕。 */
+  .live-page .reaction-bar .reaction-button {
+    flex: 1 1 0;
+    width: auto;
   }
 }
