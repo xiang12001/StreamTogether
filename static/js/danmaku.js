@@ -19,6 +19,24 @@ export function danmakuText(content) {
   return `${characters.slice(0, DANMAKU_MAX_CHARS).join("")}…`;
 }
 
+// 彈幕開關偏好（觀眾頁與主播頁各用自己的 key）。無痕視窗或封鎖網站資料時 localStorage
+// 可能不存在或丟出例外，此時預設開啟、不記住。
+export function loadDanmakuPreference(key) {
+  try {
+    return globalThis.localStorage?.getItem(key) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function storeDanmakuPreference(key, enabled) {
+  try {
+    globalThis.localStorage?.setItem(key, enabled ? "on" : "off");
+  } catch {
+    // 無法保存只影響下次載入，本頁仍照目前選擇運作。
+  }
+}
+
 export class DanmakuLayer {
   constructor(container, { limit = MAX_ACTIVE_DANMAKU, lanes = DANMAKU_LANES } = {}) {
     this.container = container;

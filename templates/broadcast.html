@@ -28,10 +28,16 @@
           <section class="video-panel card" aria-labelledby="preview-heading">
             <div class="card-title">
               <h2 id="preview-heading">本機預覽</h2>
-              <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
+              <div class="preview-tools">
+                <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
+                {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住；文字與 aria-pressed 由 broadcast.js 設定。 #}
+                <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關本機預覽上的彈幕">彈幕：開</button>
+              </div>
             </div>
             <div class="video-stage">
               <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
+              {# 開濾鏡時 broadcast.js 在這個 canvas 繪製處理後的畫面並送給觀眾，同時當作預覽；原始畫面時隱藏。 #}
+              <canvas id="filter-canvas" class="filter-canvas" hidden aria-hidden="true"></canvas>
               {# 未開播提示：media.css 在「停止直播」按鈕啟用（開始擷取後）時隱藏，不需要 JS。 #}
               <div class="preview-placeholder" aria-hidden="true">
                 <svg class="preview-placeholder-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -62,6 +68,43 @@
             <p id="broadcast-error" class="media-error" role="alert"></p>
           </section>
 
+          {# 濾鏡與背景音樂都在這台電腦處理後送出；以 replaceTrack 替換送出的軌道，觀眾不需要重新連線。 #}
+          <section class="effects-panel card" aria-labelledby="effects-heading">
+            <h2 id="effects-heading" class="card-title">直播效果<span class="muted">直播中可隨時切換，觀眾不會斷線</span></h2>
+            <div class="effects-group">
+              <h3 class="section-label">濾鏡</h3>
+              {# 按鈕由 broadcast.js 依 studio-effects.js 的 FILTERS 產生；瀏覽器不支援時自動改回原始畫面。 #}
+              <div id="filter-bar" class="filter-bar" role="group" aria-label="濾鏡（直播中才能切換）"></div>
+            </div>
+            <div class="effects-group">
+              <h3 class="section-label">背景音樂</h3>
+              <div class="music-picker">
+                <input id="music-file" class="visually-hidden" type="file" accept="audio/*">
+                <label for="music-file" class="button secondary music-file-button">選擇音樂檔</label>
+                <span id="music-name" class="music-name">尚未選擇音樂</span>
+                <button id="music-toggle" class="secondary-button music-toggle" type="button" disabled>播放音樂</button>
+              </div>
+              <div class="volume-grid">
+                <label class="volume-field" for="music-volume">
+                  <span>音樂音量</span>
+                  <input id="music-volume" type="range" min="0" max="100" step="1" value="50" disabled>
+                  <output id="music-volume-value" for="music-volume">50%</output>
+                </label>
+                <label class="volume-field" for="mic-volume">
+                  <span>麥克風音量</span>
+                  <input id="mic-volume" type="range" min="0" max="100" step="1" value="100" disabled>
+                  <output id="mic-volume-value" for="mic-volume">100%</output>
+                </label>
+              </div>
+              <label class="monitor-field" for="music-monitor">
+                <input id="music-monitor" type="checkbox" disabled>
+                <span>本機監聽音樂（請戴耳機；用喇叭時麥克風會再收進音樂）</span>
+              </label>
+              <p id="music-note" class="stats-note">音樂與麥克風混音後送給觀眾，循環播放；麥克風靜音時音樂照常播放。音檔只在這台電腦讀取，不會上傳。</p>
+            </div>
+            <p id="effects-error" class="media-error" role="alert"></p>
+          </section>
+
           <section class="card" aria-labelledby="quality-heading">
             <h2 id="quality-heading" class="card-title">連線數據</h2>
             <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
@@ -90,6 +133,7 @@
             <ul class="tip-list">
               <li><span aria-hidden="true">🎧</span>同一台電腦測試請戴耳機</li>
               <li><span aria-hidden="true">⚠️</span>關閉此分頁會結束直播</li>
+              <li><span aria-hidden="true">🎵</span>預覽聽不到背景音樂，請戴耳機開觀眾頁確認</li>
             </ul>
           </section>
         </aside>

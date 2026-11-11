@@ -3,7 +3,7 @@ import {
   preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
 import { GiftLayer, Leaderboard, formatPoints } from "./gifts.js";
-import { DanmakuLayer } from "./danmaku.js";
+import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 
 const video = document.getElementById("remote-video");
 // 直播標題與觀看人數：都由伺服器推送，這裡只以 textContent 顯示。
@@ -64,24 +64,8 @@ let giftPending = false;
 let giftSyncVersion = 0;
 // 只清除 sync 自己顯示的錯誤，不蓋掉送禮失敗（例如 ACK 逾時）的提示。
 let giftSyncFailed = false;
-let danmakuEnabled = readDanmakuPreference();
-
-// 無痕視窗或封鎖網站資料時 localStorage 可能不存在或丟出例外，此時預設開啟、不記住。
-function readDanmakuPreference() {
-  try {
-    return globalThis.localStorage?.getItem(DANMAKU_PREFERENCE_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
-
-function saveDanmakuPreference(enabled) {
-  try {
-    globalThis.localStorage?.setItem(DANMAKU_PREFERENCE_KEY, enabled ? "on" : "off");
-  } catch {
-    // 無法保存只影響下次載入，本頁仍照目前選擇運作。
-  }
-}
+// localStorage 不存在或被封鎖時預設開啟（見 danmaku.js）。
+let danmakuEnabled = loadDanmakuPreference(DANMAKU_PREFERENCE_KEY);
 
 function renderDanmakuToggle() {
   danmakuToggle.textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";
@@ -92,7 +76,7 @@ danmakuToggle.addEventListener("click", () => {
   danmakuEnabled = !danmakuEnabled;
   // 關閉時立即清掉畫面上正在飄的彈幕。
   if (!danmakuEnabled) danmaku.clear();
-  saveDanmakuPreference(danmakuEnabled);
+  storeDanmakuPreference(DANMAKU_PREFERENCE_KEY, danmakuEnabled);
   renderDanmakuToggle();
 });
 renderDanmakuToggle();
