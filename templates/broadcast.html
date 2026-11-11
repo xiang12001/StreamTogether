@@ -36,7 +36,9 @@
             </div>
             <div class="video-stage">
               <video id="local-video" autoplay playsinline muted aria-label="主播本機預覽；此預覽不播放聲音"></video>
-              {# 開濾鏡時 broadcast.js 在這個 canvas 繪製處理後的畫面並送給觀眾，同時當作預覽；原始畫面時隱藏。 #}
+              {# 分享螢幕時顯示螢幕畫面（靜音）；開鏡頭小視窗時下方 canvas 蓋在上面，顯示合成後送給觀眾的畫面。 #}
+              <video id="screen-video" class="screen-preview" autoplay playsinline muted hidden aria-label="分享中的螢幕畫面預覽"></video>
+              {# 開濾鏡或鏡頭小視窗時 broadcast.js 在這個 canvas 繪製處理後的畫面並送給觀眾，同時當作預覽；其餘時候隱藏。 #}
               <canvas id="filter-canvas" class="filter-canvas" hidden aria-hidden="true"></canvas>
               {# 未開播提示：media.css 在「停止直播」按鈕啟用（開始擷取後）時隱藏，不需要 JS。 #}
               <div class="preview-placeholder" aria-hidden="true">
@@ -68,13 +70,33 @@
             <p id="broadcast-error" class="media-error" role="alert"></p>
           </section>
 
-          {# 濾鏡與背景音樂都在這台電腦處理後送出；以 replaceTrack 替換送出的軌道，觀眾不需要重新連線。 #}
+          {# 螢幕分享、濾鏡與背景音樂都在這台電腦處理後送出；以 replaceTrack 替換送出的軌道，觀眾不需要重新連線。 #}
           <section class="effects-panel card" aria-labelledby="effects-heading">
             <h2 id="effects-heading" class="card-title">直播效果<span class="muted">直播中可隨時切換，觀眾不會斷線</span></h2>
+            <div class="effects-group">
+              <h3 class="section-label">螢幕分享</h3>
+              {# 按鈕文字、aria-pressed 與說明由 broadcast.js 設定；瀏覽器沒有 getDisplayMedia（例如手機）時停用並說明原因。 #}
+              <div class="screen-share-row">
+                <button id="toggle-screen" class="secondary-button screen-share-button" type="button" aria-pressed="false" disabled>分享螢幕</button>
+                <div class="screen-options">
+                  <label class="monitor-field" for="screen-pip">
+                    <input id="screen-pip" type="checkbox" checked>
+                    <span>右下角顯示鏡頭小視窗</span>
+                  </label>
+                  <label class="monitor-field" for="screen-audio">
+                    <input id="screen-audio" type="checkbox">
+                    <span>一併分享分頁聲音</span>
+                  </label>
+                </div>
+              </div>
+              <p id="screen-note" class="stats-note" aria-live="polite">直播中可隨時分享螢幕或切回鏡頭，觀眾不會斷線。分頁聲音只在 Chrome／Edge 分享分頁時可用。</p>
+            </div>
             <div class="effects-group">
               <h3 class="section-label">濾鏡</h3>
               {# 按鈕由 broadcast.js 依 studio-effects.js 的 FILTERS 產生；瀏覽器不支援時自動改回原始畫面。 #}
               <div id="filter-bar" class="filter-bar" role="group" aria-label="濾鏡（直播中才能切換）"></div>
+              {# 分享螢幕時才顯示：濾鏡暫停，切回鏡頭後恢復原本的選擇。 #}
+              <p id="filter-note" class="stats-note" hidden></p>
             </div>
             <div class="effects-group">
               <h3 class="section-label">背景音樂</h3>
@@ -134,6 +156,7 @@
               <li><span aria-hidden="true">🎧</span>同一台電腦測試請戴耳機</li>
               <li><span aria-hidden="true">⚠️</span>關閉此分頁會結束直播</li>
               <li><span aria-hidden="true">🎵</span>預覽聽不到背景音樂，請戴耳機開觀眾頁確認</li>
+              <li><span aria-hidden="true">🖥️</span>分享其他分頁時可切過去操作，但不要關閉這一頁</li>
             </ul>
           </section>
         </aside>

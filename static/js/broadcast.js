@@ -1,12 +1,15 @@
 import {
   loadIce, request, PeerSession, stopTracks, mediaErrorMessage,
   captureMedia, videoBitrateForViewers, formatBitrate, ReactionLayer,
+  DEGRADATION_PREFERENCE, SCREEN_DEGRADATION_PREFERENCE,
 } from "./webrtc-common.js";
 import { GiftLayer, Leaderboard } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 import {
   FILTERS, ORIGINAL_FILTER, findFilter, FilterPipeline, AudioMixer, audioMixingSupported,
   DEFAULT_MIC_VOLUME, DEFAULT_MUSIC_VOLUME,
+  CAMERA_CONTENT_HINT, SCREEN_CONTENT_HINT, setContentHint, DEFAULT_PIP_RING_COLOR,
+  SCREEN_UNSUPPORTED_MESSAGE, screenShareSupported, captureScreen, screenShareErrorMessage,
 } from "./studio-effects.js";
 
 const video = document.getElementById("local-video");
@@ -49,6 +52,13 @@ const micVolume = document.getElementById("mic-volume");
 const micVolumeValue = document.getElementById("mic-volume-value");
 const musicMonitor = document.getElementById("music-monitor");
 const musicNote = document.getElementById("music-note");
+const filterNote = document.getElementById("filter-note");
+// 螢幕分享：螢幕畫面在 screenVideo 預覽；開鏡頭小視窗時改由 filterCanvas 合成後送出並當作預覽。
+const screenVideo = document.getElementById("screen-video");
+const screenToggle = document.getElementById("toggle-screen");
+const screenPip = document.getElementById("screen-pip");
+const screenAudio = document.getElementById("screen-audio");
+const screenNote = document.getElementById("screen-note");
 const socket = io("/webrtc", { autoConnect: false });
 const peers = new Map();
 const waitingViewers = new Map();
@@ -69,11 +79,20 @@ let danmakuEnabled = loadDanmakuPreference(DANMAKU_PREFERENCE_KEY);
 // 目前送給觀眾的影像與聲音軌：沒用效果時就是原始鏡頭與麥克風，新觀眾加入時也送這兩條。
 let outgoingVideo = null;
 let outgoingAudio = null;
+// 主播選的濾鏡；分享螢幕時暫停但保留，切回鏡頭後恢復。
 let filterCode = ORIGINAL_FILTER;
-// 只有選了濾鏡才建立；pipelineReady 是第一格畫好時 resolve 的 promise。
+// 只有需要 canvas（濾鏡或鏡頭小視窗）時才建立；pipelineReady 是第一格畫好時 resolve 的 promise。
 let pipeline = null;
 let pipelineReady = null;
-let filterRequest = 0;
+// 每次重新決定送出影像就加一；較舊的非同步結果一律丟棄。
+let videoRequest = 0;
+// 分享中的螢幕：{ stream, track, audio, released }；null 代表送鏡頭。
+let screen = null;
+let screenPending = false;
+// 螢幕分享區的提示（取消、沒有聲音、瀏覽器停止共用等）；空字串時顯示預設說明。
+let screenInfo = "";
+// 每個影像 sender 的 degradationPreference：鏡頭保持影格率（低延遲），螢幕保持解析度（清晰）。
+let videoPreference = DEGRADATION_PREFERENCE;
 // 混音器在直播中第一次按播放或調整麥克風音量時才建立，沒用到時直接送原始麥克風軌。
 const mixingSupported = audioMixingSupported();
 let mixer = null;
@@ -95,6 +114,22 @@ const filterButtons = FILTERS.map((item) => {
 filterBar.replaceChildren(...filterButtons);
 if (!mixingSupported) musicNote.textContent = "這個瀏覽器不支援背景音樂混音；麥克風照常送出。";
 
+// 小視窗外圈沿用網站品牌色（style.css 的 --accent）；讀不到時用白色。
+function cssColor(name, fallback) {
+  try {
+    const value = globalThis.getComputedStyle?.(document.documentElement)?.getPropertyValue(name)?.trim();
+    return value || fallback;
+  } catch {
+    return fallback;
+  }
+}
+const pipRingColor = cssColor("--accent", DEFAULT_PIP_RING_COLOR);
+
+// 每次更新畫面時重新判斷，手機瀏覽器或非安全來源沒有 getDisplayMedia。
+function screenSupported() {
+  return screenShareSupported(navigator.mediaDevices, window.isSecureContext);
+}
+
 // 與伺服器相同：連續空白壓成一個再計數。
 function normalizedTitle() {
   return String(titleInput.value ?? "").split(/\s+/).filter(Boolean).join(" ");
@@ -113,8 +148,17 @@ function cameraEnabled() {
   return localStream?.getVideoTracks().some((track) => track.enabled) ?? true;
 }
 
-function filterActive() {
+// 目前送給觀眾的是 canvas 輸出（濾鏡或鏡頭小視窗）。
+function canvasActive() {
   return !!pipeline?.track && outgoingVideo === pipeline.track;
+}
+
+function screenNoteText(supported) {
+  if (!supported) return SCREEN_UNSUPPORTED_MESSAGE;
+  if (screenInfo) return screenInfo;
+  if (screen) return "分享中：預覽就是觀眾看到的畫面；按瀏覽器的「停止共用」也會自動切回鏡頭。";
+  if (!mixingSupported) return "直播中可隨時分享螢幕或切回鏡頭；這個瀏覽器不支援混音，無法一併分享分頁聲音。";
+  return "直播中可隨時分享螢幕或切回鏡頭，觀眾不會斷線。分頁聲音只在 Chrome／Edge 分享分頁時可用。";
 }
 
 // range 的值為 0～100；空值或格式不符時使用預設值。
@@ -125,11 +169,30 @@ function sliderValue(input, fallback) {
 
 function renderEffects() {
   const usable = canUseEffects();
+  const sharing = !!screen;
+  // 分享螢幕（含選擇畫面中）時濾鏡暫停；按鈕保留原本的選取，切回鏡頭後恢復。
   for (const button of filterButtons) {
-    button.disabled = !usable;
+    button.disabled = !usable || sharing || screenPending;
     button.setAttribute("aria-pressed", String(button.dataset.filter === filterCode));
   }
-  filterCanvas.hidden = !filterActive();
+  const restoring = findFilter(filterCode);
+  filterNote.textContent = filterCode === ORIGINAL_FILTER
+    ? "分享螢幕時濾鏡暫停；切回鏡頭後可再選擇。"
+    : `分享螢幕時濾鏡暫停；切回鏡頭後恢復「${restoring?.label}」。`;
+  filterNote.hidden = !sharing;
+  filterCanvas.hidden = !canvasActive();
+  screenVideo.hidden = !sharing;
+  const supported = screenSupported();
+  screenToggle.disabled = !supported || !usable || screenPending;
+  screenToggle.textContent = sharing ? "切回鏡頭" : (screenPending ? "選擇分享畫面中…" : "分享螢幕");
+  screenToggle.setAttribute("aria-pressed", String(sharing));
+  screenToggle.setAttribute("aria-label", sharing ? "停止分享螢幕並切回鏡頭" : "分享螢幕");
+  // 小視窗在分享中也能即時開關；分頁聲音在開始分享時決定，分享中鎖定。
+  screenPip.disabled = !supported;
+  screenAudio.disabled = !supported || !mixingSupported || sharing || screenPending;
+  // screen-note 是 aria-live 區域：內容有變才寫入，避免每次更新畫面都重複朗讀。
+  const note = screenNoteText(supported);
+  if (screenNote.textContent !== note) screenNote.textContent = note;
   musicFile.disabled = !mixingSupported;
   musicToggle.disabled = !mixingSupported || !usable || !musicUrl || musicBusy;
   musicToggle.textContent = mixer?.playing ? "暫停音樂" : "播放音樂";
@@ -194,20 +257,33 @@ function renderQuality() {
   const limit = bitrateRejected
     ? "位元率上限未套用（瀏覽器拒絕設定）"
     : `每位觀眾影像上限 ${formatBitrate(videoBitrateForViewers(peers.size))}`;
-  // 開濾鏡時另外列出 canvas 實際輸出的解析度；canvas 尺寸跟著鏡頭，觀眾收到的解析度不變。
-  const filter = filterActive()
-    ? `；濾鏡 ${findFilter(filterCode)?.label}（輸出 ${pipeline.width}×${pipeline.height}）`
-    : "";
-  quality.textContent = `${captureSummary}${filter}；${limit}`;
+  quality.textContent = `${captureSummary}${videoSummary()}；${limit}`;
+}
+
+// 開濾鏡或分享螢幕時另外列出實際送出的畫面；canvas 尺寸跟著來源，鏡頭濾鏡的解析度不變。
+function videoSummary() {
+  if (screen) {
+    const size = canvasActive()
+      ? { width: pipeline.width, height: pipeline.height }
+      : (screen.track.getSettings?.() || {});
+    const parts = [];
+    if (size.width && size.height) parts.push(`輸出 ${size.width}×${size.height}`);
+    parts.push("優先清晰度");
+    if (canvasActive()) parts.push("含鏡頭小視窗");
+    return `；螢幕分享（${parts.join("，")}）`;
+  }
+  if (canvasActive()) return `；濾鏡 ${findFilter(filterCode)?.label}（輸出 ${pipeline.width}×${pipeline.height}）`;
+  return "";
 }
 
 // 觀眾數變動時重新平分上傳預算；每個 session 的設定排在自己的 SDP 佇列之後。
 function rebalanceBitrates() {
   const round = ++bitrateRound;
   const maxBitrate = videoBitrateForViewers(peers.size);
+  const degradationPreference = videoPreference;
   const targets = [...peers.values()];
   renderQuality();
-  return Promise.all(targets.map((peer) => peer.session.limitSenders({ maxBitrate }))).then((results) => {
+  return Promise.all(targets.map((peer) => peer.session.limitSenders({ maxBitrate, degradationPreference }))).then((results) => {
     if (round !== bitrateRound || !localStream) return;
     // 套用途中已關閉的連線不算瀏覽器拒絕。
     bitrateRejected = results.some((applied, index) => !applied && currentPeer(targets[index]));
@@ -247,77 +323,237 @@ function disposePipeline() {
   return old;
 }
 
-async function returnToCamera(message = "") {
-  // 先換成新的輸出再停止舊 pipeline，觀眾不會收到已停止的軌道。
-  const old = disposePipeline();
-  filterCode = ORIGINAL_FILTER;
-  const cameraTrack = localStream?.getVideoTracks()[0] || null;
-  outgoingVideo = cameraTrack;
-  if (message) effectsError.textContent = message;
-  renderQuality();
-  updateControls();
-  try {
-    if (cameraTrack && old?.track) dropPeers(await sendTrack("video", cameraTrack));
-  } finally {
-    old?.stop();
-  }
-}
-
 function filterFailureMessage(failure) {
   if (failure?.code === "UNSUPPORTED") return "這個瀏覽器不支援濾鏡，已改用原始畫面。";
   if (failure?.code === "NO_FRAME") return "鏡頭沒有提供畫面，濾鏡無法套用，已改用原始畫面。";
   return "濾鏡切換失敗，已改回原始畫面。";
 }
 
-async function selectFilter(code) {
-  const chosen = findFilter(code);
-  if (!chosen || !canUseEffects() || code === filterCode) return;
-  const request = ++filterRequest;
+function pipFailureMessage(failure) {
+  if (failure?.code === "UNSUPPORTED") return "這個瀏覽器無法合成鏡頭小視窗，已改成只分享螢幕。";
+  if (failure?.code === "NO_FRAME") return "螢幕畫面尚未就緒，無法合成鏡頭小視窗，已改成只分享螢幕。";
+  return "鏡頭小視窗合成失敗，已改成只分享螢幕。";
+}
+
+// sender 沒有 replaceTrack 視為瀏覽器不支援；其餘是替換被拒絕。
+function replaceFailure(failed) {
+  const unsupported = failed.some((peer) => typeof peer.session.senders.get("video")?.replaceTrack !== "function");
+  return Object.assign(new Error("replaceTrack failed"), { code: unsupported ? "UNSUPPORTED" : "REPLACE_FAILED" });
+}
+
+// 清晰度偏好改變時才重新套用 sender 參數；新觀眾加入時由 rebalanceBitrates 套用目前的偏好。
+function setVideoPreference(next) {
+  if (videoPreference === next) return;
+  videoPreference = next;
+  if (localStream && peers.size) void rebalanceBitrates();
+}
+
+// ===== 送出的影像 =====
+// 依目前狀態決定送給觀眾的影像：
+//   鏡頭・原始 → 鏡頭軌；鏡頭・濾鏡 → canvas（鏡頭＋濾鏡）；
+//   螢幕・小視窗開 → canvas（螢幕＋右下圓形鏡頭）；螢幕・小視窗關 → 螢幕軌。
+// 已在送 canvas 軌時只改繪製參數，同一條軌道繼續送；需要換軌道時先換上新的再停止舊的，
+// 觀眾不會收到已停止的軌道。全部以 replaceTrack 完成，不重新協商、觀眾不會斷線。
+async function syncVideo() {
+  if (!localStream) return;
+  const requestId = ++videoRequest;
   const token = generation;
-  // 連續快速點擊時只有最後一次生效；停播或重新開播後，舊的非同步結果一律丟棄。
-  const stale = () => request !== filterRequest || generation !== token || !localStream;
-  filterCode = code;
-  effectsError.textContent = "";
-  updateControls();
-  if (code === ORIGINAL_FILTER) {
-    await returnToCamera();
+  // 連續快速操作時只有最後一次生效；停播或重新開播後，舊的非同步結果一律丟棄。
+  const stale = () => requestId !== videoRequest || generation !== token || !localStream;
+  const sharing = screen;
+  const cameraTrack = localStream.getVideoTracks()[0] || null;
+  setVideoPreference(sharing ? SCREEN_DEGRADATION_PREFERENCE : DEGRADATION_PREFERENCE);
+  const useCanvas = sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER;
+
+  if (!useCanvas) {
+    const target = sharing ? sharing.track : cameraTrack;
+    const old = disposePipeline();
+    outgoingVideo = target;
+    renderQuality();
+    updateControls();
+    let failed = [];
+    try {
+      if (target) failed = await sendTrack("video", target);
+    } finally {
+      old?.stop();
+    }
+    if (!sharing) {
+      dropPeers(failed);
+    } else if (failed.length && !stale() && screen === sharing) {
+      effectsError.textContent = "部分觀眾無法切換到螢幕畫面，已切回鏡頭。";
+      await endScreenShare();
+    }
     return;
   }
+
+  const source = sharing ? screenVideo : video;
+  const filter = sharing ? ORIGINAL_FILTER : filterCode;
+  // 分享螢幕時關閉攝影機只隱藏小視窗，螢幕照常送出。
+  const overlay = sharing && cameraEnabled() ? video : null;
   try {
     if (!pipeline) {
-      pipeline = new FilterPipeline(video, filterCanvas, {
-        frameRate: localStream.getVideoTracks()[0]?.getSettings?.().frameRate,
+      pipeline = new FilterPipeline(source, filterCanvas, {
+        frameRate: cameraTrack?.getSettings?.().frameRate,
+        overlay,
+        ringColor: pipRingColor,
         onResize: () => renderQuality(),
       });
-      pipelineReady = pipeline.start(code);
+      pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
-      pipeline.setFilter(code);
+      pipeline.setSource(source);
+      pipeline.setFilter(filter);
+      pipeline.setOverlay(overlay);
     }
     const current = pipeline;
     const track = await pipelineReady;
     if (stale() || pipeline !== current) return;
+    setContentHint(track, sharing ? SCREEN_CONTENT_HINT : CAMERA_CONTENT_HINT);
+    // 濾鏡輸出跟著攝影機開關，觀眾看到的黑畫面與沒開濾鏡時相同；螢幕畫面不受攝影機開關影響。
+    track.enabled = sharing ? true : cameraEnabled();
     if (outgoingVideo !== track) {
-      // 關閉攝影機時輸出軌同樣停用，觀眾看到的黑畫面與沒開濾鏡時相同。
-      track.enabled = cameraEnabled();
       outgoingVideo = track;
       updateControls();
       renderQuality();
       const failed = await sendTrack("video", track);
       if (stale() || pipeline !== current) return;
-      if (failed.length) {
-        // sender 沒有 replaceTrack 視為瀏覽器不支援；其餘是替換被拒絕。兩者都退回原始畫面。
-        const unsupported = failed.some((peer) => typeof peer.session.senders.get("video")?.replaceTrack !== "function");
-        throw Object.assign(new Error("replaceTrack failed"), { code: unsupported ? "UNSUPPORTED" : "REPLACE_FAILED" });
-      }
+      if (failed.length) throw replaceFailure(failed);
     }
     renderQuality();
     updateControls();
   } catch (failure) {
     if (stale()) return;
-    await returnToCamera(filterFailureMessage(failure));
+    if (sharing) {
+      // 小視窗合成不了就只送螢幕；仍不行時由上面的螢幕軌流程切回鏡頭。
+      screenPip.checked = false;
+      effectsError.textContent = pipFailureMessage(failure);
+    } else {
+      filterCode = ORIGINAL_FILTER;
+      effectsError.textContent = filterFailureMessage(failure);
+    }
+    await syncVideo();
   }
 }
+
+async function selectFilter(code) {
+  const chosen = findFilter(code);
+  if (!chosen || !canUseEffects() || screen || screenPending || code === filterCode) return;
+  filterCode = code;
+  effectsError.textContent = "";
+  updateControls();
+  await syncVideo();
+}
+
+// ===== 螢幕分享 =====
+function releaseScreen(entry) {
+  if (!entry || entry.released) return;
+  entry.released = true;
+  // stopTracks 先清掉 onended，停止時不會觸發自動切回。
+  stopTracks(entry.stream);
+}
+
+// 分頁聲音接進混音器（沒有混音器時建立）；回傳是否成功。
+function attachTabAudio(entry) {
+  const current = mixer || ensureMixer();
+  if (!current) return false;
+  if (!current.hasTabAudio) current.setTabAudio(entry.stream);
+  if (current.hasTabAudio) void current.resume().catch(() => {});
+  return current.hasTabAudio;
+}
+
+async function startScreenShare() {
+  if (screen || screenPending || !canUseEffects() || !screenSupported()) return;
+  const token = generation;
+  const wantAudio = !!screenAudio.checked && mixingSupported;
+  let capture;
+  try {
+    // 必須在點擊處理的同一個工作、任何 await 之前呼叫，瀏覽器才會開啟選擇視窗。
+    capture = captureScreen(navigator.mediaDevices, { audio: wantAudio });
+  } catch (failure) {
+    capture = Promise.reject(failure);
+  }
+  screenPending = true;
+  screenInfo = "";
+  effectsError.textContent = "";
+  updateControls();
+  let captured;
+  try {
+    captured = await capture;
+  } catch (failure) {
+    if (generation !== token) return;
+    // 主播在選擇視窗按取消不算錯誤，只在螢幕分享區說明；其餘錯誤顯示在效果區的錯誤欄。
+    if (failure?.name === "NotAllowedError") screenInfo = screenShareErrorMessage(failure);
+    else effectsError.textContent = screenShareErrorMessage(failure);
+    return;
+  } finally {
+    if (generation === token) {
+      screenPending = false;
+      updateControls();
+    }
+  }
+  // 選擇期間停播或已在分享：遲到的軌道直接停止。
+  if (generation !== token || !canUseEffects() || screen) {
+    stopTracks(captured);
+    return;
+  }
+  const track = captured?.getVideoTracks?.()[0] || null;
+  if (!track) {
+    stopTracks(captured);
+    effectsError.textContent = "沒有取得螢幕畫面，畫面維持鏡頭。";
+    return;
+  }
+  setContentHint(track, SCREEN_CONTENT_HINT);
+  const entry = { stream: captured, track, audio: captured.getAudioTracks?.()[0] || null, released: false };
+  screen = entry;
+  // 主播按瀏覽器自己的「停止共用」：自動切回鏡頭，直播繼續。
+  track.onended = () => {
+    if (screen === entry) void endScreenShare("你已在瀏覽器停止共用，已切回鏡頭；直播持續中。");
+  };
+  screenVideo.srcObject = captured;
+  void screenVideo.play().catch(() => {});
+  if (wantAudio) {
+    if (!entry.audio) {
+      screenInfo = "這次分享沒有聲音：只有分享 Chrome／Edge 分頁，並在選擇視窗開啟分頁音訊時，才能一併分享聲音。";
+    } else if (attachTabAudio(entry)) {
+      screenInfo = "分享中：分頁聲音已和麥克風、背景音樂一起混音送出。";
+    } else {
+      screenInfo = "分頁聲音無法混入，這次只分享畫面。";
+    }
+  }
+  updateControls();
+  await syncVideo();
+  if (screen === entry) reportMedia();
+}
+
+// 切回鏡頭：先把觀眾的影像換回鏡頭（或原本選的濾鏡），再停止螢幕軌。
+async function endScreenShare(message = "") {
+  const entry = screen;
+  if (!entry) return;
+  screen = null;
+  screenInfo = message;
+  mixer?.clearTabAudio();
+  updateControls();
+  try {
+    await syncVideo();
+  } finally {
+    releaseScreen(entry);
+    if (screenVideo.srcObject === entry.stream) screenVideo.srcObject = null;
+  }
+  reportMedia();
+}
+
+screenToggle.addEventListener("click", () => {
+  if (screenToggle.disabled) return;
+  if (screen) void endScreenShare();
+  else void startScreenShare();
+});
+
+screenPip.addEventListener("change", () => {
+  // 分享中即時切換：只換送出的影像，不重新協商。
+  if (!screen) return;
+  effectsError.textContent = "";
+  void syncVideo();
+});
 
 // ===== 背景音樂 =====
 function closeMixer() {
@@ -360,6 +596,8 @@ function ensureMixer() {
   }
   mixer = created;
   if (musicUrl) created.setMusic(musicUrl);
+  // 分享中重建混音器（例如前一個混音器失敗後再按播放）時，分頁聲音也一起接回。
+  if (screen?.audio) created.setTabAudio(screen.stream);
   outgoingAudio = created.track;
   const token = generation;
   void sendTrack("audio", created.track).then((failed) => {
@@ -432,10 +670,18 @@ musicMonitor.addEventListener("change", () => {
 function releaseMedia() {
   for (const viewerId of [...peers.keys()]) closePeer(viewerId, { rebalance: false });
   waitingViewers.clear();
-  // 濾鏡與混音器跟著直播結束；下次開播從原始畫面、麥克風原音開始，已選的音樂檔保留。
-  filterRequest += 1;
+  // 濾鏡、螢幕分享與混音器跟著直播結束；下次開播從鏡頭原始畫面、麥克風原音開始，
+  // 已選的音樂檔與螢幕分享的勾選保留。
+  videoRequest += 1;
   disposePipeline()?.stop();
   filterCode = ORIGINAL_FILTER;
+  const shared = screen;
+  screen = null;
+  screenPending = false;
+  screenInfo = "";
+  releaseScreen(shared);
+  screenVideo.srcObject = null;
+  videoPreference = DEGRADATION_PREFERENCE;
   closeMixer();
   outgoingVideo = outgoingAudio = null;
   effectsError.textContent = "";
@@ -607,24 +853,35 @@ start.addEventListener("click", async () => {
 
 stop.addEventListener("click", () => { void stopBroadcast(); });
 
+// 把攝影機、麥克風與螢幕分享狀態告訴伺服器，觀眾頁據此顯示；依序送出，不會後送先到。
+function reportMedia() {
+  if (!localStream || !streamId) return;
+  const token = generation;
+  const payload = {
+    stream_id: streamId,
+    camera_enabled: localStream.getVideoTracks().some((track) => track.enabled),
+    mic_enabled: localStream.getAudioTracks().some((track) => track.enabled),
+    screen_sharing: !!screen,
+  };
+  mediaUpdates = mediaUpdates.catch(() => {}).then(async () => {
+    if (generation === token && streamId === payload.stream_id) await request(socket, "broadcast:media", payload);
+  }).catch((failure) => { if (generation === token) error.textContent = mediaErrorMessage(failure); });
+}
+
 function toggleTracks(kind) {
   if (!localStream || !streamId) return;
   const tracks = kind === "video" ? localStream.getVideoTracks() : localStream.getAudioTracks();
   if (!tracks.length) return;
   const enabled = !tracks[0].enabled;
   for (const track of tracks) track.enabled = enabled;
-  // 濾鏡輸出軌跟著攝影機開關；麥克風靜音只關原始麥克風，混音軌保持啟用，背景音樂照常送出。
-  if (kind === "video" && filterActive()) outgoingVideo.enabled = enabled;
-  const token = generation;
-  const payload = {
-    stream_id: streamId,
-    camera_enabled: localStream.getVideoTracks().some((track) => track.enabled),
-    mic_enabled: localStream.getAudioTracks().some((track) => track.enabled),
-  };
+  if (kind === "video") {
+    // 分享螢幕時關閉攝影機只隱藏右下角小視窗，螢幕照常送出；濾鏡輸出軌則跟著攝影機開關。
+    if (screen) pipeline?.setOverlay(enabled ? video : null);
+    else if (canvasActive()) outgoingVideo.enabled = enabled;
+  }
+  // 麥克風靜音只關原始麥克風，混音軌保持啟用，背景音樂與分頁聲音照常送出。
   updateControls();
-  mediaUpdates = mediaUpdates.catch(() => {}).then(async () => {
-    if (generation === token && streamId === payload.stream_id) await request(socket, "broadcast:media", payload);
-  }).catch((failure) => { if (generation === token) error.textContent = mediaErrorMessage(failure); });
+  reportMedia();
 }
 camera.addEventListener("click", () => toggleTracks("video"));
 mic.addEventListener("click", () => toggleTracks("audio"));

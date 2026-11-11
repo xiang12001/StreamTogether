@@ -66,6 +66,8 @@ class LiveRoom:
     title: str = ""
     camera_enabled: bool = False
     mic_enabled: bool = False
+    # 主播正在分享螢幕；只影響觀眾頁的「螢幕分享中」標籤，影音換軌由主播端 replaceTrack 完成。
+    screen_sharing: bool = False
     connected: set = field(default_factory=set)
     # 已 viewer:join 的連線即為觀看人數（含訪客、不含主播連線）。
     viewers: set = field(default_factory=set)
@@ -97,6 +99,7 @@ class LiveRoom:
             "title": self.title,
             "camera_enabled": self.camera_enabled,
             "mic_enabled": self.mic_enabled,
+            "screen_sharing": self.screen_sharing,
         }
 
 
@@ -135,6 +138,12 @@ def _media_flags(data):
     return isinstance(data, dict) and all(
         isinstance(data.get(key), bool) for key in ("camera_enabled", "mic_enabled")
     )
+
+
+def _screen_flag(data):
+    """選填的螢幕分享狀態：沒給視為 False（舊版主播頁），給了必須是布林值；格式不符回傳 None。"""
+    value = data.get("screen_sharing", False)
+    return value if isinstance(value, bool) else None
 
 
 def _description(data, expected_type):
@@ -214,6 +223,7 @@ def register_webrtc_handlers(socketio):
         live_room.title = ""
         live_room.camera_enabled = False
         live_room.mic_enabled = False
+        live_room.screen_sharing = False
         live_room.pairs.clear()
         # 觀眾註冊保留；下次開播自動重新配對。
         emit_state(live_room)
@@ -268,6 +278,8 @@ def register_webrtc_handlers(socketio):
             live_room.title = title
             live_room.camera_enabled = data["camera_enabled"]
             live_room.mic_enabled = data["mic_enabled"]
+            # 每一場都從鏡頭開始，開播後由 broadcast:media 更新。
+            live_room.screen_sharing = False
             emit_state(live_room)
             for viewer_id in sorted(live_room.viewers):
                 pair(live_room, viewer_id)
@@ -295,6 +307,9 @@ def register_webrtc_handlers(socketio):
     def broadcast_media(data=None):
         if not _media_flags(data):
             return _failure("請提供攝影機與麥克風狀態。")
+        screen_sharing = _screen_flag(data)
+        if screen_sharing is None:
+            return _failure("螢幕分享狀態格式不正確。")
         live_room = room()
         with live_room.lock:
             failure, _ = publisher_authorization(live_room, require_owner=True)
@@ -304,6 +319,8 @@ def register_webrtc_handlers(socketio):
                 return _failure("直播已結束，或此連線不是目前主播。")
             live_room.camera_enabled = data["camera_enabled"]
             live_room.mic_enabled = data["mic_enabled"]
+            # stream_id 不變，觀眾頁只更新標籤，不會重新連線。
+            live_room.screen_sharing = screen_sharing
             emit_state(live_room)
             return {"ok": True}
 

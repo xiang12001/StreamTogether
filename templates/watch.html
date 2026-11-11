@@ -47,6 +47,8 @@
                   {# 主播填了標題時由 watch.js 換成標題（textContent），停播後回到預設名稱。 #}
                   <h1 id="streamer-heading">StreamTogether 直播間</h1>
                   <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
+                  {# 主播分享螢幕時由 watch.js 依 stream:state 的 screen_sharing 顯示。 #}
+                  <span id="screen-badge" class="badge badge-screen" hidden>螢幕分享中</span>
                   <span class="viewer-count" title="目前在直播間的觀看分頁數"><span aria-hidden="true">👁</span> <strong id="viewer-count">—</strong> 人觀看</span>
                 </div>
                 <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>

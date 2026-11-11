@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   FILTERS, ORIGINAL_FILTER, findFilter, frameIntervalMs, FrameTicker, FilterPipeline,
   AudioMixer, audioMixingSupported, clampVolume, DEFAULT_MUSIC_VOLUME,
+  fitOutputSize, pipLayout, setContentHint, DEFAULT_PIP_RING_COLOR,
+  screenShareSupported, screenCaptureOptions, captureScreen, screenShareErrorMessage, SCREEN_UNSUPPORTED_MESSAGE,
 } from "../static/js/studio-effects.js";
 
 // 替換全域計時器，結束後還原；本體可為 async。
@@ -36,16 +38,34 @@ function makeTrack(kind) {
   return { kind, enabled: true, stopCount: 0, stop() { this.stopCount += 1; } };
 }
 
+// 主畫面（5 個參數的 drawImage）記在 draws；鏡頭小視窗（9 個參數）記在 overlays，並記下當時是否已裁成圓形。
+// ops 依序記錄繪製步驟，用來確認小視窗畫在主畫面之上。
 function makeCanvas({ captureStream = true, filter = true, context = true } = {}) {
   const ctx = {
-    filter: "none", globalCompositeOperation: "source-over", fillStyle: "", draws: [], fills: [],
-    drawImage(source, x, y, width, height) {
+    filter: "none", globalCompositeOperation: "source-over", fillStyle: "", strokeStyle: "", lineWidth: 1,
+    draws: [], fills: [], overlays: [], arcs: [], ops: [], strokes: [], clipped: 0, depth: 0,
+    drawImage(source, ...args) {
+      if (args.length === 8) {
+        if (this.throwOnOverlay) throw new Error("test-only overlay failure");
+        this.overlays.push({ source, args, filter: this.filter, clipped: this.clipped > 0 });
+        this.ops.push("overlay");
+        return;
+      }
       if (this.throwOnDraw) throw new Error("test-only draw failure");
+      const [x, y, width, height] = args;
       this.draws.push({ source, filter: this.filter, operation: this.globalCompositeOperation, x, y, width, height });
+      this.ops.push("main");
     },
     fillRect(x, y, width, height) {
       this.fills.push({ filter: this.filter, operation: this.globalCompositeOperation, style: this.fillStyle, width, height });
     },
+    save() { this.depth += 1; },
+    restore() { this.depth -= 1; this.clipped = 0; },
+    beginPath() {},
+    closePath() {},
+    arc(x, y, radius, start, end) { this.arcs.push({ x, y, radius, start, end }); },
+    clip() { this.clipped += 1; },
+    stroke() { this.strokes.push({ style: this.strokeStyle, width: this.lineWidth }); this.ops.push("ring"); },
   };
   if (!filter) delete ctx.filter;
   const canvas = { width: 300, height: 150, ctx, captures: [], getContext: (type) => (context && type === "2d" ? ctx : null) };
@@ -388,4 +408,167 @@ test("clampVolume 限制在 0～1，非數字時使用預設值", () => {
   assert.equal(clampVolume(3), 1);
   assert.equal(clampVolume(-2), 0);
   assert.equal(clampVolume("abc", 0.5), 0.5);
+});
+
+// ===== 螢幕分享 =====
+test("fitOutputSize 超過 1920×1080 時等比縮小，範圍內不變；pipLayout 把圓形小視窗放在右下角", () => {
+  assert.deepEqual(fitOutputSize(1280, 720), { width: 1280, height: 720 }, "鏡頭 720p 不受影響");
+  assert.deepEqual(fitOutputSize(1920, 1080), { width: 1920, height: 1080 });
+  assert.deepEqual(fitOutputSize(2560, 1440), { width: 1920, height: 1080 });
+  assert.deepEqual(fitOutputSize(3840, 1600), { width: 1920, height: 800 }, "超寬螢幕依寬度縮");
+  assert.deepEqual(fitOutputSize(1080, 1920), { width: 608, height: 1080 }, "直立螢幕依高度縮");
+  // 直徑為短邊 26%，邊距 3.5%，四捨五入到整數像素。
+  assert.deepEqual(pipLayout(1920, 1080), { x: 1741.5, y: 901.5, radius: 140.5, diameter: 281, ringWidth: 8 });
+  assert.deepEqual(pipLayout(1280, 720), { x: 1161.5, y: 601.5, radius: 93.5, diameter: 187, ringWidth: 6 });
+});
+
+test("FilterPipeline 合成螢幕與圓形鏡頭小視窗：先畫螢幕再把鏡頭中央裁成圓形疊在右下，外圈描邊", async () => {
+  await withFakeTimers(async ({ tick }) => {
+    const screen = { videoWidth: 2560, videoHeight: 1440 };
+    const camera = { videoWidth: 1280, videoHeight: 720 };
+    const canvas = makeCanvas();
+    const pipeline = new FilterPipeline(screen, canvas, { createWorker: noWorker, overlay: camera, ringColor: "#7c3aed" });
+    const track = await pipeline.start(ORIGINAL_FILTER);
+    assert.equal(track, canvas.captures[0].track);
+    assert.deepEqual([canvas.width, canvas.height], [1920, 1080], "螢幕超過 1080p 時等比縮小");
+    assert.deepEqual(canvas.ctx.draws, [{ source: screen, filter: "none", operation: "source-over", x: 0, y: 0, width: 1920, height: 1080 }]);
+    assert.deepEqual(canvas.ctx.ops, ["main", "overlay", "ring"], "小視窗畫在螢幕之上");
+    const [overlay] = canvas.ctx.overlays;
+    assert.equal(overlay.source, camera);
+    assert.equal(overlay.clipped, true, "先裁成圓形再畫");
+    assert.equal(overlay.filter, "none", "小視窗不套濾鏡");
+    // 取鏡頭中央 720×720 的正方形，畫到圓心 (1741.5, 901.5)、直徑 281 的範圍。
+    assert.deepEqual(overlay.args, [280, 0, 720, 720, 1601, 761, 281, 281]);
+    assert.deepEqual(canvas.ctx.arcs.map(({ x, y, radius }) => ({ x, y, radius })), [
+      { x: 1741.5, y: 901.5, radius: 140.5 }, { x: 1741.5, y: 901.5, radius: 140.5 },
+    ]);
+    assert.deepEqual(canvas.ctx.strokes, [{ style: "#7c3aed", width: 8 }]);
+    assert.equal(canvas.ctx.depth, 0, "save／restore 成對，裁切不影響下一格");
+
+    // 主播關閉攝影機：只隱藏小視窗，螢幕照常。
+    pipeline.setOverlay(null);
+    tick();
+    assert.equal(canvas.ctx.draws.length, 2);
+    assert.equal(canvas.ctx.overlays.length, 1);
+    // 鏡頭還沒有畫面時不畫小視窗。
+    pipeline.setOverlay({ videoWidth: 0, videoHeight: 0 });
+    tick();
+    assert.equal(canvas.ctx.overlays.length, 1);
+    // 小視窗畫失敗只略過小視窗，主畫面這一格照常。
+    pipeline.setOverlay(camera);
+    canvas.ctx.throwOnOverlay = true;
+    assert.equal(pipeline.draw(), true);
+    assert.equal(canvas.ctx.depth, 0, "失敗時也會 restore");
+    canvas.ctx.throwOnOverlay = false;
+
+    // 切回鏡頭並套濾鏡：同一條輸出軌，canvas 跟著鏡頭尺寸。
+    pipeline.setSource(camera);
+    pipeline.setOverlay(null);
+    pipeline.setFilter("grayscale");
+    tick();
+    assert.equal(canvas.captures.length, 1, "沒有建立新的輸出軌");
+    assert.deepEqual([canvas.width, canvas.height], [1280, 720]);
+    assert.equal(canvas.ctx.draws.at(-1).source, camera);
+    assert.equal(canvas.ctx.draws.at(-1).filter, "grayscale(1)");
+    pipeline.stop();
+  });
+});
+
+test("FilterPipeline 沒指定外圈顏色時用白色；setContentHint 在不支援時略過", async () => {
+  await withFakeTimers(async () => {
+    const canvas = makeCanvas();
+    const camera = { videoWidth: 640, videoHeight: 480 };
+    const pipeline = new FilterPipeline({ videoWidth: 1280, videoHeight: 720 }, canvas, { createWorker: noWorker, overlay: camera });
+    const track = await pipeline.start(ORIGINAL_FILTER);
+    assert.equal(canvas.ctx.strokes[0].style, DEFAULT_PIP_RING_COLOR);
+    assert.equal(track.contentHint, "motion", "預設和鏡頭一樣偏好流暢");
+    assert.equal(setContentHint(track, "detail"), true);
+    assert.equal(track.contentHint, "detail");
+    pipeline.stop();
+  });
+  const readOnly = Object.defineProperty({}, "contentHint", { set() { throw new TypeError("test-only read-only"); } });
+  assert.equal(setContentHint(readOnly, "detail"), false);
+  assert.equal(setContentHint(null, "detail"), false);
+});
+
+test("AudioMixer.setTabAudio 把分頁聲音接到混音軌、不進本機監聽；可替換與中斷，close 時釋放", async () => {
+  const fakes = audioFakes();
+  const mixer = new AudioMixer({}, { ...fakes });
+  const [context] = fakes.contexts;
+  const { mix, musicGain, monitorGain } = graph(context);
+  const created = context.created.length;
+  const tab = { id: "test-only-tab" };
+  assert.equal(mixer.hasTabAudio, false);
+  assert.equal(mixer.setTabAudio(tab), true);
+  const [tabGain, tabSource] = context.created.slice(created);
+  assert.equal(tabGain.kind, "gain");
+  assert.equal(tabSource.stream, tab);
+  assert.deepEqual(tabSource.outputs, [tabGain]);
+  assert.deepEqual(tabGain.outputs, [mix], "分頁聲音進混音軌");
+  assert.deepEqual(monitorGain.outputs, [context.destination], "不進本機監聽");
+  assert.deepEqual(musicGain.outputs, [mix, monitorGain], "音樂路徑不變");
+  assert.equal(mixer.hasTabAudio, true);
+
+  // 換一個分頁：舊來源中斷，沿用同一個 tabGain。
+  const other = { id: "test-only-other-tab" };
+  assert.equal(mixer.setTabAudio(other), true);
+  assert.equal(tabSource.disconnectCount, 1);
+  const next = context.created.at(-1);
+  assert.equal(next.stream, other);
+  assert.equal(context.created.filter((item) => item.kind === "gain").length, 4, "只建立一個 tabGain");
+  mixer.clearTabAudio();
+  assert.equal(next.disconnectCount, 1);
+  assert.equal(mixer.hasTabAudio, false);
+  assert.equal(mixer.setTabAudio(null), false);
+
+  // 接不上（例如沒有聲音軌）時回報失敗，不影響混音器。
+  context.createMediaStreamSource = () => { throw Object.assign(new Error("test-only no audio"), { name: "InvalidStateError" }); };
+  assert.equal(mixer.setTabAudio(tab), false);
+  assert.equal(mixer.hasTabAudio, false);
+
+  // AudioContext 被暫停時恢復；已在執行時不重複。
+  await mixer.resume();
+  assert.equal(context.resumeCount, 1);
+  await mixer.resume();
+  assert.equal(context.resumeCount, 1);
+
+  mixer.close();
+  assert.ok(tabGain.disconnectCount >= 1);
+  assert.equal(mixer.setTabAudio(tab), false, "關閉後不再接上");
+});
+
+test("螢幕分享 helper：支援判斷、擷取設定上限 1080p 且只收分頁聲音、在呼叫當下就向瀏覽器要求", async () => {
+  const devices = { getDisplayMedia() {} };
+  assert.equal(screenShareSupported(devices), true);
+  assert.equal(screenShareSupported(devices, false), false, "非安全來源不能用");
+  for (const missing of [undefined, null, {}, { getDisplayMedia: "no" }]) assert.equal(screenShareSupported(missing), false);
+  assert.match(SCREEN_UNSUPPORTED_MESSAGE, /手機瀏覽器/);
+
+  const expected = {
+    video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
+    audio: false, selfBrowserSurface: "exclude", systemAudio: "exclude",
+  };
+  assert.deepEqual(screenCaptureOptions(), expected);
+  assert.deepEqual(screenCaptureOptions({ audio: true }), { ...expected, audio: true });
+
+  const calls = [];
+  const result = Promise.resolve("test-only-stream");
+  const returned = captureScreen({ getDisplayMedia(options) { calls.push(options); return result; } }, { audio: true });
+  assert.equal(calls.length, 1, "同步呼叫，保留使用者手勢");
+  assert.equal(calls[0].audio, true);
+  assert.equal(returned, result);
+  assert.equal(await returned, "test-only-stream");
+});
+
+test("螢幕分享錯誤訊息：取消、裝置占用、不支援都有中文說明，未知或原型鍵使用通用訊息", () => {
+  const named = (name) => Object.assign(new Error("test-only"), { name });
+  assert.match(screenShareErrorMessage(named("NotAllowedError")), /已取消分享螢幕/);
+  assert.match(screenShareErrorMessage(named("NotReadableError")), /其他正在錄影/);
+  assert.match(screenShareErrorMessage(named("NotSupportedError")), /電腦版 Chrome 或 Edge/);
+  assert.match(screenShareErrorMessage(new TypeError("test-only")), /電腦版 Chrome 或 Edge/);
+  assert.match(screenShareErrorMessage(named("InvalidStateError")), /直接點「分享螢幕」/);
+  const generic = "無法開始分享螢幕，畫面維持鏡頭，請再試一次。";
+  for (const value of [named("__proto__"), named("constructor"), named("Other"), null, undefined, {}]) {
+    assert.equal(screenShareErrorMessage(value), generic);
+  }
 });

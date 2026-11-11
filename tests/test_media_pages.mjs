@@ -22,11 +22,27 @@ function makeTrack(kind, label = kind) {
 }
 
 // 假的 canvas：記錄每次繪製時的 filter、尺寸與色調疊加；captureStream 回傳一條假的影像軌。
+// 主畫面（5 個參數的 drawImage）記在 draws，鏡頭小視窗（9 個參數、裁成圓形）記在 overlays。
 function makeCanvas({ captureStream = true, filter = true } = {}) {
   const context = {
-    filter: "none", globalCompositeOperation: "source-over", fillStyle: "", draws: [], fills: [],
-    drawImage(_source, x, y, width, height) { this.draws.push({ filter: this.filter, x, y, width, height }); },
+    filter: "none", globalCompositeOperation: "source-over", fillStyle: "", strokeStyle: "", lineWidth: 1,
+    draws: [], fills: [], overlays: [], arcs: [], strokes: 0, clipped: 0, saved: 0,
+    drawImage(source, ...args) {
+      if (args.length === 8) {
+        this.overlays.push({ source, args, clipped: this.clipped > 0 });
+        return;
+      }
+      const [x, y, width, height] = args;
+      this.draws.push({ source, filter: this.filter, x, y, width, height });
+    },
     fillRect() { this.fills.push({ operation: this.globalCompositeOperation, style: this.fillStyle }); },
+    save() { this.saved += 1; },
+    restore() { this.saved -= 1; this.clipped = 0; },
+    beginPath() {},
+    closePath() {},
+    arc(x, y, radius) { this.arcs.push({ x, y, radius }); },
+    clip() { this.clipped += 1; },
+    stroke() { this.strokes += 1; },
   };
   if (!filter) delete context.filter;
   const canvas = {
@@ -178,12 +194,13 @@ async function withPage(page, options, body) {
     "danmaku-layer", "danmaku-toggle", "stream-title", "stream-title-count", ...giftIds,
     "filter-canvas", "filter-bar", "effects-error", "music-file", "music-name", "music-toggle",
     "music-volume", "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note",
+    "filter-note", "screen-video", "toggle-screen", "screen-pip", "screen-audio", "screen-note",
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
     "reaction-heart", "reaction-laugh", "reaction-clap", "reaction-wow", "reaction-layer",
     "gift-bar", "gift-balance", "gift-hint", "gift-error", "streamer-heading", "viewer-count",
-    "danmaku-layer", "danmaku-toggle", ...giftIds,
+    "danmaku-layer", "danmaku-toggle", "screen-badge", ...giftIds,
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -225,13 +242,15 @@ async function withPage(page, options, body) {
     tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null,
     dataset: {}, disabled: false, hidden: false, attributes: new Map(), listeners: new Map(), ...nodeMethods,
   });
-  // 與 template 相同的初始值：滑桿預設音樂 50%、麥克風 100%。
+  // 與 template 相同的初始值：滑桿預設音樂 50%、麥克風 100%；鏡頭小視窗預設勾選；標籤與預覽預設隱藏。
   const initialValues = { "music-volume": "50", "mic-volume": "100" };
+  const initiallyChecked = new Set(["screen-pip"]);
+  const initiallyHidden = new Set(["screen-video", "filter-note", "screen-badge", "filter-canvas"]);
   for (const id of elementIds) {
     const classes = new Set();
     elements.set(id, {
-      id, textContent: "", value: initialValues[id] ?? "", disabled: false, hidden: false, muted: false, srcObject: null,
-      dataset: {}, checked: false, files: [], videoWidth: 1280, videoHeight: 720,
+      id, textContent: "", value: initialValues[id] ?? "", disabled: false, hidden: initiallyHidden.has(id), muted: false,
+      srcObject: null, dataset: {}, checked: initiallyChecked.has(id), files: [], videoWidth: 1280, videoHeight: 720,
       attributes: new Map(), listeners: new Map(), playCount: 0, className: "", style: {}, children: [], parent: null,
       classes, classList: { toggle: (name, active) => (active ? classes.add(name) : classes.delete(name), active) },
       ...nodeMethods,
@@ -330,7 +349,11 @@ async function withPage(page, options, body) {
       isSecureContext: true,
       addEventListener(name, listener) { windowListeners.set(name, listener); },
     });
-    install("navigator", { mediaDevices: { getUserMedia: options.capture || (() => Promise.resolve(makeStream())) } });
+    // getDisplayMedia 只有測試指定 display 時才提供，其餘測試等同不支援螢幕分享的瀏覽器（如手機）。
+    install("navigator", { mediaDevices: {
+      getUserMedia: options.capture || (() => Promise.resolve(makeStream())),
+      ...(options.display ? { getDisplayMedia: options.display } : {}),
+    } });
     install("fetch", async (url) => {
       assert.equal(url, "/api/ice");
       return { ok: true, json: async () => ({ iceServers: [{ urls: ["stun:example.test:19302"] }], iceTransportPolicy: "all" }) };
@@ -1282,7 +1305,7 @@ test("濾鏡中關閉攝影機時鏡頭與 canvas 軌一起停用；靜音不影
     assert.equal(filtered.enabled, false, "觀眾看到黑畫面，與沒開濾鏡時相同");
     assert.equal(elements.get("toggle-camera").textContent, "開啟攝影機");
     const media = outgoing.filter((item) => item.event === "broadcast:media");
-    assert.deepEqual({ ...media.at(-1).payload }, { stream_id: "stream-one", camera_enabled: false, mic_enabled: true });
+    assert.deepEqual({ ...media.at(-1).payload }, { stream_id: "stream-one", camera_enabled: false, mic_enabled: true, screen_sharing: false });
     elements.get("toggle-mic").click();
     await settle();
     assert.equal(micTrack.enabled, false);
@@ -1447,7 +1470,7 @@ test("背景音樂：麥克風靜音時只關原始麥克風，音樂照常送�
     assert.equal(audioSender(connections[0]).track, graph.track);
     assert.equal(elements.get("toggle-mic").textContent, "取消靜音");
     const media = outgoing.filter((item) => item.event === "broadcast:media");
-    assert.deepEqual({ ...media.at(-1).payload }, { stream_id: "stream-one", camera_enabled: true, mic_enabled: false });
+    assert.deepEqual({ ...media.at(-1).payload }, { stream_id: "stream-one", camera_enabled: true, mic_enabled: false, screen_sharing: false });
 
     elements.get("music-volume").type("20");
     elements.get("mic-volume").type("75");
@@ -1614,4 +1637,458 @@ test("主播預覽的彈幕開關：關閉立即清除並忽略新彈幕，偏�
       assert.equal(toggle.textContent, "彈幕：關");
     });
   }
+});
+
+// ===== 螢幕分享 =====
+const SCREEN_OPTIONS = {
+  video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
+  audio: false, selfBrowserSurface: "exclude", systemAudio: "exclude",
+};
+
+// 假的螢幕擷取：一條 1920×1080 影像軌，可選一條分頁聲音軌。
+function makeDisplayStream({ audio = false, width = 1920, height = 1080 } = {}) {
+  const video = Object.assign(makeTrack("video", "screen"), { getSettings: () => ({ width, height, frameRate: 30 }) });
+  const tracks = [video, ...(audio ? [makeTrack("audio", "tab-audio")] : [])];
+  return {
+    getTracks: () => tracks,
+    getVideoTracks: () => tracks.filter((track) => track.kind === "video"),
+    getAudioTracks: () => tracks.filter((track) => track.kind === "audio"),
+  };
+}
+
+// 依序回傳指定結果的 getDisplayMedia；Error 代表瀏覽器拒絕，其餘直接 resolve（可傳 promise）。
+function displayMedia(...results) {
+  const calls = [];
+  const display = (options) => {
+    calls.push(options);
+    const next = results.shift();
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+  };
+  return { calls, display };
+}
+
+const lastMedia = (outgoing) => ({ ...outgoing.filter((item) => item.event === "broadcast:media").at(-1)?.payload });
+const screenPreview = (elements) => {
+  const preview = elements.get("screen-video");
+  preview.videoWidth = 1920;
+  preview.videoHeight = 1080;
+  return preview;
+};
+
+test("螢幕分享按鈕只在直播中啟用；不支援的瀏覽器（例如手機）停用並說明原因，濾鏡照常", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    assert.equal(elements.get("toggle-screen").disabled, true);
+    assert.equal(elements.get("screen-note").textContent,
+      "這個瀏覽器不支援螢幕分享（手機瀏覽器目前無法分享螢幕），請改用電腦版 Chrome 或 Edge。");
+    assert.equal(elements.get("screen-pip").disabled, true);
+    assert.equal(elements.get("screen-audio").disabled, true);
+    assert.equal(filterButton(elements, "grayscale").disabled, false, "濾鏡不受影響");
+  });
+  const second = hdStream();
+  const { display } = displayMedia(makeDisplayStream());
+  await withPage("broadcast", { capture: async () => second, display, audio: true }, async (context) => {
+    const { elements } = context;
+    const toggle = elements.get("toggle-screen");
+    assert.equal(toggle.disabled, true, "開播前停用");
+    assert.equal(toggle.textContent, "分享螢幕");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(elements.get("screen-pip").checked, true, "鏡頭小視窗預設開啟");
+    assert.equal(elements.get("screen-audio").checked, false, "分頁聲音預設不勾");
+    assert.equal(elements.get("screen-pip").disabled, false);
+    assert.equal(elements.get("screen-audio").disabled, false);
+    await startWithViewers(context, second, ["viewer-one"]);
+    assert.equal(toggle.disabled, false);
+    assert.match(elements.get("screen-note").textContent, /^直播中可隨時分享螢幕或切回鏡頭/);
+  });
+});
+
+test("分享螢幕（關閉小視窗）：每位觀眾以 replaceTrack 換成螢幕軌並優先清晰度，不重新連線；切回鏡頭恢復低延遲設定", async () => {
+  const stream = hdStream();
+  const display = makeDisplayStream();
+  const { calls, display: getDisplayMedia } = displayMedia(display);
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, socket, connections, outgoing } = context;
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    const offers = countEvents(outgoing, "webrtc:offer");
+    const connectCount = socket.connectCount;
+    for (const connection of connections) assert.equal(videoSender(connection).applied.at(-1).degradationPreference, "maintain-framerate");
+    elements.get("screen-pip").checked = false;
+    elements.get("screen-pip").fire("change");
+    const toggle = elements.get("toggle-screen");
+    toggle.click();
+    assert.deepEqual(calls, [SCREEN_OPTIONS], "點擊當下就呼叫 getDisplayMedia，上限 1080p");
+    assert.equal(toggle.disabled, true, "選擇畫面時停用");
+    assert.equal(toggle.textContent, "選擇分享畫面中…");
+    await settle();
+
+    const [screenTrack] = display.getVideoTracks();
+    assert.equal(screenTrack.contentHint, "detail", "螢幕優先清晰");
+    for (const connection of connections) {
+      assert.deepEqual(videoSender(connection).replaced, [screenTrack]);
+      assert.equal(audioSender(connection).replaced.length, 0, "聲音不動");
+      assert.equal(videoSender(connection).applied.at(-1).degradationPreference, "maintain-resolution");
+      assert.equal(videoSender(connection).applied.at(-1).encodings[0].maxBitrate, 2_500_000, "位元率上限保留");
+    }
+    assert.equal(connections.length, 2, "沒有建立新的 RTCPeerConnection");
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers, "沒有重新送 offer");
+    assert.equal(countEvents(outgoing, "broadcast:start"), 1);
+    assert.equal(socket.connectCount, connectCount, "signaling 沒有重新連線");
+    assert.equal(elements.get("screen-video").srcObject, display);
+    assert.equal(elements.get("screen-video").hidden, false, "預覽顯示螢幕");
+    assert.equal(elements.get("filter-canvas").hidden, true);
+    assert.equal(toggle.textContent, "切回鏡頭");
+    assert.equal(toggle.attributes.get("aria-pressed"), "true");
+    assert.deepEqual(lastMedia(outgoing), { stream_id: "stream-one", camera_enabled: true, mic_enabled: true, screen_sharing: true });
+    assert.equal(elements.get("broadcast-quality").textContent,
+      "擷取：1280×720・30 fps・回音消除 開・降噪 開；螢幕分享（輸出 1920×1080，優先清晰度）；每位觀眾影像上限 2.50 Mbps");
+    assert.ok(elements.get("filter-bar").children.every((button) => button.disabled), "分享中濾鏡停用");
+    assert.ok(stream.getTracks().every((track) => track.stopCount === 0 && track.enabled), "鏡頭與麥克風照常");
+
+    toggle.click();
+    await settle();
+    const cameraTrack = stream.getVideoTracks()[0];
+    for (const connection of connections) {
+      assert.deepEqual(videoSender(connection).replaced, [screenTrack, cameraTrack]);
+      assert.equal(videoSender(connection).applied.at(-1).degradationPreference, "maintain-framerate", "恢復低延遲設定");
+    }
+    assert.equal(screenTrack.stopCount, 1, "螢幕擷取已停止");
+    assert.equal(screenTrack.onended, null);
+    assert.equal(elements.get("screen-video").srcObject, null);
+    assert.equal(elements.get("screen-video").hidden, true);
+    assert.equal(toggle.textContent, "分享螢幕");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(lastMedia(outgoing).screen_sharing, false);
+    assert.doesNotMatch(elements.get("broadcast-quality").textContent, /螢幕分享/);
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers);
+    assert.ok(elements.get("filter-bar").children.every((button) => !button.disabled), "切回後濾鏡可用");
+  });
+});
+
+test("分享螢幕預設疊上圓形鏡頭小視窗：送出 canvas 合成軌；分享中可即時開關小視窗，新觀眾直接拿到目前畫面", async () => {
+  const stream = hdStream();
+  const display = makeDisplayStream();
+  const { display: getDisplayMedia } = displayMedia(display);
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, socket, connections, outgoing, timers } = context;
+    const preview = screenPreview(elements);
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    const offers = countEvents(outgoing, "webrtc:offer");
+    elements.get("toggle-screen").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    assert.equal(canvas.captures.length, 1);
+    const composite = canvas.captures[0].track;
+    assert.equal(composite.contentHint, "detail");
+    assert.deepEqual([canvas.width, canvas.height], [1920, 1080]);
+    assert.equal(canvas.context.draws.at(-1).source, preview, "主畫面是螢幕");
+    assert.equal(canvas.context.draws.at(-1).filter, "none");
+    const overlay = canvas.context.overlays.at(-1);
+    assert.equal(overlay.source, elements.get("local-video"), "小視窗是鏡頭");
+    assert.equal(overlay.clipped, true, "裁成圓形");
+    assert.deepEqual(overlay.args, [280, 0, 720, 720, 1601, 761, 281, 281], "右下角");
+    for (const connection of connections) {
+      assert.deepEqual(videoSender(connection).replaced, [composite]);
+      assert.equal(videoSender(connection).applied.at(-1).degradationPreference, "maintain-resolution");
+    }
+    assert.equal(canvas.hidden, false, "預覽顯示合成後的畫面");
+    assert.equal(frameTimers(timers).length, 1);
+    assert.match(elements.get("broadcast-quality").textContent, /；螢幕分享（輸出 1920×1080，優先清晰度，含鏡頭小視窗）；/);
+
+    const [screenTrack] = display.getVideoTracks();
+    const pip = elements.get("screen-pip");
+    pip.checked = false;
+    pip.fire("change");
+    await settle();
+    for (const connection of connections) assert.deepEqual(videoSender(connection).replaced, [composite, screenTrack]);
+    assert.equal(composite.stopCount, 1, "canvas 軌已停止");
+    assert.equal(frameTimers(timers).length, 0);
+    assert.equal(canvas.hidden, true);
+    assert.doesNotMatch(elements.get("broadcast-quality").textContent, /含鏡頭小視窗/);
+
+    pip.checked = true;
+    pip.fire("change");
+    await settle();
+    assert.equal(canvas.captures.length, 2, "重新開啟小視窗時建立新的 canvas 軌");
+    for (const connection of connections) assert.equal(videoSender(connection).track, canvas.captures[1].track);
+    assert.ok(connections.every((connection) => connection.closeCount === 0), "開關小視窗都不斷線");
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers);
+    assert.equal(screenTrack.stopCount, 0, "螢幕擷取持續");
+
+    socket.server("viewer:joined", { viewer_id: "viewer-three", stream_id: "stream-one", connection_id: "viewer-three-connection" });
+    await settle();
+    const joined = connections[2];
+    assert.equal(joined.tracks.find((item) => item.track.kind === "video").track, canvas.captures[1].track, "新觀眾直接看到螢幕");
+    assert.equal(videoSender(joined).applied.at(-1).degradationPreference, "maintain-resolution");
+  });
+});
+
+test("先選濾鏡再分享螢幕：濾鏡暫停但保留選取、螢幕不套濾鏡且沿用同一條 canvas 軌；切回鏡頭恢復原本的濾鏡", async () => {
+  const stream = hdStream();
+  const display = makeDisplayStream();
+  const { display: getDisplayMedia } = displayMedia(display);
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, connections, timers } = context;
+    const preview = screenPreview(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    const filtered = canvas.captures[0].track;
+
+    elements.get("toggle-screen").click();
+    await settle();
+    nextFrame(timers);
+    assert.equal(canvas.captures.length, 1, "沿用同一條 canvas 軌");
+    assert.deepEqual(videoSender(connections[0]).replaced, [filtered], "不需要再 replaceTrack");
+    assert.equal(canvas.context.draws.at(-1).source, preview);
+    assert.equal(canvas.context.draws.at(-1).filter, "none", "螢幕畫面不套濾鏡");
+    assert.equal(filtered.contentHint, "detail");
+    assert.equal(videoSender(connections[0]).applied.at(-1).degradationPreference, "maintain-resolution");
+    assert.ok(elements.get("filter-bar").children.every((button) => button.disabled));
+    assert.deepEqual(pressedFilters(elements), ["grayscale"], "保留原本的選取");
+    assert.equal(elements.get("filter-note").hidden, false);
+    assert.equal(elements.get("filter-note").textContent, "分享螢幕時濾鏡暫停；切回鏡頭後恢復「黑白」。");
+    filterButton(elements, "vintage").click();
+    assert.deepEqual(pressedFilters(elements), ["grayscale"], "停用中點擊無效");
+
+    elements.get("toggle-screen").click();
+    await settle();
+    nextFrame(timers);
+    const overlays = canvas.context.overlays.length;
+    nextFrame(timers);
+    assert.equal(canvas.context.overlays.length, overlays, "切回後不再畫小視窗");
+    assert.equal(canvas.context.draws.at(-1).source, elements.get("local-video"));
+    assert.equal(canvas.context.draws.at(-1).filter, "grayscale(1)", "恢復黑白");
+    assert.deepEqual([canvas.width, canvas.height], [1280, 720]);
+    assert.equal(videoSender(connections[0]).track, filtered);
+    assert.equal(filtered.contentHint, "motion");
+    assert.equal(videoSender(connections[0]).applied.at(-1).degradationPreference, "maintain-framerate");
+    assert.equal(elements.get("filter-note").hidden, true);
+    assert.ok(elements.get("filter-bar").children.every((button) => !button.disabled));
+    assert.match(elements.get("broadcast-quality").textContent, /；濾鏡 黑白（輸出 1280×720）；/);
+    assert.ok(display.getTracks().every((track) => track.stopCount === 1));
+    assert.equal(connections[0].closeCount, 0);
+  });
+});
+
+test("主播按瀏覽器的「停止共用」時自動切回鏡頭，直播與觀眾連線不中斷，之後可以再分享", async () => {
+  const stream = hdStream();
+  const first = makeDisplayStream();
+  const { calls, display: getDisplayMedia } = displayMedia(first, makeDisplayStream());
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, connections, outgoing, timers } = context;
+    screenPreview(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    elements.get("toggle-screen").click();
+    await settle();
+    const [screenTrack] = first.getVideoTracks();
+    // 瀏覽器停止擷取時觸發 ended。
+    screenTrack.onended();
+    await settle();
+    const cameraTrack = stream.getVideoTracks()[0];
+    assert.equal(videoSender(connections[0]).track, cameraTrack, "自動切回鏡頭");
+    assert.equal(countEvents(outgoing, "broadcast:stop"), 0, "沒有結束直播");
+    assert.ok(stream.getTracks().every((track) => track.stopCount === 0), "鏡頭與麥克風照常");
+    assert.equal(elements.get("stop-broadcast").disabled, false);
+    assert.equal(elements.get("toggle-camera").disabled, false);
+    assert.equal(connections[0].closeCount, 0);
+    assert.equal(frameTimers(timers).length, 0, "合成計時器已停止");
+    assert.equal(elements.get("screen-note").textContent, "你已在瀏覽器停止共用，已切回鏡頭；直播持續中。");
+    assert.equal(lastMedia(outgoing).screen_sharing, false);
+    assert.equal(elements.get("toggle-screen").textContent, "分享螢幕");
+
+    elements.get("toggle-screen").click();
+    await settle();
+    assert.equal(calls.length, 2);
+    assert.equal(lastMedia(outgoing).screen_sharing, true);
+    assert.match(elements.get("screen-note").textContent, /^分享中/, "舊提示已清除");
+  });
+});
+
+test("勾選一併分享分頁聲音：與麥克風、背景音樂混音送出；麥克風靜音時照常；切回鏡頭後中斷，沒有聲音時說明", async () => {
+  const stream = hdStream();
+  const withAudio = makeDisplayStream({ audio: true });
+  const { calls, display: getDisplayMedia } = displayMedia(withAudio, makeDisplayStream());
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia, audio: true }, async (context) => {
+    const { elements, connections, outgoing, audio } = context;
+    chooseMusic(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    assert.equal(audio.contexts.length, 0);
+    elements.get("screen-audio").checked = true;
+    elements.get("toggle-screen").click();
+    assert.equal(calls[0].audio, true, "勾選後才要求分頁聲音");
+    await settle();
+
+    const [mixContext] = audio.contexts;
+    const graph = mixerGraph(mixContext);
+    const tabSource = mixContext.nodes.find((node) => node.kind === "microphone" && node.stream === withAudio);
+    const tabGain = mixContext.nodes.filter((node) => node.kind === "gain")[3];
+    assert.deepEqual(tabSource.outputs, [tabGain]);
+    assert.deepEqual(tabGain.outputs, [graph.destination], "分頁聲音進混音軌");
+    assert.deepEqual(graph.monitorGain.outputs, [mixContext.destination], "不進本機監聽");
+    assert.deepEqual(audioSender(connections[0]).replaced, [graph.track]);
+    assert.ok(mixContext.resumeCount >= 1, "恢復被暫停的 AudioContext");
+    assert.equal(elements.get("screen-note").textContent, "分享中：分頁聲音已和麥克風、背景音樂一起混音送出。");
+    assert.equal(elements.get("screen-audio").disabled, true, "分享中鎖定");
+
+    await Promise.all(elements.get("music-toggle").click());
+    await settle();
+    assert.equal(audio.elements[0].paused, false, "背景音樂同時播放");
+    assert.equal(audio.contexts.length, 1, "同一個混音器");
+    const micTrack = stream.getAudioTracks()[0];
+    elements.get("toggle-mic").click();
+    await settle();
+    assert.equal(micTrack.enabled, false);
+    assert.equal(graph.track.enabled, true, "混音軌保持啟用");
+    assert.equal(tabSource.disconnected, false, "分頁聲音照常");
+    assert.deepEqual(lastMedia(outgoing), { stream_id: "stream-one", camera_enabled: true, mic_enabled: false, screen_sharing: true });
+
+    elements.get("toggle-screen").click();
+    await settle();
+    assert.equal(tabSource.disconnected, true, "切回鏡頭後中斷分頁聲音");
+    assert.equal(audioSender(connections[0]).track, graph.track, "混音器保留到停播");
+    assert.equal(audio.elements[0].paused, false, "背景音樂不受影響");
+    assert.ok(withAudio.getTracks().every((track) => track.stopCount === 1));
+
+    elements.get("toggle-screen").click();
+    await settle();
+    assert.equal(calls[1].audio, true);
+    assert.equal(elements.get("screen-note").textContent,
+      "這次分享沒有聲音：只有分享 Chrome／Edge 分頁，並在選擇視窗開啟分頁音訊時，才能一併分享聲音。");
+    assert.equal(connections[0].closeCount, 0);
+  });
+});
+
+test("在選擇視窗按取消時維持鏡頭並說明；其他擷取錯誤顯示原因", async () => {
+  const stream = hdStream();
+  const cancelled = Object.assign(new Error("test-only cancelled"), { name: "NotAllowedError" });
+  const busy = Object.assign(new Error("test-only busy"), { name: "NotReadableError" });
+  const { calls, display: getDisplayMedia } = displayMedia(cancelled, busy);
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, connections, outgoing } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    const toggle = elements.get("toggle-screen");
+    toggle.click();
+    await settle();
+    assert.equal(calls.length, 1);
+    assert.equal(videoSender(connections[0]).replaced.length, 0, "畫面維持鏡頭");
+    assert.equal(elements.get("screen-note").textContent, "已取消分享螢幕（或系統未允許瀏覽器錄製螢幕），畫面維持鏡頭。");
+    assert.equal(elements.get("effects-error").textContent, "", "取消不算錯誤");
+    assert.equal(toggle.disabled, false);
+    assert.equal(toggle.textContent, "分享螢幕");
+    assert.equal(countEvents(outgoing, "broadcast:media"), 0);
+    assert.ok(elements.get("filter-bar").children.every((button) => !button.disabled));
+
+    toggle.click();
+    await settle();
+    assert.equal(elements.get("effects-error").textContent, "無法擷取螢幕畫面，請關閉其他正在錄影或分享螢幕的軟體後再試。");
+    assert.equal(videoSender(connections[0]).replaced.length, 0);
+    assert.equal(connections[0].closeCount, 0);
+  });
+});
+
+test("分享中關閉攝影機只隱藏小視窗、螢幕照常送出；停播釋放螢幕擷取，下次開播從鏡頭開始", async () => {
+  const stream = hdStream();
+  const display = makeDisplayStream();
+  const { display: getDisplayMedia } = displayMedia(display);
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, socket, connections, outgoing, timers } = context;
+    screenPreview(elements);
+    await startWithViewers(context, stream, ["viewer-one"]);
+    elements.get("toggle-screen").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    const composite = canvas.captures[0].track;
+    const cameraTrack = stream.getVideoTracks()[0];
+
+    elements.get("toggle-camera").click();
+    await settle();
+    assert.equal(cameraTrack.enabled, false);
+    assert.equal(composite.enabled, true, "螢幕照常送出");
+    const overlays = canvas.context.overlays.length;
+    const draws = canvas.context.draws.length;
+    nextFrame(timers);
+    assert.equal(canvas.context.draws.length, draws + 1, "螢幕持續繪製");
+    assert.equal(canvas.context.overlays.length, overlays, "小視窗隱藏");
+    assert.deepEqual(lastMedia(outgoing), { stream_id: "stream-one", camera_enabled: false, mic_enabled: true, screen_sharing: true });
+    elements.get("toggle-camera").click();
+    await settle();
+    nextFrame(timers);
+    assert.equal(canvas.context.overlays.length, overlays + 1, "開回攝影機後小視窗恢復");
+
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.ok(display.getTracks().every((track) => track.stopCount === 1 && track.onended === null), "螢幕擷取已停止");
+    assert.ok(stream.getTracks().every((track) => track.stopCount === 1));
+    assert.equal(composite.stopCount, 1);
+    assert.equal(timers.size, 0, "沒有殘留的計時器");
+    assert.equal(elements.get("screen-video").srcObject, null);
+    assert.equal(elements.get("screen-video").hidden, true);
+    assert.equal(elements.get("toggle-screen").disabled, true);
+    assert.equal(elements.get("toggle-screen").textContent, "分享螢幕");
+    assert.equal(elements.get("screen-pip").checked, true, "勾選保留");
+    assert.equal(countEvents(outgoing, "broadcast:stop"), 1);
+
+    await startHost(context, stream);
+    socket.server("viewer:joined", { viewer_id: "viewer-new", stream_id: "stream-one", connection_id: "viewer-new-connection" });
+    await settle();
+    const joined = connections.at(-1);
+    assert.equal(joined.tracks.find((item) => item.track.kind === "video").track, cameraTrack, "新的一場從鏡頭開始");
+    assert.equal(videoSender(joined).applied.at(-1).degradationPreference, "maintain-framerate");
+    assert.equal(elements.get("toggle-screen").attributes.get("aria-pressed"), "false");
+  });
+});
+
+test("選擇畫面期間停播或斷線時，遲到的螢幕擷取直接停止，不會送給觀眾", async () => {
+  const stream = hdStream();
+  for (const end of ["stop", "disconnect"]) {
+    const display = makeDisplayStream({ audio: true });
+    const picker = deferred();
+    const { display: getDisplayMedia } = displayMedia(picker.promise);
+    await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+      const { elements, socket, connections, outgoing } = context;
+      await startWithViewers(context, stream, ["viewer-one"]);
+      elements.get("toggle-screen").click();
+      await settle();
+      if (end === "stop") elements.get("stop-broadcast").click();
+      else socket.disconnect();
+      await settle();
+      picker.resolve(display);
+      await settle();
+      assert.ok(display.getTracks().every((track) => track.stopCount === 1), end);
+      assert.equal(elements.get("screen-video").srcObject, null);
+      assert.equal(videoSender(connections[0]).replaced.length, 0);
+      assert.ok(!outgoing.some((item) => item.event === "broadcast:media" && item.payload.screen_sharing), "沒有回報分享");
+      assert.equal(elements.get("toggle-screen").textContent, "分享螢幕");
+      assert.equal(elements.get("toggle-screen").disabled, true);
+    });
+  }
+});
+
+test("觀眾頁依 stream:state 顯示「螢幕分享中」標籤，切換時不重新建立影音連線", async () => {
+  await withPage("watch", { state: liveState() }, async ({ elements, socket, connections, outgoing }) => {
+    const badge = elements.get("screen-badge");
+    assert.equal(badge.hidden, true);
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+    assert.equal(connections.length, 1);
+    socket.server("stream:state", { ...liveState(), screen_sharing: true });
+    assert.equal(badge.hidden, false);
+    assert.equal(connections[0].closeCount, 0, "同一場只更新標籤");
+    assert.equal(countEvents(outgoing, "viewer:retry"), 0);
+    assert.equal(elements.get("media-state").textContent, "攝影機：開啟｜麥克風：開啟");
+    socket.server("stream:state", { ...liveState(), screen_sharing: false });
+    assert.equal(badge.hidden, true);
+    socket.server("stream:state", { ...liveState(), screen_sharing: true });
+    socket.server("stream:state", waitingState);
+    assert.equal(badge.hidden, true, "停播時隱藏");
+    socket.server("stream:state", { ...liveState("host", "stream-two"), screen_sharing: true });
+    assert.equal(badge.hidden, false);
+    socket.disconnect();
+    assert.equal(badge.hidden, true, "斷線時隱藏");
+  });
 });

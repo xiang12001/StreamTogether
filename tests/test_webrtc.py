@@ -103,7 +103,7 @@ class WebRTCTests(unittest.TestCase):
         waiting = self.received(host, "stream:state")[0]
         self.assertEqual(waiting, {
             "live": False, "broadcaster_id": None, "stream_id": None, "title": "",
-            "camera_enabled": False, "mic_enabled": False,
+            "camera_enabled": False, "mic_enabled": False, "screen_sharing": False,
         })
         state = self.start(host)
         result = self.send(other, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})
@@ -278,6 +278,59 @@ class WebRTCTests(unittest.TestCase):
         for invalid in (None, [], {}, {"camera_enabled": 1, "mic_enabled": True}):
             self.assertFalse(self.send(host, "broadcast:media", invalid)["ok"])
             self.assertFalse(self.send(viewers[0], "broadcast:start", invalid)["ok"])
+
+    # ===== 螢幕分享狀態 =====
+    def media(self, state, **flags):
+        return {"stream_id": state["stream_id"], "camera_enabled": True, "mic_enabled": True, **flags}
+
+    def test_screen_sharing_flag_reaches_viewers_without_new_pairing(self):
+        host, state, viewers, pairs = self.paired(2)
+        self.assertFalse(state["screen_sharing"], "每一場都從鏡頭開始")
+        for viewer in viewers:
+            self.received(viewer)
+        self.assertTrue(self.send(host, "broadcast:media", self.media(state, screen_sharing=True))["ok"])
+        for viewer in viewers:
+            events = self.events(viewer)
+            self.assertEqual([event["name"] for event in events], ["stream:state"], "只更新狀態，不重新配對")
+            updated = events[0]["args"][0]
+            self.assertTrue(updated["screen_sharing"])
+            self.assertEqual(updated["stream_id"], state["stream_id"], "同一場，觀眾頁不會重新連線")
+        self.assertTrue(self.app.extensions["webrtc_room"].state()["screen_sharing"])
+        # 晚進來的觀眾一連線就知道正在分享螢幕。
+        late = self.connect()
+        self.assertTrue(self.received(late, "stream:state")[0]["screen_sharing"])
+
+        # 沒給視為 False（舊版主播頁只送攝影機與麥克風）。
+        self.assertTrue(self.send(host, "broadcast:media", self.media(state))["ok"])
+        self.assertFalse(self.received(viewers[0], "stream:state")[-1]["screen_sharing"])
+
+    def test_invalid_screen_sharing_flag_is_rejected_and_only_host_can_set_it(self):
+        host, state, viewers, pairs = self.paired()
+        room = self.app.extensions["webrtc_room"]
+        self.received(viewers[0])
+        for invalid in ("yes", 1, 0, None, [], {}):
+            with self.subTest(screen_sharing=invalid):
+                result = self.send(host, "broadcast:media", self.media(state, screen_sharing=invalid))
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error"], "螢幕分享狀態格式不正確。")
+        self.assertFalse(room.screen_sharing)
+        self.assertEqual(self.received(viewers[0], "stream:state"), [], "格式錯誤時不廣播")
+        self.assertFalse(self.send(viewers[0], "broadcast:media", self.media(state, screen_sharing=True))["ok"])
+        self.assertFalse(room.screen_sharing, "觀眾不能設定")
+
+    def test_screen_sharing_resets_on_stop_restart_and_host_disconnect(self):
+        host, state, viewers, pairs = self.paired()
+        room = self.app.extensions["webrtc_room"]
+        self.assertTrue(self.send(host, "broadcast:media", self.media(state, screen_sharing=True))["ok"])
+        self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
+        self.assertFalse(room.screen_sharing)
+        self.assertFalse(self.received(viewers[0], "stream:state")[-1]["screen_sharing"])
+        restarted = self.start(host)
+        self.assertFalse(restarted["screen_sharing"], "重新開播從鏡頭開始")
+        self.assertTrue(self.send(host, "broadcast:media", self.media(restarted, screen_sharing=True))["ok"])
+        host.disconnect(namespace=NS)
+        self.assertFalse(room.screen_sharing, "主播斷線時重設")
+        self.assertFalse(room.state()["live"])
 
     def test_simultaneous_start_allows_only_one_broadcaster(self):
         clients = [self.connect(authenticated=True), self.connect(authenticated=True)]
