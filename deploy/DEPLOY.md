@@ -678,7 +678,7 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
 
 ### 15.3 本次驗證範圍
 
-- 只在 Windows 用暫存 SQLite 和 MySQL 替身測試（見 README 第 7 節）。沒有對 L12、正式 MySQL 或本機 `instance/` 資料庫執行遷移或回復。
+- 自動測試只在 Windows 用暫存 SQLite 和 MySQL 替身執行（見 README 第 7 節）。本機 `instance/` 的 SQLite 已在使用者授權後備份並執行 check → apply → check（結果見 README 第 7 節），沒有執行回復。沒有對 L12 或正式 MySQL 做任何操作。
 - 在真實 MySQL 8 引擎上，以下項目尚未實測：
   - `DATE` 欄位以 `'YYYY-MM-DD'` 字串參數寫入與查詢
   - 同時領取時唯一鍵回 1062、交易回滾的行為

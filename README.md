@@ -1,6 +1,6 @@
 # StreamTogether
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收；每日免費領點與斗內留言語音（`feature/points-superchat`）已通過自動測試，**尚未人工驗收**。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收；每日免費領點與斗內留言語音（`feature/points-superchat`）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態
 
@@ -25,7 +25,7 @@
 | 訪客唯讀聊天室、彈幕、觀看人數、直播標題、聊天限流（`feature/danmaku`） | 自動測試通過；不改資料庫結構。使用者回報本機通過（2026/11/11）：直播標題、觀看人數、訪客唯讀聊天室、彈幕（含開關）、聊天限流、停播清除。手機寬度、同時 30 則上限、減少動態效果、跨網路**尚未人工驗收** |
 | 主播濾鏡、背景音樂、預覽彈幕開關（`feature/studio-effects`） | 自動測試通過；只改前端，不改後端與資料庫。使用者回報本機通過（2026/11/11）：濾鏡切換不斷線、濾鏡中表情／禮物／彈幕仍在上層、背景分頁 30 秒畫面持續、音樂混音與靜音、停播重設。延遲比較、不支援時退回、本機監聽、手機寬度、跨網路**尚未人工驗收**；第 5 節第 13 步其餘小步（主播預覽彈幕開關、濾鏡中關鏡頭、直播中換曲、新觀眾一進來就是濾鏡畫面）未在本次回報中，不推定通過 |
 | 主播螢幕分享（`feature/screen-share`） | 自動測試通過；後端只在 `stream:state` 多一個 `screen_sharing` 欄位，不改資料庫。使用者回報本機通過（2026/11/11）：分享分頁時觀眾看得到且小字清楚、鏡頭小視窗與「螢幕分享中」標籤正常、按瀏覽器「停止共用」自動切回鏡頭且直播持續、分頁聲音混音正常、停播後重新開播回到鏡頭。第 5 節第 14 步其餘小步、手機、Firefox／Safari、跨網路**尚未人工驗收** |
-| 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位。第 5 節第 15 步**全部尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
+| 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位；本機 SQLite 已備份並遷移。使用者回報本機通過（2026/11/11）：領點加 500 後顯示「明天再來」、留言送禮的大卡片與語音、聊天室顯示留言、未點擊頁面時提示啟用語音、XSS 留言只顯示原文。第 5 節第 15 步其餘小步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
 
 `/health` 只代表程式可回應，不能代表資料庫、影音或 TURN 已通過驗收。組員分工：林鼎翔負責前端與影音介面，吳建鄅負責後端／帳號／資料庫，葉典其負責部署與環境。協作方式請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 與 [CLAUDE.md](CLAUDE.md)。
 
@@ -403,8 +403,20 @@ node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_c
   - `test_chat_client.mjs`（1 項）：禮物行另起一行顯示留言（textContent），非字串或空白留言略過。
   - `test_media_pages.mjs`（5 項）：領點按鈕各狀態、送出只帶事件、成功後「明天再來」並排程午夜重新同步；已領與另一分頁先領；留言隨禮物送出、超過 50 字停用、成功清空與失敗保留；觀眾頁語音、被擋提示、點一下解除、開關偏好；主播大卡片、排隊、停留時間、語音與停播清除。測試用的假頁面加入新的 DOM id 與 `speech.js`。
 - `pip check` 通過。以暫存 SQLite（放在 Claude 的暫存資料夾，不用 `instance/`）與測試用 SECRET_KEY 實際啟動網站：`/health`、`/watch`、`/static/js/speech.js` 等靜態檔回 200，`/watch` 有領點按鈕、留言欄、語音開關與提示；訪客開 `/broadcast` 回 302；`migrate_points_superchat` 檢查為 `ready`，`rollback_points_superchat` 唯讀檢查列出 `will_drop`。
-- **沒有對本機 `instance/` 資料庫、Azure 或正式 MySQL 執行任何遷移或回復。**
-- **尚未人工驗收：**第 5 節第 15 步全部項目（實際聽到語音、瀏覽器擋語音的提示、卡片顯示時間、兩分頁同時領點、手機寬度），以及真實 MySQL 8 引擎（DATE 欄位、唯一鍵、`CHECK`、回復 DDL）、正式環境升級、Safari／Firefox 語音與跨網路。
+- 本機 SQLite 遷移（使用者授權後執行）：先以 `deploy.backup_sqlite` 備份到被 Git 忽略的 `instance/backups/`，再執行 `migrate_points_superchat` 的 check → apply → check，狀態由 `migration_needed` 變為 `ready`。前後帳號 2、訊息 1、送禮紀錄 5 筆不變；領點紀錄 0 筆、有留言的送禮 0 筆。備份與遷移後的 `users`、`auth_sessions`、`messages`、`gift_transactions` 原有欄位逐列摘要相同，新增的 `message` 皆為 NULL，integrity 為 ok、外鍵違規為 0。沒有執行回復；沒有對 Azure 或正式 MySQL 做任何操作。
+- 使用者本機人工驗收（2026/11/11）：
+  - 領點後點數加 500，按鈕顯示「明天再來」（第 2 小步）
+  - 附留言送禮時，主播頁大卡片顯示、語音念出正常；聊天室禮物行顯示留言（第 5 小步）
+  - 送 XSS 字串當留言時只顯示原文（第 7 小步）
+  - 未點擊過的頁面收到禮物時提示「點一下啟用語音」（第 8 小步）
+- **尚未人工驗收：**真實 MySQL 8 引擎（DATE 欄位、唯一鍵、`CHECK`、回復 DDL）、正式環境升級、Safari／Firefox 語音、手機實機與跨網路。
+- 下列小步未在本次回報中，不推定通過：
+  - 第 2 小步的重新整理／重啟網站後仍是「明天再來」、不開播也能領、訪客看不到按鈕
+  - 兩分頁同時領點（第 3 小步）、Console 繞過前端（第 4 小步）
+  - 卡片排隊與各價格的停留時間（第 6 小步）
+  - 51 字停用與只有空白的留言（第 7 小步）
+  - 點一下後開始念出（第 8 小步）
+  - 語音開關與偏好記憶（第 9 小步）、停播清除（第 10 小步）、跨日恢復（第 11 小步）、手機寬度（第 12 小步）
 
 `feature/screen-share` 本機驗證（2026/11/11）：
 
