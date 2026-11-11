@@ -74,6 +74,140 @@ export class GiftLayer {
   }
 }
 
+// ===== 主播頁斗內大卡片 =====
+// 依價格分級：越貴顯示越久、顏色越醒目（對應 media.css 的 superchat-tier-N）。用價格判斷，不寫死禮物代號。
+export const SUPERCHAT_TIERS = [
+  { tier: 4, minPrice: 500, duration: 20000 },
+  { tier: 3, minPrice: 200, duration: 12000 },
+  { tier: 2, minPrice: 50, duration: 8000 },
+  { tier: 1, minPrice: 0, duration: 5000 },
+];
+// 一次只顯示一張，其餘排隊；排隊滿了才丟棄（聊天室仍有紀錄）。
+export const MAX_QUEUED_SUPERCHATS = 20;
+// 與伺服器 database.GIFT_MESSAGE_MAX_LENGTH 一致；以 Unicode code point 計算，同 Python len。
+export const GIFT_MESSAGE_MAX_LENGTH = 50;
+
+export function messageLength(value) {
+  return typeof value === "string" ? Array.from(value.trim()).length : 0;
+}
+
+function superchatLevel(price) {
+  return SUPERCHAT_TIERS.find((level) => price >= level.minPrice) || SUPERCHAT_TIERS.at(-1);
+}
+
+export function superchatTier(price) {
+  return superchatLevel(price).tier;
+}
+
+export function superchatDuration(price) {
+  return superchatLevel(price).duration;
+}
+
+// 只接受形狀正確的事件；留言不是字串或只有空白時視為沒有留言。
+function superchatEvent(data) {
+  const gift = data?.gift;
+  if (typeof data?.sender !== "string" || typeof gift?.name !== "string" || typeof gift?.emoji !== "string"
+    || !Number.isInteger(gift?.price) || gift.price <= 0) return null;
+  const message = typeof data.message === "string" ? data.message.trim() : "";
+  return { sender: data.sender, name: gift.name, emoji: gift.emoji, price: gift.price, message };
+}
+
+export class SuperchatQueue {
+  // stage：放卡片的容器；empty：沒有卡片時的提示；queueNote：「還有 N 則排隊」。
+  constructor({ stage, empty, queueNote }, { queueLimit = MAX_QUEUED_SUPERCHATS } = {}) {
+    this.stage = stage;
+    this.empty = empty;
+    this.queueNote = queueNote;
+    this.queueLimit = queueLimit;
+    this.current = null;
+    this.timer = null;
+    this.queue = [];
+    this.renderQueue();
+  }
+
+  // 回傳 "shown"、"queued" 或 "dropped"，方便測試與除錯。
+  show(data) {
+    const event = superchatEvent(data);
+    if (!event || !this.stage) return "dropped";
+    if (!this.current) {
+      this.display(event);
+      return "shown";
+    }
+    if (this.queue.length >= this.queueLimit) return "dropped";
+    this.queue.push(event);
+    this.renderQueue();
+    return "queued";
+  }
+
+  display(event) {
+    // document／setTimeout 在呼叫當下才取得，配合測試替換的假物件。
+    const doc = globalThis.document;
+    const duration = superchatDuration(event.price);
+    const card = doc.createElement("div");
+    card.className = `superchat superchat-tier-${superchatTier(event.price)}`;
+    const emoji = doc.createElement("span");
+    emoji.className = "superchat-emoji";
+    emoji.textContent = event.emoji;
+    const body = doc.createElement("div");
+    body.className = "superchat-body";
+    const sender = doc.createElement("strong");
+    sender.className = "superchat-sender";
+    sender.textContent = event.sender;
+    const gift = doc.createElement("span");
+    gift.className = "superchat-gift";
+    gift.textContent = `送了 ${event.name}・${formatPoints(event.price)}`;
+    body.append(sender, gift);
+    if (event.message) {
+      // 留言只作為文字節點顯示，絕不交給 HTML parser。
+      const message = doc.createElement("p");
+      message.className = "superchat-message";
+      message.textContent = event.message;
+      body.append(message);
+    }
+    // 進度條長度與顯示時間一致；減少動態效果時由 CSS 關閉動畫，計時器照常移除。
+    const progress = doc.createElement("span");
+    progress.className = "superchat-progress";
+    progress.style.animationDuration = `${duration}ms`;
+    card.append(emoji, body, progress);
+    this.stage.replaceChildren(card);
+    if (this.empty) this.empty.hidden = true;
+    this.current = card;
+    this.timer = globalThis.setTimeout(() => this.next(), duration);
+    this.renderQueue();
+  }
+
+  next() {
+    globalThis.clearTimeout(this.timer);
+    this.timer = null;
+    this.current = null;
+    this.stage.replaceChildren();
+    const following = this.queue.shift();
+    if (following) this.display(following);
+    else {
+      if (this.empty) this.empty.hidden = false;
+      this.renderQueue();
+    }
+  }
+
+  renderQueue() {
+    if (!this.queueNote) return;
+    const waiting = this.queue.length;
+    this.queueNote.hidden = waiting === 0;
+    this.queueNote.textContent = waiting ? `還有 ${waiting} 則排隊` : "";
+  }
+
+  // 停播、換場或斷線時立即清掉卡片、佇列與計時器。
+  clear() {
+    this.queue.length = 0;
+    globalThis.clearTimeout(this.timer);
+    this.timer = null;
+    this.current = null;
+    this.stage?.replaceChildren();
+    if (this.empty) this.empty.hidden = false;
+    this.renderQueue();
+  }
+}
+
 function validEntry(entry) {
   return Number.isInteger(entry?.rank) && typeof entry?.username === "string" && Number.isInteger(entry?.total);
 }

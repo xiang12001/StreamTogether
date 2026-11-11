@@ -1,14 +1,22 @@
-"""虛擬禮物斗內：只使用 Demo 點數，不接真實金流；價格一律以伺服器目錄為準。"""
+"""虛擬禮物斗內與每日領點：只使用 Demo 點數，不接真實金流；價格與點數一律以伺服器為準。"""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from threading import RLock
+import time
 
 from flask import current_app, request
 
 from auth import session_token_hash
-from chat import CHAT_NAMESPACE, CHAT_ROOM
-from database import GiftError, StorageError
+from chat import CHAT_NAMESPACE, CHAT_ROOM, clean_text
+from database import (
+    DAILY_CLAIM_POINTS, GIFT_MESSAGE_MAX_LENGTH, GiftError, PointsClaimError, StorageError,
+)
 from webrtc import WEBRTC_NAMESPACE
+
+
+# 台灣自 1979 年起不實施夏令時間，固定 UTC+8 即可；不依賴 Windows 需另裝 tzdata 的 zoneinfo。
+TAIWAN_TZ = timezone(timedelta(hours=8), "Asia/Taipei")
 
 
 @dataclass(frozen=True)
@@ -44,12 +52,45 @@ def lookup_gift(data):
     return GIFTS.get(code)
 
 
+def gift_message(data):
+    """選填的斗內留言：沒有、None 或只有空白都視為沒有留言（回傳 None）。
+
+    驗證規則與聊天訊息相同（chat.clean_text），上限 50 字；格式錯誤丟 ValueError。
+    """
+    value = data.get("message") if isinstance(data, dict) else None
+    if value is None:
+        return None
+    return clean_text(value, GIFT_MESSAGE_MAX_LENGTH, label="斗內留言", allow_empty=True)
+
+
+def taiwan_today(now=None):
+    """台灣日期 YYYY-MM-DD；now 為 Unix 秒數（測試用），預設為目前時間。"""
+    now = time.time() if now is None else now
+    return datetime.fromtimestamp(now, TAIWAN_TZ).date().isoformat()
+
+
+def seconds_until_taiwan_midnight(now=None):
+    """距離下一個台灣午夜（可再領點）的秒數，至少 1 秒。"""
+    now = time.time() if now is None else now
+    current = datetime.fromtimestamp(now, TAIWAN_TZ)
+    midnight = datetime.combine(current.date() + timedelta(days=1), datetime.min.time(), TAIWAN_TZ)
+    return max(1, int((midnight - current).total_seconds() + 0.999))
+
+
+def daily_status(claimed, now=None):
+    """前端顯示領點按鈕所需的狀態；reset_in 讓頁面在台灣午夜自動重新同步。"""
+    return {
+        "date": taiwan_today(now), "amount": DAILY_CLAIM_POINTS, "claimed": bool(claimed),
+        "reset_in": seconds_until_taiwan_midnight(now),
+    }
+
+
 def _failure(code, message, **extra):
     return {"ok": False, "code": code, "error": message, **extra}
 
 
 def register_gift_handlers(socketio):
-    """在 /webrtc 註冊 gift:sync 與 gift:send；送禮後同時通知影音頁與聊天室。"""
+    """在 /webrtc 註冊 gift:sync、gift:send 與 points:claim；送禮後同時通知影音頁與聊天室。"""
     # 正式環境固定 1 個 worker：把「交易 → 查排行榜 → 廣播」串在一起，
     # 讓廣播順序與資料庫 commit 順序一致，排行榜不會被較舊的結果覆蓋。
     gift_lock = RLock()
@@ -61,23 +102,51 @@ def register_gift_handlers(socketio):
         return current_app.extensions["webrtc_room"]
 
     def sync(data=None):
-        # 訪客也能看排行榜；balance 只回給有效登入，訪客為 None。
+        # 訪客也能看排行榜；balance 與 daily 只回給有效登入，訪客為 None。
         live_room = room()
         with live_room.lock:
             stream_id = live_room.stream_id if live_room.broadcaster_id else None
+        now = time.time()
         try:
-            balance = store().get_points(session_token_hash())
+            status = store().get_points_status(session_token_hash(), taiwan_today(now))
             with gift_lock:
                 leaderboard = store().gift_leaderboard(stream_id)
         except StorageError:
             current_app.logger.error("無法讀取禮物點數或排行榜。")
             return {"ok": False, "error": "暫時無法讀取禮物資料，請稍後再試。"}
-        return {"ok": True, "catalog": catalog(), "balance": balance, "leaderboard": leaderboard}
+        return {
+            "ok": True, "catalog": catalog(), "leaderboard": leaderboard,
+            "balance": status["balance"] if status else None,
+            "daily": daily_status(status["claimed_today"], now) if status else None,
+        }
+
+    def claim(data=None):
+        # 不需要直播中或已加入觀眾；只要有效登入。重複領取由資料庫唯一限制擋下。
+        token_hash = session_token_hash()
+        if token_hash is None:
+            return _failure("AUTH_REQUIRED", "請登入後領取點數。")
+        now = time.time()
+        try:
+            record = store().claim_daily_points(token_hash, claim_date=taiwan_today(now),
+                                                amount=DAILY_CLAIM_POINTS)
+        except PointsClaimError as error:
+            return _failure(error.code, str(error), balance=error.balance, daily=daily_status(True, now))
+        except StorageError:
+            current_app.logger.error("無法完成每日領點交易。")
+            return _failure("STORAGE_ERROR", "點數未能領取，請重新整理後再試。")
+        if record is None:
+            return _failure("AUTH_REQUIRED", "登入已失效，請重新登入後領取點數。")
+        return {"ok": True, "balance": record["balance"], "amount": record["amount"],
+                "daily": daily_status(True, now)}
 
     def send(data=None):
         gift = lookup_gift(data)
         if gift is None:
             return _failure("INVALID_GIFT", "不支援的禮物。")
+        try:
+            message = gift_message(data)
+        except ValueError as error:
+            return _failure("INVALID_MESSAGE", str(error))
         live_room = room()
         with live_room.lock:
             if request.sid not in live_room.viewers:
@@ -92,10 +161,10 @@ def register_gift_handlers(socketio):
             return _failure("AUTH_REQUIRED", "請登入後送禮。")
         with gift_lock:
             try:
-                # 交易內重新驗證登入、條件式扣點並寫入紀錄；點數不足或送給自己會整筆回滾。
+                # 交易內重新驗證登入、條件式扣點並寫入紀錄（含留言）；點數不足或送給自己會整筆回滾。
                 record = store().send_gift(
                     token_hash, gift_code=gift.code, price=gift.price,
-                    stream_id=stream_id, receiver_id=receiver_id,
+                    stream_id=stream_id, receiver_id=receiver_id, message=message,
                 )
             except GiftError as error:
                 return _failure(error.code, str(error), balance=error.balance)
@@ -106,14 +175,14 @@ def register_gift_handlers(socketio):
                 return _failure("AUTH_REQUIRED", "登入已失效，請重新登入後送禮。")
             show = {
                 "id": record["id"], "stream_id": stream_id, "sender": record["username"],
-                "gift": gift.public(), "created_at": record["created_at"],
+                "gift": gift.public(), "message": message, "created_at": record["created_at"],
             }
-            # 主播頁與所有觀眾（含訪客）都會收到；名稱與禮物文字由前端以 textContent 顯示。
+            # 主播頁與所有觀眾（含訪客）都會收到；名稱、禮物與留言由前端以 textContent 顯示。
             socketio.emit("gift:show", show, namespace=WEBRTC_NAMESPACE)
             socketio.emit("chat:gift", {
                 "id": record["id"], "nickname": record["username"], "gift_code": gift.code,
                 "gift_name": gift.name, "emoji": gift.emoji, "price": gift.price,
-                "created_at": record["created_at"],
+                "message": message, "created_at": record["created_at"],
             }, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
             try:
                 leaderboard = store().gift_leaderboard(stream_id)
@@ -126,3 +195,4 @@ def register_gift_handlers(socketio):
 
     socketio.on_event("gift:sync", sync, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("gift:send", send, namespace=WEBRTC_NAMESPACE)
+    socketio.on_event("points:claim", claim, namespace=WEBRTC_NAMESPACE)

@@ -17,7 +17,7 @@
   const conversation = document.querySelector(".conversation");
   const loginPrompt = document.getElementById("chat-login-prompt");
   const messages = new Map();
-  // 禮物行只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
+  // 禮物行（含斗內留言）只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
   const giftLines = new Map();
   const MAX_GIFT_LINES = 50;
   let latestMessageId = 0;
@@ -103,6 +103,13 @@
           `🎁 送了 ${gift.emoji} ${gift.gift_name}（${gift.price} 點）`);
         item.className = "chat-message chat-gift";
         item.dataset.giftId = String(gift.id);
+        if (gift.message) {
+          // 斗內留言另起一行，同樣只作為文字節點顯示。
+          const note = document.createElement("p");
+          note.className = "message-content gift-message";
+          note.textContent = gift.message;
+          item.append(note);
+        }
         fragment.append(item);
       }
     }
@@ -122,8 +129,10 @@
       && typeof gift.gift_name === "string" && typeof gift.emoji === "string"
       && Number.isInteger(gift.price) && typeof gift.created_at === "string";
     if (!valid || giftLines.has(gift.id)) return false;
+    // 留言選填：不是字串或只有空白時當作沒有留言。
+    const message = typeof gift.message === "string" ? gift.message.trim() : "";
     // 歷史紀錄到達前收到的禮物先不決定位置，等歷史載入後接在最新訊息之後。
-    giftLines.set(gift.id, { gift, anchor: historyReady ? latestMessageId : null });
+    giftLines.set(gift.id, { gift: { ...gift, message }, anchor: historyReady ? latestMessageId : null });
     while (giftLines.size > MAX_GIFT_LINES) giftLines.delete(giftLines.keys().next().value);
     return true;
   }

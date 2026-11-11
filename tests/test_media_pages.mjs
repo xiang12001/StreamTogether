@@ -12,6 +12,8 @@ const danmakuSource = await readFile(new URL("../static/js/danmaku.js", import.m
 const danmakuUrl = `data:text/javascript;base64,${Buffer.from(danmakuSource).toString("base64")}`;
 const effectsSource = await readFile(new URL("../static/js/studio-effects.js", import.meta.url), "utf8");
 const effectsUrl = `data:text/javascript;base64,${Buffer.from(effectsSource).toString("base64")}`;
+const speechSource = await readFile(new URL("../static/js/speech.js", import.meta.url), "utf8");
+const speechUrl = `data:text/javascript;base64,${Buffer.from(speechSource).toString("base64")}`;
 let moduleNumber = 0;
 
 function makeTrack(kind, label = kind) {
@@ -187,7 +189,7 @@ async function withPage(page, options, body) {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const elements = new Map();
-  const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty"];
+  const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty", "tts-toggle", "tts-unlock"];
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
     "broadcast-status", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
@@ -195,12 +197,14 @@ async function withPage(page, options, body) {
     "filter-canvas", "filter-bar", "effects-error", "music-file", "music-name", "music-toggle",
     "music-volume", "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note",
     "filter-note", "screen-video", "toggle-screen", "screen-pip", "screen-audio", "screen-note",
+    "superchat-stage", "superchat-empty", "superchat-queue",
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
     "reaction-heart", "reaction-laugh", "reaction-clap", "reaction-wow", "reaction-layer",
     "gift-bar", "gift-balance", "gift-hint", "gift-error", "streamer-heading", "viewer-count",
     "danmaku-layer", "danmaku-toggle", "screen-badge", ...giftIds,
+    "gift-message", "gift-message-count", "daily-claim",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -245,7 +249,9 @@ async function withPage(page, options, body) {
   // 與 template 相同的初始值：滑桿預設音樂 50%、麥克風 100%；鏡頭小視窗預設勾選；標籤與預覽預設隱藏。
   const initialValues = { "music-volume": "50", "mic-volume": "100" };
   const initiallyChecked = new Set(["screen-pip"]);
-  const initiallyHidden = new Set(["screen-video", "filter-note", "screen-badge", "filter-canvas"]);
+  const initiallyHidden = new Set([
+    "screen-video", "filter-note", "screen-badge", "filter-canvas", "tts-unlock", "superchat-queue", "daily-claim",
+  ]);
   for (const id of elementIds) {
     const classes = new Set();
     elements.set(id, {
@@ -376,16 +382,21 @@ async function withPage(page, options, body) {
     // 預設沒有 Web Audio（Node 本來就沒有），只有指定 audio: true 的測試才提供假的 AudioContext／Audio。
     install("AudioContext", options.audio ? audio.AudioContext : undefined);
     install("Audio", options.audio ? audio.Audio : undefined);
+    // 預設沒有語音合成（Node 本來就沒有）；指定 speech 的測試才提供假的 speechSynthesis。
+    install("speechSynthesis", options.speech?.synth);
+    install("SpeechSynthesisUtterance", options.speech?.Utterance);
     const pageSource = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
     assert.ok(pageSource.includes('from "./webrtc-common.js";'), "必須使用實際 common module，不能略過 import");
     assert.ok(pageSource.includes('from "./gifts.js";'), "必須使用實際 gifts module，不能略過 import");
     assert.ok(pageSource.includes('from "./danmaku.js";'), "必須使用實際 danmaku module，不能略過 import");
+    assert.ok(pageSource.includes('from "./speech.js";'), "必須使用實際 speech module，不能略過 import");
     if (page === "broadcast") {
       assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
     }
     const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
       .replace('from "./gifts.js";', `from "${giftsUrl}";`)
       .replace('from "./danmaku.js";', `from "${danmakuUrl}";`)
+      .replace('from "./speech.js";', `from "${speechUrl}";`)
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
@@ -960,6 +971,242 @@ test("主播預覽只顯示送給自己這一場的禮物與排行榜，停播�
     assert.equal(layer.children.length, 0);
     assert.equal(list.children.length, 0);
     assert.equal(elements.get("gift-leaderboard-empty").textContent, "開播後顯示本場排行榜。");
+    assert.equal(timers.size, 0);
+  });
+});
+
+// ===== 每日領點、斗內留言、語音與主播大卡片 =====
+const dailyState = (claimed, extra = {}) => ({ date: "2026-11-11", amount: 500, claimed, reset_in: 3600, ...extra });
+function pointsSync({ balance = 1000, daily = dailyState(false), calls } = {}) {
+  return (payload, ack) => {
+    calls?.push(payload);
+    ack(null, { ok: true, catalog: giftCatalog, balance, leaderboard: emptyBoard(), daily: balance === null ? null : daily });
+  };
+}
+
+class FakeUtterance {
+  constructor(text) { this.text = text; this.lang = ""; this.onend = null; this.onerror = null; }
+}
+
+function fakeSynth() {
+  return {
+    spoken: [], cancelCount: 0,
+    speak(utterance) { this.spoken.push(utterance); },
+    cancel() { this.cancelCount += 1; },
+    getVoices() { return []; },
+    finish() { this.spoken.at(-1).onend?.({}); },
+    fail(error) { this.spoken.at(-1).onerror?.({ error }); },
+  };
+}
+
+const cardParts = (stage) => {
+  const [card] = stage.children;
+  return [card.children[0].textContent, ...card.children[1].children.map((part) => part.textContent)];
+};
+
+test("每日領點：訪客隱藏；可領時只送事件，成功後採用伺服器餘額並停用為「明天再來」，台灣午夜重新同步", async () => {
+  await withPage("watch", { handlers: { "gift:sync": pointsSync({ balance: null }) } }, async ({ elements }) => {
+    assert.equal(elements.get("daily-claim").hidden, true, "訪客看不到領點按鈕");
+  });
+  const acks = [];
+  const syncs = [];
+  let daily = dailyState(false);
+  let balance = 1000;
+  await withPage("watch", {
+    handlers: {
+      "gift:sync": (payload, ack) => pointsSync({ balance, daily, calls: syncs })(payload, ack),
+      "points:claim": (_payload, ack) => acks.push(ack),
+    },
+  }, async ({ elements, outgoing, timers }) => {
+    const claim = elements.get("daily-claim");
+    // 不需要直播中也能領。
+    assert.equal(claim.hidden, false);
+    assert.equal(claim.disabled, false);
+    assert.equal(claim.textContent, "領取今日點數");
+    claim.click();
+    claim.click();
+    const sent = outgoing.filter((item) => item.event === "points:claim");
+    assert.equal(sent.length, 1, "送出中不重複送");
+    assert.deepEqual({ ...sent[0].payload }, {}, "不送點數或日期");
+    assert.equal(claim.textContent, "領取中…");
+    assert.equal(claim.disabled, true);
+    balance = 1500;
+    daily = dailyState(true, { reset_in: 120 });
+    acks[0](null, { ok: true, balance: 1500, amount: 500, daily });
+    await settle();
+    assert.equal(elements.get("gift-balance").textContent, "1,500 點");
+    assert.equal(claim.textContent, "明天再來");
+    assert.equal(claim.disabled, true);
+    const reset = [...timers].find(([, timer]) => timer.delay === 121000);
+    assert.ok(reset, "排程到台灣午夜後 1 秒重新同步");
+    // 過了午夜：伺服器回報今天還沒領，按鈕恢復。
+    daily = dailyState(false);
+    timers.delete(reset[0]);
+    reset[1].callback();
+    await settle();
+    assert.equal(syncs.length, 2);
+    assert.equal(claim.textContent, "領取今日點數");
+    assert.equal(claim.disabled, false);
+  });
+});
+
+test("每日領點：伺服器回報已領時直接停用；另一分頁先領時顯示原因並採用伺服器餘額", async () => {
+  await withPage("watch", { handlers: { "gift:sync": pointsSync({ daily: dailyState(true) }) } }, async ({ elements }) => {
+    const claim = elements.get("daily-claim");
+    assert.equal(claim.hidden, false);
+    assert.equal(claim.disabled, true);
+    assert.equal(claim.textContent, "明天再來");
+  });
+  await withPage("watch", {
+    handlers: {
+      "gift:sync": pointsSync(),
+      "points:claim": (_payload, ack) => ack(null, {
+        ok: false, code: "ALREADY_CLAIMED", error: "今天已經領過點數，明天再來。", balance: 1500, daily: dailyState(true),
+      }),
+    },
+  }, async ({ elements }) => {
+    const claim = elements.get("daily-claim");
+    claim.click();
+    await settle();
+    assert.equal(elements.get("gift-error").textContent, "今天已經領過點數，明天再來。");
+    assert.equal(elements.get("gift-balance").textContent, "1,500 點");
+    assert.equal(claim.textContent, "明天再來");
+    assert.equal(claim.disabled, true);
+  });
+});
+
+test("斗內留言隨禮物送出；超過 50 字停用禮物並提示；成功後清空，失敗時保留", async () => {
+  const acks = [];
+  await withPage("watch", {
+    state: liveState(), handlers: { "gift:sync": giftSync(), "gift:send": (_payload, ack) => acks.push(ack) },
+  }, async ({ elements, outgoing }) => {
+    const input = elements.get("gift-message");
+    const count = elements.get("gift-message-count");
+    const buttons = giftButtons(elements);
+    assert.equal(input.disabled, false);
+    input.type("字".repeat(51));
+    assert.equal(count.textContent, "51 / 50 字");
+    assert.ok(count.classes.has("over-limit"));
+    assert.ok(Object.values(buttons).every((button) => button.disabled));
+    assert.match(elements.get("gift-error").textContent, /最多 50 字/);
+    assert.match(elements.get("gift-hint").textContent, /最多 50 字/);
+    input.type("  加油😀  ");
+    assert.equal(count.textContent, "3 / 50 字");
+    assert.ok(!count.classes.has("over-limit"));
+    assert.equal(elements.get("gift-error").textContent, "");
+    buttons.rose.click();
+    const sent = () => outgoing.filter((item) => item.event === "gift:send");
+    assert.deepEqual({ ...sent()[0].payload }, { gift: "rose", message: "加油😀" });
+    assert.equal(input.disabled, true, "送出中鎖住留言");
+    acks[0](null, { ok: true, balance: 990, gift: { ...giftShow("stream-one"), message: "加油😀" } });
+    await settle();
+    assert.equal(input.value, "");
+    assert.equal(count.textContent, "0 / 50 字");
+    assert.equal(input.disabled, false);
+    buttons.rose.click();
+    assert.deepEqual({ ...sent()[1].payload }, { gift: "rose" }, "沒有留言時不送 message");
+  });
+  await withPage("watch", { handlers: { "gift:sync": giftSync({ balance: null }) } }, async ({ elements }) => {
+    assert.equal(elements.get("gift-message").disabled, true, "訪客不能輸入留言");
+  });
+  await withPage("watch", {
+    state: liveState(),
+    handlers: {
+      "gift:sync": giftSync(),
+      "gift:send": (_payload, ack) => ack(null, { ok: false, code: "INVALID_MESSAGE", error: "斗內留言不可包含空字元。" }),
+    },
+  }, async ({ elements }) => {
+    elements.get("gift-message").type("保留這段");
+    giftButtons(elements).rose.click();
+    await settle();
+    assert.equal(elements.get("gift-message").value, "保留這段");
+    assert.equal(elements.get("gift-error").textContent, "斗內留言不可包含空字元。");
+  });
+});
+
+test("觀眾頁以 zh-TW 語音念出本場禮物與留言；被瀏覽器擋下時顯示提示，點一下後開始念；開關偏好存在 localStorage", async () => {
+  const synth = fakeSynth();
+  const storage = fakeStorage();
+  await withPage("watch", {
+    state: liveState(), speech: { synth, Utterance: FakeUtterance }, localStorage: storage,
+  }, async ({ elements, socket, windowListeners }) => {
+    const toggle = elements.get("tts-toggle");
+    const unlock = elements.get("tts-unlock");
+    assert.equal(toggle.textContent, "語音：開");
+    assert.equal(toggle.attributes.get("aria-pressed"), "true");
+    assert.equal(unlock.hidden, true);
+    socket.server("gift:show", { ...giftShow("stream-two"), message: "別場" });
+    assert.equal(synth.spoken.length, 0, "其他場次不念");
+    socket.server("gift:show", { ...giftShow("stream-one", "<b>乙</b>"), message: "加油" });
+    assert.equal(synth.spoken[0].text, "<b>乙</b>送了火箭：加油");
+    assert.equal(synth.spoken[0].lang, "zh-TW");
+    synth.fail("not-allowed");
+    assert.equal(unlock.hidden, false, "顯示「點一下啟用語音」");
+    windowListeners.get("click")({ type: "click" });
+    assert.equal(unlock.hidden, true);
+    assert.equal(synth.spoken.length, 2);
+    assert.equal(synth.spoken[1].text, "<b>乙</b>送了火箭：加油");
+    synth.finish();
+    const cancels = synth.cancelCount;
+    toggle.click();
+    assert.equal(toggle.textContent, "語音：關");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(storage.values.get("streamtogether.tts"), "off");
+    assert.equal(synth.cancelCount, cancels + 1, "關閉時停止正在念的語音");
+    socket.server("gift:show", giftShow("stream-one"));
+    assert.equal(synth.spoken.length, 2, "關閉後不念");
+  });
+  // 重新整理後沿用關閉的偏好；不支援語音的瀏覽器停用開關並說明。
+  await withPage("watch", {
+    state: liveState(), speech: { synth: fakeSynth(), Utterance: FakeUtterance }, localStorage: storage,
+  }, async ({ elements }) => {
+    assert.equal(elements.get("tts-toggle").textContent, "語音：關");
+  });
+  await withPage("watch", { state: liveState() }, async ({ elements }) => {
+    assert.equal(elements.get("tts-toggle").textContent, "語音：不支援");
+    assert.equal(elements.get("tts-toggle").disabled, true);
+  });
+});
+
+test("主播頁把本場禮物放大成卡片並念出；越貴停留越久，多則排隊，停播清除且不留計時器", async () => {
+  const stream = makeStream();
+  const synth = fakeSynth();
+  const storage = fakeStorage();
+  await withPage("broadcast", {
+    capture: async () => stream, speech: { synth, Utterance: FakeUtterance }, localStorage: storage,
+  }, async (context) => {
+    const { elements, socket, timers } = context;
+    const stage = elements.get("superchat-stage");
+    const empty = elements.get("superchat-empty");
+    const queueNote = elements.get("superchat-queue");
+    socket.server("gift:show", { ...giftShow("stream-one"), message: "太早" });
+    assert.equal(stage.children.length, 0, "尚未開播不顯示");
+    assert.equal(synth.spoken.length, 0);
+    await startHost(context, stream);
+    socket.server("gift:show", { ...giftShow("stream-one", "觀眾甲"), gift: giftCatalog[0], message: "<b>第一則</b>" });
+    socket.server("gift:show", { ...giftShow("stream-one", "觀眾乙"), gift: giftCatalog[3], message: null });
+    socket.server("gift:show", { ...giftShow("stream-other"), message: "別場" });
+    assert.deepEqual(cardParts(stage), ["🌹", "觀眾甲", "送了 玫瑰・10 點", "<b>第一則</b>"]);
+    assert.equal(empty.hidden, true);
+    assert.equal(queueNote.hidden, false);
+    assert.equal(queueNote.textContent, "還有 1 則排隊");
+    assert.equal(synth.spoken[0].text, "觀眾甲送了玫瑰：<b>第一則</b>");
+    synth.finish();
+    assert.equal(synth.spoken[1].text, "觀眾乙送了皇冠");
+    const [[roseId, rose]] = [...timers].filter(([, timer]) => timer.delay === 5000);
+    timers.delete(roseId);
+    rose.callback();
+    assert.deepEqual(cardParts(stage), ["👑", "觀眾乙", "送了 皇冠・500 點"]);
+    assert.equal([...timers].filter(([, timer]) => timer.delay === 20000).length, 1, "皇冠停留 20 秒");
+    assert.equal(queueNote.hidden, true);
+    // 主播頁語音偏好與觀眾頁分開記住。
+    elements.get("tts-toggle").click();
+    assert.equal(storage.values.get("streamtogether.tts.studio"), "off");
+    assert.equal(storage.values.has("streamtogether.tts"), false);
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(stage.children.length, 0);
+    assert.equal(empty.hidden, false);
     assert.equal(timers.size, 0);
   });
 });

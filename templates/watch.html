@@ -25,14 +25,20 @@
             <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
+            {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
+            <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
           </div>
         </section>
 
         <section class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">
             <h2 id="chat-heading">即時聊天室</h2>
-            {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
-            <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
+            <div class="chat-header-tools">
+              {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
+              <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
+              {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
+              <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+            </div>
           </div>
           {% include '_chat_panel.html' %}
         </section>
@@ -76,7 +82,20 @@
               <section class="gift-panel" aria-labelledby="gift-heading">
                 <div class="gift-panel-heading">
                   <h3 id="gift-heading" class="section-label">送禮物</h3>
-                  <p class="gift-balance">剩餘點數 <strong id="gift-balance">—</strong></p>
+                  <div class="points-row">
+                    <p class="gift-balance">剩餘點數 <strong id="gift-balance">—</strong></p>
+                    {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
+                    <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 500 點">領取今日點數</button>
+                  </div>
+                </div>
+                {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
+                <div class="title-field gift-message-field">
+                  <div class="title-field-heading">
+                    <label for="gift-message">斗內留言</label>
+                    <span class="muted">選填，按下禮物時一起送出，會被念出來</span>
+                  </div>
+                  <input id="gift-message" name="gift-message" type="text" autocomplete="off" placeholder="例如：加油！" aria-describedby="gift-message-count">
+                  <output id="gift-message-count" class="title-count" for="gift-message">0 / 50 字</output>
                 </div>
                 {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
                 <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
@@ -85,7 +104,7 @@
                 <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
                 {% endif %}
                 <p id="gift-error" class="media-error" role="alert"></p>
-                <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點。</p>
+                <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點，登入後每天（台灣時間）可再領 500 點。</p>
               </section>
             </div>
 

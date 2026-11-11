@@ -2,8 +2,9 @@ import {
   loadIce, request, PeerSession, mediaErrorMessage,
   preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
-import { GiftLayer, Leaderboard, formatPoints } from "./gifts.js";
+import { GIFT_MESSAGE_MAX_LENGTH, GiftLayer, Leaderboard, formatPoints, messageLength } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
+import { GiftSpeaker } from "./speech.js";
 
 const video = document.getElementById("remote-video");
 // 直播標題與觀看人數：都由伺服器推送，這裡只以 textContent 顯示。
@@ -39,6 +40,11 @@ const giftBar = document.getElementById("gift-bar");
 const giftBalance = document.getElementById("gift-balance");
 const giftHint = document.getElementById("gift-hint");
 const giftError = document.getElementById("gift-error");
+// 斗內留言：選填，跟著下一個禮物送出；長度以伺服器為準，這裡只提示並停用按鈕。
+const giftMessage = document.getElementById("gift-message");
+const giftMessageCount = document.getElementById("gift-message-count");
+// 每日領點：是否領過、領多少都以伺服器回覆為準。
+const dailyClaim = document.getElementById("daily-claim");
 const gifts = new GiftLayer(document.getElementById("gift-layer"));
 const leaderboard = new Leaderboard(
   document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
@@ -68,6 +74,36 @@ let giftSyncVersion = 0;
 let giftSyncFailed = false;
 // localStorage 不存在或被封鎖時預設開啟（見 danmaku.js）。
 let danmakuEnabled = loadDanmakuPreference(DANMAKU_PREFERENCE_KEY);
+// 每日領點狀態 {date, amount, claimed, reset_in}；訪客或尚未讀到時為 null。
+let daily = null;
+let claimPending = false;
+let dailyTimer;
+// 斗內語音：預設開啟；偏好與彈幕共用 danmaku.js 的開關存取（以 key 區分）。
+const ttsToggle = document.getElementById("tts-toggle");
+const ttsUnlock = document.getElementById("tts-unlock");
+const TTS_PREFERENCE_KEY = "streamtogether.tts";
+let ttsEnabled = loadDanmakuPreference(TTS_PREFERENCE_KEY);
+const speaker = new GiftSpeaker({ enabled: ttsEnabled, onBlockedChange: () => renderTtsToggle() });
+
+function renderTtsToggle() {
+  // 不支援語音的瀏覽器停用開關並說明，避免以為開了卻沒聲音。
+  ttsToggle.disabled = !speaker.supported;
+  ttsToggle.textContent = !speaker.supported ? "語音：不支援" : ttsEnabled ? "語音：開" : "語音：關";
+  ttsToggle.setAttribute("aria-pressed", String(ttsEnabled && speaker.supported));
+  ttsUnlock.hidden = !(ttsEnabled && speaker.blocked);
+}
+
+ttsToggle.addEventListener("click", () => {
+  ttsEnabled = !ttsEnabled;
+  speaker.setEnabled(ttsEnabled);
+  storeDanmakuPreference(TTS_PREFERENCE_KEY, ttsEnabled);
+  renderTtsToggle();
+});
+// 瀏覽器要求頁面先被點過才能發聲：點提示或頁面任何地方（含按鍵）就在這次操作內開始念。
+ttsUnlock.addEventListener("click", () => speaker.unlock());
+window.addEventListener("click", () => speaker.unlock());
+window.addEventListener("keydown", () => speaker.unlock());
+renderTtsToggle();
 
 function renderDanmakuToggle() {
   danmakuToggle.textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";
@@ -93,21 +129,68 @@ function renderHeading() {
   screenBadge.hidden = !(roomState.live && roomState.screen_sharing === true);
 }
 
+function giftMessageTooLong() {
+  return messageLength(giftMessage.value) > GIFT_MESSAGE_MAX_LENGTH;
+}
+
 function giftHintText() {
   if (!giftReady) return "正在讀取禮物資料…";
   if (balance === null) return "訪客可以看禮物動畫與排行榜；登入後才能送禮。";
   if (!roomState.live) return "直播開始後才能送禮。";
   if (giftPending) return "正在送出禮物…";
+  if (giftMessageTooLong()) return `斗內留言最多 ${GIFT_MESSAGE_MAX_LENGTH} 字，縮短後才能送禮。`;
   return "按下禮物即送出並扣點；點數不足的禮物會停用。";
 }
 
+function renderGiftMessageCount() {
+  const length = messageLength(giftMessage.value);
+  giftMessageCount.textContent = `${length} / ${GIFT_MESSAGE_MAX_LENGTH} 字`;
+  giftMessageCount.classList.toggle("over-limit", length > GIFT_MESSAGE_MAX_LENGTH);
+}
+
+function renderDailyClaim() {
+  // 訪客、登入失效或尚未讀到狀態時隱藏；按鈕狀態只是提示，重複領取由伺服器的資料庫唯一限制擋下。
+  dailyClaim.hidden = !giftReady || balance === null || daily === null;
+  const claimed = daily?.claimed === true;
+  dailyClaim.disabled = dailyClaim.hidden || !socket.connected || claimPending || claimed;
+  dailyClaim.textContent = claimPending ? "領取中…" : claimed ? "明天再來" : "領取今日點數";
+  if (daily) dailyClaim.title = `每天（台灣時間）可領一次 ${daily.amount} 點`;
+}
+
 function updateGiftControls() {
-  // 前端停用只是提示；點數是否足夠、價格多少都由伺服器在交易內判斷。
-  const canSend = socket.connected && roomState.live && giftReady && balance !== null && !giftPending;
+  // 前端停用只是提示；點數是否足夠、價格多少、留言長度都由伺服器判斷。
+  const canSend = socket.connected && roomState.live && giftReady && balance !== null && !giftPending
+    && !giftMessageTooLong();
   for (const item of giftCatalog) item.button.disabled = !canSend || balance < item.price;
   giftBalance.textContent = balance === null ? "—" : formatPoints(balance);
   giftHint.textContent = giftHintText();
+  // 訪客不能送禮，留言欄一併停用；送出中鎖住，避免送出後才改到文字。
+  giftMessage.disabled = balance === null || giftPending;
+  renderGiftMessageCount();
+  renderDailyClaim();
 }
+
+function validDaily(value) {
+  return typeof value?.date === "string" && typeof value.claimed === "boolean"
+    && Number.isInteger(value.amount) && value.amount > 0 && Number.isInteger(value.reset_in) && value.reset_in > 0;
+}
+
+// 套用伺服器的領點狀態；今天領過時排程到台灣午夜重新同步，按鈕自動恢復。
+function applyDaily(value) {
+  daily = validDaily(value) ? value : null;
+  clearTimeout(dailyTimer);
+  if (daily?.claimed) {
+    // 多等 1 秒避開剛好午夜的邊界；最長一天，避免伺服器給了異常值。
+    const delay = (Math.min(daily.reset_in, 86400) + 1) * 1000;
+    dailyTimer = setTimeout(() => { if (socket.connected) void syncGifts(); }, delay);
+  }
+}
+
+giftMessage.addEventListener("input", () => {
+  if (giftMessageTooLong()) giftError.textContent = `斗內留言最多 ${GIFT_MESSAGE_MAX_LENGTH} 字。`;
+  else if (giftError.textContent.startsWith("斗內留言")) giftError.textContent = "";
+  updateControls();
+});
 
 function updateControls() {
   retry.disabled = !socket.connected || retrying || !roomState.live;
@@ -150,6 +233,7 @@ async function syncGifts() {
     if (version !== giftSyncVersion || socket.id !== sid) return;
     renderGiftButtons(result.catalog);
     balance = Number.isInteger(result.balance) ? result.balance : null;
+    applyDaily(balance === null ? null : result.daily);
     giftReady = true;
     leaderboard.apply(result.leaderboard);
     if (giftSyncFailed) giftError.textContent = "";
@@ -164,16 +248,20 @@ async function syncGifts() {
   }
 }
 
-// 只送禮物代號；送出中停用全部按鈕，避免連點重複扣點。
+// 只送禮物代號與選填留言；送出中停用全部按鈕，避免連點重複扣點。
 async function sendGift(code) {
-  if (giftPending || !socket.connected || !roomState.live || balance === null) return;
+  if (giftPending || !socket.connected || !roomState.live || balance === null || giftMessageTooLong()) return;
   const sid = socket.id;
+  const draft = giftMessage.value;
+  const message = draft.trim();
   giftPending = true;
   giftError.textContent = "";
   updateControls();
   try {
-    const result = await request(socket, "gift:send", { gift: code });
+    const result = await request(socket, "gift:send", message ? { gift: code, message } : { gift: code });
     if (socket.id === sid && Number.isInteger(result.balance)) balance = result.balance;
+    // 送出成功才清空留言；送出期間輸入框已鎖住，所以清掉的就是剛送出的內容。
+    if (socket.id === sid && giftMessage.value === draft) giftMessage.value = "";
   } catch (failure) {
     if (socket.id !== sid) return;
     if (failure.code === "ACK_TIMEOUT") {
@@ -181,15 +269,52 @@ async function sendGift(code) {
       void syncGifts();
       return;
     }
-    // 點數不足等拒絕會附上伺服器端的目前餘額；登入失效時改回訪客狀態。
+    // 點數不足等拒絕會附上伺服器端的目前餘額；登入失效時改回訪客狀態。留言保留，方便修改後再送。
     if (Number.isInteger(failure.response?.balance)) balance = failure.response.balance;
-    if (failure.code === "AUTH_REQUIRED") balance = null;
+    if (failure.code === "AUTH_REQUIRED") {
+      balance = null;
+      applyDaily(null);
+    }
     giftError.textContent = mediaErrorMessage(failure);
   } finally {
     giftPending = false;
     updateControls();
   }
 }
+
+// 每日領點：只送事件，不帶任何點數或日期；今天是否領過由伺服器的資料庫唯一限制決定。
+async function claimDaily() {
+  if (claimPending || !socket.connected || balance === null || daily?.claimed !== false) return;
+  const sid = socket.id;
+  claimPending = true;
+  giftError.textContent = "";
+  updateControls();
+  try {
+    const result = await request(socket, "points:claim", {});
+    if (socket.id !== sid) return;
+    if (Number.isInteger(result.balance)) balance = result.balance;
+    applyDaily(result.daily);
+  } catch (failure) {
+    if (socket.id !== sid) return;
+    if (failure.code === "ACK_TIMEOUT") {
+      giftError.textContent = "未收到領取確認，點數可能已入帳；已重新讀取餘額。";
+      void syncGifts();
+      return;
+    }
+    // 今天已領過（例如另一個分頁先領）會附上目前餘額與狀態；登入失效時改回訪客狀態。
+    if (Number.isInteger(failure.response?.balance)) balance = failure.response.balance;
+    if (failure.response?.daily) applyDaily(failure.response.daily);
+    if (failure.code === "AUTH_REQUIRED") {
+      balance = null;
+      applyDaily(null);
+    }
+    giftError.textContent = mediaErrorMessage(failure);
+  } finally {
+    claimPending = false;
+    updateControls();
+  }
+}
+dailyClaim.addEventListener("click", () => { void claimDaily(); });
 function isCurrent(value) {
   return peer === value && !value.session.closed && roomState.live && roomState.stream_id === value.streamId;
 }
@@ -286,9 +411,11 @@ for (const [code, button] of reactionButtons) {
   });
 }
 socket.on("reaction:show", (data) => { if (roomState.live) reactions.show(data?.reaction); });
-// 只顯示本場的禮物；排行榜由 Leaderboard 再檢查場次與 version。
+// 只顯示本場的禮物；排行榜由 Leaderboard 再檢查場次與 version。語音關閉時 speaker 不動作。
 socket.on("gift:show", (data) => {
-  if (roomState.live && data?.stream_id === roomState.stream_id) gifts.show(data);
+  if (!roomState.live || data?.stream_id !== roomState.stream_id) return;
+  gifts.show(data);
+  speaker.say(data);
 });
 socket.on("gift:leaderboard", (data) => { leaderboard.apply(data); });
 // 只在直播中且觀眾開啟彈幕時顯示；沒在直播時的聊天只留在聊天室。
@@ -325,8 +452,9 @@ socket.on("stream:state", (state) => {
     closePeer();
     reactions.clear();
     danmaku.clear();
-    // 換場或停播：清掉上一場的禮物動畫，排行榜從新場次重新累計。
+    // 換場或停播：清掉上一場的禮物動畫與還沒念的語音，排行榜從新場次重新累計。
     gifts.clear();
+    speaker.clear();
     leaderboard.reset(state.live ? state.stream_id : null);
     automaticRetries = 0;
     error.textContent = "";
@@ -426,9 +554,11 @@ socket.on("disconnect", () => {
   reactions.clear();
   danmaku.clear();
   gifts.clear();
+  speaker.clear();
   leaderboard.reset(null);
-  // 重新連線後再 sync；期間停用送禮按鈕。
+  // 重新連線後再 sync；期間停用送禮與領點按鈕。
   giftReady = false;
+  applyDaily(null);
   giftSyncVersion += 1;
   retrying = false;
   roomState = { live: false };
@@ -448,6 +578,8 @@ window.addEventListener("pagehide", () => {
   reactions.clear();
   danmaku.clear();
   gifts.clear();
+  speaker.clear();
+  clearTimeout(dailyTimer);
   socket.disconnect();
 });
 window.addEventListener("pageshow", (event) => {

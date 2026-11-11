@@ -226,8 +226,8 @@ class MySQLAdapterTests(unittest.TestCase):
         self.assertIs(options["cursorclass"], pymysql.cursors.DictCursor)
         self.assertFalse(options["autocommit"])
         statements = [call.args[0] for call in cursor.execute.call_args_list]
-        # users、auth_sessions、messages 與禮物的 gift_transactions。
-        self.assertEqual(len([sql for sql in statements if "CREATE TABLE IF NOT EXISTS" in sql]), 4)
+        # users、auth_sessions、messages、禮物的 gift_transactions 與每日領點的 daily_point_claims。
+        self.assertEqual(len([sql for sql in statements if "CREATE TABLE IF NOT EXISTS" in sql]), 5)
         self.assertTrue(all("DROP TABLE" not in sql and "DELETE FROM" not in sql for sql in statements))
 
     def test_mysql_legacy_schema_only_adds_nullable_account_link(self):

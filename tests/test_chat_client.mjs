@@ -203,6 +203,23 @@ test("禮物行只以文字呈現，固定在收到當下最新訊息之後，�
   assert.equal(row.children[1].textContent, "🎁 送了 🚀 火箭（200 點）");
 });
 
+test("禮物行另起一行以 textContent 顯示斗內留言；沒有留言或格式錯誤時不加留言行", () => {
+  const { socket, elements } = withChat({ guest: true });
+  socket.server("chat:history", { messages: [message(1)] });
+  const xss = '<img src=x onerror="alert(1)"> 加油';
+  socket.server("chat:gift", { ...giftLine(7), message: `  ${xss}  ` });
+  socket.server("chat:gift", { ...giftLine(8), message: null });
+  socket.server("chat:gift", { ...giftLine(9), message: { html: "<b>x</b>" } });
+  socket.server("chat:gift", { ...giftLine(10), message: "   " });
+  assert.deepEqual(rowKeys(elements), ["1", "gift-7", "gift-8", "gift-9", "gift-10"]);
+  const [, withMessage, ...withoutMessage] = elements.get("messages").children;
+  assert.equal(withMessage.children.length, 3);
+  assert.equal(withMessage.children[1].textContent, "🎁 送了 🚀 火箭（200 點）");
+  assert.equal(withMessage.children[2].className, "message-content gift-message");
+  assert.equal(withMessage.children[2].textContent, xss);
+  for (const row of withoutMessage) assert.equal(row.children.length, 2);
+});
+
 test("歷史紀錄載入前收到的禮物，在載入後接在最新訊息之後", () => {
   const { socket, elements } = withChat();
   socket.server("chat:gift", giftLine(5));

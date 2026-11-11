@@ -3,8 +3,9 @@ import {
   captureMedia, videoBitrateForViewers, formatBitrate, ReactionLayer,
   DEGRADATION_PREFERENCE, SCREEN_DEGRADATION_PREFERENCE,
 } from "./webrtc-common.js";
-import { GiftLayer, Leaderboard } from "./gifts.js";
+import { GiftLayer, Leaderboard, SuperchatQueue } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
+import { GiftSpeaker } from "./speech.js";
 import {
   FILTERS, ORIGINAL_FILTER, findFilter, FilterPipeline, AudioMixer, audioMixingSupported,
   DEFAULT_MIC_VOLUME, DEFAULT_MUSIC_VOLUME,
@@ -39,6 +40,18 @@ const gifts = new GiftLayer(document.getElementById("gift-layer"));
 const leaderboard = new Leaderboard(
   document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
 );
+// 斗內大卡片：一次一張、禮物越貴停留越久，其餘排隊。
+const superchats = new SuperchatQueue({
+  stage: document.getElementById("superchat-stage"),
+  empty: document.getElementById("superchat-empty"),
+  queueNote: document.getElementById("superchat-queue"),
+});
+// 斗內語音：只在這台電腦播放；偏好與觀眾頁分開記住（同一瀏覽器另開觀眾頁不互相影響）。
+const ttsToggle = document.getElementById("tts-toggle");
+const ttsUnlock = document.getElementById("tts-unlock");
+const TTS_PREFERENCE_KEY = "streamtogether.tts.studio";
+let ttsEnabled = loadDanmakuPreference(TTS_PREFERENCE_KEY);
+const speaker = new GiftSpeaker({ enabled: ttsEnabled, onBlockedChange: () => renderTtsToggle() });
 // 直播效果：濾鏡畫在 canvas（同時當作預覽），背景音樂以 Web Audio 與麥克風混音。
 const filterCanvas = document.getElementById("filter-canvas");
 const filterBar = document.getElementById("filter-bar");
@@ -235,6 +248,26 @@ danmakuToggle.addEventListener("click", () => {
   renderDanmakuToggle();
 });
 renderDanmakuToggle();
+
+function renderTtsToggle() {
+  // 不支援語音的瀏覽器停用開關並說明，避免以為開了卻沒聲音。
+  ttsToggle.disabled = !speaker.supported;
+  ttsToggle.textContent = !speaker.supported ? "語音：不支援" : ttsEnabled ? "語音：開" : "語音：關";
+  ttsToggle.setAttribute("aria-pressed", String(ttsEnabled && speaker.supported));
+  ttsUnlock.hidden = !(ttsEnabled && speaker.blocked);
+}
+
+ttsToggle.addEventListener("click", () => {
+  ttsEnabled = !ttsEnabled;
+  speaker.setEnabled(ttsEnabled);
+  storeDanmakuPreference(TTS_PREFERENCE_KEY, ttsEnabled);
+  renderTtsToggle();
+});
+// 瀏覽器要求頁面先被點過才能發聲：點提示或頁面任何地方（含按鍵）就在這次操作內開始念。
+ttsUnlock.addEventListener("click", () => speaker.unlock());
+window.addEventListener("click", () => speaker.unlock());
+window.addEventListener("keydown", () => speaker.unlock());
+renderTtsToggle();
 
 // 顯示實際擷取到的設定；瀏覽器可能因鏡頭能力給出與要求不同的值。
 function describeCapture(stream) {
@@ -693,6 +726,8 @@ function releaseMedia() {
   reactions.clear();
   danmaku.clear();
   gifts.clear();
+  superchats.clear();
+  speaker.clear();
   leaderboard.reset(null);
   captureSummary = "";
   bitrateRound += 1;
@@ -920,8 +955,13 @@ for (const event of ["webrtc:answer", "webrtc:ice"]) {
 }
 // 只在自己正在直播時顯示；另一位主播的直播不疊在這頁的空白預覽上。
 socket.on("reaction:show", (data) => { if (streamId) reactions.show(data?.reaction); });
-// 只顯示送給自己這一場的禮物；Leaderboard 另外檢查場次與 version。
-socket.on("gift:show", (data) => { if (streamId && data?.stream_id === streamId) gifts.show(data); });
+// 只顯示送給自己這一場的禮物：預覽上的小橫幅、右側大卡片，並以語音念出；Leaderboard 另外檢查場次與 version。
+socket.on("gift:show", (data) => {
+  if (!streamId || data?.stream_id !== streamId) return;
+  gifts.show(data);
+  superchats.show(data);
+  speaker.say(data);
+});
 socket.on("gift:leaderboard", (data) => { if (streamId) leaderboard.apply(data); });
 // 聊天訊息只在自己直播且主播開啟彈幕時疊在預覽上。
 socket.on("danmaku:show", (data) => { if (streamId && danmakuEnabled) danmaku.show(data); });
