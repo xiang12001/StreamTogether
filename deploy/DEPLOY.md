@@ -10,6 +10,8 @@ L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資
 
 禮物斗內（`feature/gifts`）合併後的正式升級與回復步驟見本文第 14 節。撰寫時**沒有連線 Azure、啟動 VM 或連線正式 MySQL**，也沒有執行任何遷移。
 
+每日免費領點與斗內留言（`feature/points-superchat`）合併後的正式升級與回復步驟見本文第 15 節，撰寫時同樣**沒有對正式環境做任何操作**。第 14 節也尚未在正式環境執行，兩者可在同一個維護時段依序完成。
+
 ## 0. 原始準備階段的範圍與執行界線
 
 原始 Step 05 準備階段只準備檔案、資料保護流程及本機檢查，當時**沒有實際部署**。第 3 節之後的 SSH、Ubuntu、MySQL、Caddy、systemd、DNS 與 NSG 操作，是 VM 資訊及部署範圍另經確認後才執行的作業手冊，不是準備階段已執行的紀錄。後續實際進度以本文頂端為準。不要整份貼入終端機執行。
@@ -562,3 +564,125 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
   - 回復用的 DDL
 
   正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，設定 `STREAMTOGETHER_TEST_MYSQL=1` 執行整合測試，並演練一次升級與回復。
+
+## 15. 每日領點與斗內留言升級與回復（feature/points-superchat，尚未執行）
+
+本節是 `feature/points-superchat` 合併後要用的正式升級步驟。**撰寫時沒有連線 Azure、沒有啟動 VM、沒有連線正式 MySQL，也沒有對任何資料庫（含本機 `instance/`）執行遷移或回復。**實際執行前，須由葉典其確認 VM 狀態、維護時段與授權範圍；不得在沒有新授權時自行啟動 L12。
+
+### 15.0 變更內容與權限
+
+結構只新增、不修改既有資料：
+
+| 項目 | 內容 |
+| --- | --- |
+| `daily_point_claims` | 新增的 InnoDB 表：領點紀錄兼帳本（`user_id`、`claim_date DATE`、`amount`、`balance_after`、`created_at`）。`uq_daily_point_claims_user_date UNIQUE (user_id, claim_date)` 由資料庫擋下同帳號同一天重複領取；`fk_daily_point_claims_user` 指向 `users(id)`；`amount > 0`、`balance_after >= 0` 有 CHECK。紀錄只新增、不刪除 |
+| `gift_transactions.message` | `VARCHAR(50) NULL`，另加 `chk_gift_transactions_message CHECK (message IS NULL OR CHAR_LENGTH(message) BETWEEN 1 AND 50)`。既有送禮紀錄維持 NULL，**不執行 UPDATE** |
+| 每日點數與日期 | 500 點定義在 `database.DAILY_CLAIM_POINTS`；台灣日期由伺服器以固定 UTC+8 計算，與 VM 的時區設定無關，但依賴 VM 時鐘正確。遷移不寫入任何資料列 |
+| 新增檔案 | `static/js/speech.js`、`deploy/migrate_points_superchat.py`、`deploy/rollback_points_superchat.py`。其餘為既有檔案更新，以 PR 與 release manifest 為準 |
+
+§7 的 app 帳號已有 CREATE、ALTER、INDEX、REFERENCES 權限，足夠執行遷移。回復要用到的 `DROP TABLE` 與 `DROP CHECK` 需要 root 透過本機 Unix socket 執行；app 帳號仍不授予 DROP 權限。
+
+### 15.1 升級
+
+1. 前置條件：VM 已由負責組員依授權啟動，且在約定的維護時段內。先告知組員停播，再停止網站：
+
+   ```bash
+   sudo systemctl stop streamtogether
+   ```
+
+2. 依 §11 建立 MySQL 私有備份（`mysqldump --single-transaction`），並依 §12 備份目前原始碼。記下兩個備份檔名；MySQL 的 DDL 會隱式 commit，這一步必須在遷移前完成。
+3. 依 §12 用 `package_release --production` 產生新 ZIP，先解到另一個目錄比較，再按允許清單更新 `/opt/streamtogether`。
+4. 唯讀檢查。預期 `status` 為 `migration_needed`、`missing_base_tables` 為空；記下 `counts` 的 `users`、`messages` 與 `gift_transactions`：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_points_superchat --env-file /etc/streamtogether/streamtogether.env
+   ```
+
+   若 `users_points_column` 或 `gift_transactions_table` 為 `false`，代表 §14 禮物升級尚未執行：先在同一個維護時段完成 §14.1 第 4～6 步，再回到這裡。§14 的 `--apply` 與本節共用同一個 `initialize()`，會一併建立本節的表與欄位；下一步仍要執行，用來核對結果。
+
+5. 執行遷移：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_points_superchat --env-file /etc/streamtogether/streamtogether.env --apply
+   ```
+
+   預期結果：
+   - `after.status` 為 `ready`，`gift_transactions_message_column` 與 `daily_point_claims_table` 都是 `true`
+   - `after.counts` 的 `users`、`messages`、`gift_transactions` 與第 4 步相同
+   - `daily_point_claims` 與 `gift_messages` 為 0
+
+   工具會自行比對筆數，不一致時回傳失敗。若失敗，**不要啟動網站**，保留備份並人工確認。
+
+6. 再做一次唯讀檢查，並執行既有的結構檢查：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_points_superchat --env-file /etc/streamtogether/streamtogether.env
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_gifts --env-file /etc/streamtogether/streamtogether.env
+   sudo -u streamtogether .venv/bin/python -m deploy.init_mysql --env-file /etc/streamtogether/streamtogether.env --check
+   ```
+
+7. 確認 VM 時鐘已同步（每日領點以伺服器時間判斷台灣日期）。應顯示 `System clock synchronized: yes`：
+
+   ```bash
+   timedatectl status
+   ```
+
+8. 啟動網站：
+
+   ```bash
+   sudo systemctl start streamtogether
+   curl --fail http://127.0.0.1:5000/health
+   sudo journalctl -u streamtogether -n 50 --no-pager
+   ```
+
+   接著依 README 第 5 節第 15 步驗收領點、留言、大卡片與語音。`/health` 不能代替這些驗收；語音要在 HTTPS 網址上用實際的瀏覽器確認。
+
+App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，所以即使漏做第 5 步，網站仍能啟動並自動新增表與欄位。但正式環境應先備份，再明確執行第 4～6 步，才能核對結果。
+
+### 15.2 回復
+
+**首選：只回復程式。**舊版程式不讀寫 `daily_point_claims` 與 `gift_transactions.message`；舊版送禮的 INSERT 有列出欄位名稱，`message` 會是 NULL，與新增的結構相容。依 §12 換回上一份 release 並重啟即可；領點紀錄、留言與點數都會保留，之後可以再升級。
+
+只有組員**明確決定刪除這些資料**時，才回復結構。這會刪除所有領點紀錄與斗內留言，之後只能從回復前的 dump 還原。**已領取的點數留在 `users.points`，不會扣回**；送禮紀錄的其他欄位不變。若也要回復禮物功能，先完成本節，再做 §14.2。
+
+1. 停止網站，並依 §11 再建立一份 mysqldump：
+
+   ```bash
+   sudo systemctl stop streamtogether
+   ```
+
+2. 唯讀檢查會失去哪些資料（`counts.daily_point_claims`、`counts.gift_messages`、`points_claimed` 與 `will_drop`）：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo -u streamtogether .venv/bin/python -m deploy.rollback_points_superchat --env-file /etc/streamtogether/streamtogether.env
+   ```
+
+3. 以 root 透過本機 socket 執行刪除。兩個旗標缺一不可：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo .venv/bin/python -m deploy.rollback_points_superchat --env-file /etc/streamtogether/streamtogether.env --apply --confirm-drop-points-superchat-data --admin-socket /var/run/mysqld/mysqld.sock
+   ```
+
+   工具只會執行 `DROP TABLE IF EXISTS daily_point_claims` 和 `ALTER TABLE gift_transactions DROP CHECK chk_gift_transactions_message, DROP COLUMN message`，不碰 `users`。DDL 會隱式 commit，無法整段回滾；中途失敗時，這兩句可以安全重跑。
+
+4. 依 §12 換回上一版程式後才啟動網站。如果仍是新版程式，啟動時會重新建立空的領點表，所有人當天可以再領一次。
+
+本機 SQLite 的回復指令如下。工具會先建立備份（目的檔已存在就停止），再在單一交易內刪除；需要 SQLite 3.35 以上：
+
+```powershell
+.\.venv\Scripts\python.exe -m deploy.rollback_points_superchat --sqlite instance/streamtogether.sqlite3 --apply --confirm-drop-points-superchat-data --backup-to instance/backups/before-points-superchat-rollback.sqlite3
+```
+
+### 15.3 本次驗證範圍
+
+- 自動測試只在 Windows 用暫存 SQLite 和 MySQL 替身執行（見 README 第 7 節）。本機 `instance/` 的 SQLite 已在使用者授權後備份並執行 check → apply → check（結果見 README 第 7 節），沒有執行回復。沒有對 L12 或正式 MySQL 做任何操作。
+- 在真實 MySQL 8 引擎上，以下項目尚未實測：
+  - `DATE` 欄位以 `'YYYY-MM-DD'` 字串參數寫入與查詢
+  - 同時領取時唯一鍵回 1062、交易回滾的行為
+  - 含 CHECK 的 `ADD COLUMN message`
+  - 回復用的 `DROP CHECK`／`DROP COLUMN` 與 `DROP TABLE`
+
+  正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，設定 `STREAMTOGETHER_TEST_MYSQL=1` 執行整合測試（含 `tests/test_points_superchat.py` 的選用 MySQL 測試），並演練一次升級與回復。

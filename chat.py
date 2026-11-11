@@ -21,22 +21,35 @@ CHAT_RATE_WINDOW_SECONDS = 5.0
 RATE_LIMITED_MESSAGE = "發言太快，請稍後再試"
 
 
+def clean_text(value, max_length, *, label="訊息", allow_empty=False):
+    """聊天訊息與斗內留言共用的文字規則：去頭尾空白、以 Unicode 字元計長度、
+    不可含空字元、必須能編成 UTF-8（擋下單獨的 surrogate）。
+
+    allow_empty 時空白回傳 None（選填欄位）；否則空白視為錯誤。
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"請提供文字格式的{label}。")
+    text = value.strip()
+    if not text:
+        if allow_empty:
+            return None
+        raise ValueError(f"{label}不可為空白。")
+    if len(text) > max_length:
+        raise ValueError(f"{label}最多 {max_length} 字。")
+    if "\x00" in text:
+        raise ValueError(f"{label}不可包含空字元。")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{label}包含無法處理的文字。") from error
+    return text
+
+
 def validate_message(data):
     """只接受訊息內容；帳號名稱由伺服器查詢，忽略偽造的 nickname。"""
-    if not isinstance(data, dict) or not isinstance(data.get("content"), str):
+    if not isinstance(data, dict):
         raise ValueError("請提供文字格式的訊息。")
-    content = data["content"].strip()
-    if not content:
-        raise ValueError("訊息不可為空白。")
-    if len(content) > MAX_CONTENT_LENGTH:
-        raise ValueError("訊息最多 200 字。")
-    if "\x00" in content:
-        raise ValueError("訊息不可包含空字元。")
-    try:
-        content.encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise ValueError("訊息包含無法處理的文字。") from error
-    return content
+    return clean_text(data.get("content"), MAX_CONTENT_LENGTH)
 
 
 class ChatRateLimiter:

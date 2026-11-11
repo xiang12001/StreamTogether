@@ -1,6 +1,6 @@
 # StreamTogether
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收；每日免費領點與斗內留言語音（`feature/points-superchat`）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態
 
@@ -25,6 +25,7 @@
 | 訪客唯讀聊天室、彈幕、觀看人數、直播標題、聊天限流（`feature/danmaku`） | 自動測試通過；不改資料庫結構。使用者回報本機通過（2026/11/11）：直播標題、觀看人數、訪客唯讀聊天室、彈幕（含開關）、聊天限流、停播清除。手機寬度、同時 30 則上限、減少動態效果、跨網路**尚未人工驗收** |
 | 主播濾鏡、背景音樂、預覽彈幕開關（`feature/studio-effects`） | 自動測試通過；只改前端，不改後端與資料庫。使用者回報本機通過（2026/11/11）：濾鏡切換不斷線、濾鏡中表情／禮物／彈幕仍在上層、背景分頁 30 秒畫面持續、音樂混音與靜音、停播重設。延遲比較、不支援時退回、本機監聽、手機寬度、跨網路**尚未人工驗收**；第 5 節第 13 步其餘小步（主播預覽彈幕開關、濾鏡中關鏡頭、直播中換曲、新觀眾一進來就是濾鏡畫面）未在本次回報中，不推定通過 |
 | 主播螢幕分享（`feature/screen-share`） | 自動測試通過；後端只在 `stream:state` 多一個 `screen_sharing` 欄位，不改資料庫。使用者回報本機通過（2026/11/11）：分享分頁時觀眾看得到且小字清楚、鏡頭小視窗與「螢幕分享中」標籤正常、按瀏覽器「停止共用」自動切回鏡頭且直播持續、分頁聲音混音正常、停播後重新開播回到鏡頭。第 5 節第 14 步其餘小步、手機、Firefox／Safari、跨網路**尚未人工驗收** |
+| 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位；本機 SQLite 已備份並遷移。使用者回報本機通過（2026/11/11）：領點加 500 後顯示「明天再來」、留言送禮的大卡片與語音、聊天室顯示留言、未點擊頁面時提示啟用語音、XSS 留言只顯示原文。第 5 節第 15 步其餘小步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
 
 `/health` 只代表程式可回應，不能代表資料庫、影音或 TURN 已通過驗收。組員分工：林鼎翔負責前端與影音介面，吳建鄅負責後端／帳號／資料庫，葉典其負責部署與環境。協作方式請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 與 [CLAUDE.md](CLAUDE.md)。
 
@@ -83,6 +84,8 @@ if (-not (Test-Path -LiteralPath .env)) {
 啟動時會以只增不刪的方式建立 `users`、`auth_sessions`、`messages`，舊 `messages` 補上可為 NULL 的 `user_id`。舊訊息的 ID、暱稱、內容與時間保持原值，不自動將歷史匿名暱稱歸屬給後來註冊的同名帳號。SQLite 結構遷移使用交易；遇到不相容結構或重複資料會報錯，不刪表重建。最近 50 則只是顯示上限，較舊資料仍保留。
 
 禮物功能另外只新增 `users.points`（`DEFAULT 1000`，既有帳號直接取得 1000 點，不 UPDATE 任何列）與 `gift_transactions` 表。App 啟動時會自動補上；也可以先執行唯讀檢查 `.\.venv\Scripts\python.exe -m deploy.migrate_gifts --sqlite instance/streamtogether.sqlite3`，加上 `--apply` 才會執行。回復工具 `deploy.rollback_gifts` 會刪除送禮紀錄與點數，用法與正式環境步驟見 [DEPLOY.md](deploy/DEPLOY.md) 第 14 節。
+
+每日領點與斗內留言另外只新增 `daily_point_claims` 表（領點紀錄，`(user_id, claim_date)` 唯一）與可為 NULL 的 `gift_transactions.message` 欄位，舊送禮紀錄的留言維持 NULL，不寫入任何既有列。App 啟動時同樣會自動補上，所以**要先備份再啟動新版網站**；唯讀檢查為 `.\.venv\Scripts\python.exe -m deploy.migrate_points_superchat --sqlite instance/streamtogether.sqlite3`，加上 `--apply` 才會執行。回復工具 `deploy.rollback_points_superchat` 會刪除領點紀錄與留言（已領的點數保留，不會扣回），用法見 [DEPLOY.md](deploy/DEPLOY.md) 第 15 節。
 
 Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 Git 忽略。資料庫備份透過 SQLite `Connection.backup()` 建立，包含已提交的 WAL 資料；請勿在服務運行時只複製 `.sqlite3` 主檔。可用下列命令再次建立備份（專案根目錄執行，不覆蓋舊備份）：
 
@@ -168,8 +171,14 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 - 禮物斗內（Demo 點數，不能儲值或兌現）：每個帳號（含既有帳號）都有 1000 點。目錄在 `gifts.py`：🌹 玫瑰 10、🍰 蛋糕 50、🚀 火箭 200、👑 皇冠 500。
   - **送禮資格**：只有登入、已加入觀眾的連線在直播中才能送；主播不能送給自己（同帳號開觀眾頁也不行）。
   - **扣點**：瀏覽器只送禮物代號，價格與扣點以伺服器為準。伺服器在同一筆交易內重新驗證登入、條件式扣點並寫入 `gift_transactions`；點數不足會整筆拒絕，不會扣點。
-  - **顯示**：成功後，主播頁與所有觀眾頁（含訪客）的影片上會出現「某某 送了 某禮物」約 3 秒（同時最多 3 個，其餘排隊），聊天室同時加一行禮物通知。這行只即時顯示、不存進 `messages`，重新整理後不會出現在歷史紀錄中。觀眾頁顯示自己的剩餘點數。
+  - **顯示**：成功後，主播頁與所有觀眾頁（含訪客）的影片上會出現「某某 送了 某禮物」約 3 秒（同時最多 3 個，其餘排隊），聊天室同時加一行禮物通知（有留言時另起一行顯示）。這行只即時顯示、不存進 `messages`，重新整理後不會出現在歷史紀錄中。觀眾頁顯示自己的剩餘點數。
   - **排行榜**：「本場」指一次開播到停播（同一個 `stream_id`），依送禮總點數列前 5 名，同分時先達到的排前面；停播後清空，重新開播從零開始，點數保留。
+- 每日免費領點（`feature/points-superchat`）：登入的人每天（台灣時間，午夜換日）可以領一次 500 點。觀眾頁「剩餘點數」旁有「領取今日點數」按鈕，訪客看不到；領過就停用並顯示「明天再來」，頁面開著跨過午夜會自動恢復。
+  - **防重複**：瀏覽器只送 `points:claim`，不帶點數或日期。伺服器以台灣日期直接寫入 `daily_point_claims`，同一天第二次由資料庫的 `(user_id, claim_date)` 唯一限制擋下，整筆回滾，不會只加點沒紀錄；兩個分頁同時按也只有一邊成功。領取紀錄永久保留。不需要直播中，也不廣播給其他人。
+- 斗內留言＋語音（`feature/points-superchat`）：送禮時可以在「斗內留言」輸入一句話（選填，最多 50 字，規則同聊天訊息：去頭尾空白、不可含空字元；只有空白視為沒有留言），按下禮物時一起送出，存在 `gift_transactions.message`。
+  - **主播大卡片**：主播後台右側最上方放大顯示「誰送了什麼＋留言」，一次一張、其餘排隊（最多 20 則）。停留時間依價格：未滿 50 點 5 秒、50～199 點 8 秒、200～499 點 12 秒、500 點以上 20 秒，顏色也越醒目。停播時清空。
+  - **語音**：主播頁與所有觀眾頁（含訪客）都用瀏覽器內建語音（zh-TW）念出「某某送了某禮物：留言」（沒有留言時只念送禮），預設開啟，一次念一則，最多排 10 則（太多時丟掉最舊的）；瀏覽器若 30 秒沒回報念完，就跳到下一則，避免卡住。觀眾頁聊天欄標題旁、主播頁預覽標題列各有「語音：開／關」，偏好分別存在 localStorage 的 `streamtogether.tts`／`streamtogether.tts.studio`。瀏覽器規定頁面要先被點過才能發聲，被擋下時影片右上角顯示「🔈 點一下啟用語音」，點它或頁面任何地方就會開始念。主播請戴耳機，避免麥克風把語音再送給觀眾。
+  - 所有名稱與留言都以 textContent 顯示，不交給 HTML parser。
 
 | namespace | 事件 | 資料／行為 |
 | --- | --- | --- |
@@ -185,11 +194,12 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/webrtc` | `webrtc:offer/answer/ice` | 驗證 SID、stream_id、connection_id 與方向，僅轉送對應的另一端 |
 | `/webrtc` | `reaction:send` | 已加入的觀眾（含訪客）送 `{reaction}`；只在直播中、代號合法且未超過每連線 3 次／秒時轉發 |
 | `/webrtc` | `reaction:show` | 廣播 `{reaction}` 給 namespace 內所有連線（含送出者），不存資料庫 |
-| `/webrtc` | `gift:sync` | 任何連線都可呼叫，ACK 回 `{catalog, balance, leaderboard}`；訪客或登入失效時 `balance` 為 `null` |
-| `/webrtc` | `gift:send` | 客戶端只送 `{gift}`；成功 ACK `{balance, gift}`，失敗帶 `code`（`AUTH_REQUIRED`、`INSUFFICIENT_POINTS`、`SELF_GIFT`、`NOT_LIVE`、`NOT_VIEWER`、`INVALID_GIFT`），點數不足時附目前 `balance` |
-| `/webrtc` | `gift:show` | 交易 commit 後廣播 `{id, stream_id, sender, gift, created_at}` 給所有連線 |
+| `/webrtc` | `gift:sync` | 任何連線都可呼叫，ACK 回 `{catalog, balance, daily, leaderboard}`；`daily` 為 `{date, amount, claimed, reset_in}`（`reset_in` 是距台灣午夜的秒數）。訪客或登入失效時 `balance`、`daily` 為 `null` |
+| `/webrtc` | `points:claim` | 登入連線領今日點數，不需直播中、不帶任何參數；成功 ACK `{balance, amount, daily}`，失敗帶 `code`（`AUTH_REQUIRED`、`ALREADY_CLAIMED`（附目前 `balance` 與 `daily`）、`STORAGE_ERROR`）；不廣播 |
+| `/webrtc` | `gift:send` | 客戶端只送 `{gift, message?}`；成功 ACK `{balance, gift}`，失敗帶 `code`（`AUTH_REQUIRED`、`INSUFFICIENT_POINTS`、`SELF_GIFT`、`NOT_LIVE`、`NOT_VIEWER`、`INVALID_GIFT`、`INVALID_MESSAGE`），點數不足時附目前 `balance` |
+| `/webrtc` | `gift:show` | 交易 commit 後廣播 `{id, stream_id, sender, gift, message, created_at}` 給所有連線；`message` 沒有留言時為 `null` |
 | `/webrtc` | `gift:leaderboard` | 本場前 5 名 `{stream_id, version, entries}`；前端只套用本場且 `version` 不比目前舊的資料 |
-| `/chat` | `chat:gift` | 廣播禮物通知 `{id, nickname, gift_name, emoji, price, created_at}`，只即時顯示 |
+| `/chat` | `chat:gift` | 廣播禮物通知 `{id, nickname, gift_name, emoji, price, message, created_at}`，只即時顯示 |
 
 同一 Chrome 一般視窗的分頁共用 Cookie，登入／登出會影響同一瀏覽器工作階段。測試不同帳號或訪客，請使用一般視窗加無痕視窗，或兩個不同 Chrome 設定檔。登出另一個獨立登入工作階段不會停止本次登入的直播。
 
@@ -305,6 +315,47 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
     - 用喇叭時麥克風會再收進分頁聲音，請戴耳機。
     - 分享整個螢幕時若畫面中有主播後台，會出現畫面重複。
     - 播放器原生全螢幕只放大 `<video>`，看不到「螢幕分享中」標籤與效果圖層。
+15. 每日免費領點、斗內留言＋語音（`feature/points-superchat`）。一般視窗帳號 A 開 `/broadcast`；無痕視窗帳號 B 開 `/watch`；另一個 Chrome 設定檔以訪客開 `/watch`。**主播全程戴耳機**，觀眾頁開喇叭或耳機確認語音。
+    1. **準備**：新版網站啟動時會自動新增結構，所以先停止網站，再備份並遷移本機 SQLite：
+       ```powershell
+       .\.venv\Scripts\python.exe -m deploy.backup_sqlite --source instance/streamtogether.sqlite3 --destination instance/backups/before-points-superchat.sqlite3
+       .\.venv\Scripts\python.exe -m deploy.migrate_points_superchat --sqlite instance/streamtogether.sqlite3
+       .\.venv\Scripts\python.exe -m deploy.migrate_points_superchat --sqlite instance/streamtogether.sqlite3 --apply
+       ```
+       第一次檢查應為 `migration_needed`；`--apply` 後 `after.status` 為 `ready`，`users`、`messages`、`gift_transactions` 筆數與檢查時相同，`gift_messages` 為 0。然後啟動網站。
+    2. **領點**：B 的「剩餘點數」旁有「領取今日點數」。按下後：
+       - 點數加 500，按鈕變灰並顯示「明天再來」。
+       - 重新整理後仍是「明天再來」，點數不變；重啟網站後也一樣。
+       - 不用開播也能領。訪客頁看不到這個按鈕。
+    3. **同時領取**：換帳號 C，在兩個分頁都開 `/watch`，盡量同時按「領取今日點數」。只有一邊加點，另一邊顯示「今天已經領過點數，明天再來。」並更新成正確餘額；資料庫只有一筆紀錄（可用 `migrate_points_superchat` 檢查 `counts.daily_point_claims`）。
+    4. **繞過前端**：在 B 的 DevTools Console 執行下列程式，應回 `ALREADY_CLAIMED`，點數不變：
+       ```js
+       const s = io("/webrtc");
+       s.on("connect", () => s.emit("points:claim", { amount: 99999 }, console.log));
+       ```
+    5. **留言送禮**：A 開播。B 在「斗內留言」輸入「加油！」後送 🚀 火箭：
+       - A 右側「斗內留言」出現大卡片：🚀、B、「送了 火箭・200 點」、「加油！」，約 12 秒後消失。
+       - A、B 與訪客頁都聽到「B送了火箭：加油！」（zh-TW 語音）。
+       - B 與訪客頁的聊天室禮物行下方多一行「加油！」。
+       - B 的留言欄送出後清空。
+    6. **排隊與時間**：B 連送 🌹（留言「一」）、👑（不留言）、🍰（留言「三」）。A 的卡片依序顯示，下方「還有 N 則排隊」遞減；玫瑰約 5 秒、皇冠約 20 秒（金色）、蛋糕約 8 秒。語音依序念完，皇冠只念「B送了皇冠」。
+    7. **限制與 XSS**：
+       - 留言輸入 51 個字：字數變紅，禮物按鈕全部停用，提示「最多 50 字」；刪到 50 字恢復。
+       - 送出 `<img src=x onerror=alert(1)>` 當留言：卡片、聊天室都顯示原文，不跳出 alert，語音照念原文。
+       - 只輸入空白就送：視為沒有留言。
+    8. **語音被擋**：訪客開一個新的 `/watch` 分頁後**完全不要點頁面**，等 B 送禮：影片右上角出現「🔈 點一下啟用語音」。點它後開始念剛才那則；之後的禮物直接念。
+    9. **語音開關**：
+       - 訪客按「語音：關」，正在念的語音停止，之後不念；重新整理後仍是關閉。卡片、聊天室與排行榜不受影響。
+       - A 按主播頁的「語音：關」，不影響同一瀏覽器另開的觀眾頁開關。
+    10. **停播**：A 停播時卡片與排隊立即清空，未念完的語音停止；重新開播後卡片從空白開始。
+    11. **跨日**（選做）：把電腦時間調到台灣時間 23:59 後開 `/watch` 並領取，等過了午夜，按鈕自動恢復「領取今日點數」。測完改回正確時間。
+    12. 以 DevTools 手機寬度（約 375px）檢查：「領取今日點數」與點數同列或換行不超出、留言欄與字數不擠壓、聊天欄兩個開關正常換行、語音提示不超出影片。
+
+    已知限制：
+    - 語音使用作業系統內建的中文語音，音色與速度依電腦而定；沒有中文語音的電腦會用預設語音念。
+    - 語音只在各自的瀏覽器播放，不混進直播聲音；主播用喇叭時麥克風會收進去再送給觀眾。
+    - 每日領點沒有額外限流，重複請求都會被唯一限制擋下並回滾。
+    - 點數不轉給主播；回復結構時已領的點數保留。
 
 本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
 
@@ -330,10 +381,42 @@ Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷�
 若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
 
 ```powershell
-node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs
 ```
 
-前端測試使用假的 Socket／RTCPeerConnection／裝置／螢幕擷取／canvas／Web Audio，不會要求真實鏡頭、麥克風或螢幕。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過；濾鏡、背景音樂與螢幕分享的模擬測試也只能證明軌道替換與清理流程，不能代替實際畫面、文字清晰度、延遲與音質驗收。
+前端測試使用假的 Socket／RTCPeerConnection／裝置／螢幕擷取／canvas／Web Audio／語音合成，不會要求真實鏡頭、麥克風或螢幕，也不會發出聲音。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過；濾鏡、背景音樂與螢幕分享的模擬測試也只能證明軌道替換與清理流程，不能代替實際畫面、文字清晰度、延遲與音質驗收；語音測試只能證明念出的文字、排隊與被擋時的提示流程，不能代替實際聽到的聲音。
+
+`feature/points-superchat` 本機驗證（2026/11/11）：
+
+- Python unittest：共 **238 項，233 通過、0 失敗／錯誤、5 跳過**（跳過：選用 MySQL 整合三項（原有、禮物、本分支新增）、Bash、Caddy）。新增 49 項：
+  - **台灣日期**：UTC 15:59:59 仍是當天、16:00:00 起算隔天；距午夜秒數與跨年。
+  - **每日領點（SQLite）**：加 500 點並寫紀錄；同一天第二次回 `ALREADY_CLAIMED`、點數與筆數不變；隔天可再領且保留前一天紀錄；繞過程式直接插入重複列會被唯一限制拒絕；**8 條執行緒同時用同一登入領取、以及同帳號兩個登入工作階段各用自己的連線同時領取，都只成功 1 次**、點數 1500、紀錄 1 筆；登出、過期、無登入不能領；不合法的點數或日期整筆拒絕。
+  - **MySQL 替身**：`FOR UPDATE` 後先 INSERT 再加點、全部參數化；1062 重複鍵轉成 `ALREADY_CLAIMED` 並 rollback、不加點；其他錯誤不洩漏訊息；已有禮物結構的舊庫只多一句 `ADD COLUMN message`，沒有 UPDATE／DELETE／DROP。
+  - **斗內留言**：存進送禮紀錄並廣播到主播、觀眾、訪客與聊天室；`<img …>` 原文保存；50 字（含 emoji）可送，51 字、空字元、單獨 surrogate、非字串都回 `INVALID_MESSAGE` 且不扣點、不廣播；空白存成 NULL；不寫進 `messages`。
+  - **舊庫升級**：已有送禮紀錄的 SQLite 升級後帳號、點數、訊息與送禮紀錄逐欄不變，留言為 NULL，可重複初始化。
+  - **遷移／回復工具**：check 不改檔、不建檔；apply 只新增結構、可重跑、尚未做禮物升級的舊庫也一併補齊；rollback 缺少旗標或備份就拒絕，成功時只移除新表與留言欄位、已領點數保留、可再遷移；MySQL 回復只用 root socket 執行兩句既定 DDL；錯誤訊息不洩漏密碼；release 允許清單包含新檔。
+  - **選用 MySQL 整合**（預設跳過）：在 `streamtogether_test_` 開頭的獨立測試庫，6 條執行緒同時領點只成功 1 次，並寫入含 emoji 的留言。
+  - 既有測試調整：`gift:sync` 完整比對多了 `daily: null`、`chat:gift` 多了 `message: null`、MySQL 全新結構的 `CREATE TABLE` 由 4 句變 5 句。
+- JavaScript node:test：**137 通過、0 失敗**，新增 19 項：
+  - `test_speech_client.mjs`（8 項）：念出文字格式、zh-TW 與語音選擇、一次一則、關閉與不支援、頁面沒被點過時提示並保留、`not-allowed` 時放回佇列、10 則上限丟最舊、瀏覽器沒回報念完時 30 秒後跳到下一則、speak 例外不卡住。
+  - `test_superchat_client.mjs`（5 項）：價格分級與停留時間、textContent 顯示、沒有留言不產生留言列、一次一張與排隊數、佇列上限與 clear。
+  - `test_chat_client.mjs`（1 項）：禮物行另起一行顯示留言（textContent），非字串或空白留言略過。
+  - `test_media_pages.mjs`（5 項）：領點按鈕各狀態、送出只帶事件、成功後「明天再來」並排程午夜重新同步；已領與另一分頁先領；留言隨禮物送出、超過 50 字停用、成功清空與失敗保留；觀眾頁語音、被擋提示、點一下解除、開關偏好；主播大卡片、排隊、停留時間、語音與停播清除。測試用的假頁面加入新的 DOM id 與 `speech.js`。
+- `pip check` 通過。以暫存 SQLite（放在 Claude 的暫存資料夾，不用 `instance/`）與測試用 SECRET_KEY 實際啟動網站：`/health`、`/watch`、`/static/js/speech.js` 等靜態檔回 200，`/watch` 有領點按鈕、留言欄、語音開關與提示；訪客開 `/broadcast` 回 302；`migrate_points_superchat` 檢查為 `ready`，`rollback_points_superchat` 唯讀檢查列出 `will_drop`。
+- 本機 SQLite 遷移（使用者授權後執行）：先以 `deploy.backup_sqlite` 備份到被 Git 忽略的 `instance/backups/`，再執行 `migrate_points_superchat` 的 check → apply → check，狀態由 `migration_needed` 變為 `ready`。前後帳號 2、訊息 1、送禮紀錄 5 筆不變；領點紀錄 0 筆、有留言的送禮 0 筆。備份與遷移後的 `users`、`auth_sessions`、`messages`、`gift_transactions` 原有欄位逐列摘要相同，新增的 `message` 皆為 NULL，integrity 為 ok、外鍵違規為 0。沒有執行回復；沒有對 Azure 或正式 MySQL 做任何操作。
+- 使用者本機人工驗收（2026/11/11）：
+  - 領點後點數加 500，按鈕顯示「明天再來」（第 2 小步）
+  - 附留言送禮時，主播頁大卡片顯示、語音念出正常；聊天室禮物行顯示留言（第 5 小步）
+  - 送 XSS 字串當留言時只顯示原文（第 7 小步）
+  - 未點擊過的頁面收到禮物時提示「點一下啟用語音」（第 8 小步）
+- **尚未人工驗收：**真實 MySQL 8 引擎（DATE 欄位、唯一鍵、`CHECK`、回復 DDL）、正式環境升級、Safari／Firefox 語音、手機實機與跨網路。
+- 下列小步未在本次回報中，不推定通過：
+  - 第 2 小步的重新整理／重啟網站後仍是「明天再來」、不開播也能領、訪客看不到按鈕
+  - 兩分頁同時領點（第 3 小步）、Console 繞過前端（第 4 小步）
+  - 卡片排隊與各價格的停留時間（第 6 小步）
+  - 51 字停用與只有空白的留言（第 7 小步）
+  - 點一下後開始念出（第 8 小步）
+  - 語音開關與偏好記憶（第 9 小步）、停播清除（第 10 小步）、跨日恢復（第 11 小步）、手機寬度（第 12 小步）
 
 `feature/screen-share` 本機驗證（2026/11/11）：
 
@@ -532,16 +615,16 @@ streamtogether/
 ├── database.py                  SQLite／MySQL 資料層與非破壞性遷移
 ├── chat.py                      聊天室（訪客唯讀）、輸入驗證、每帳號限流、即時事件與彈幕廣播
 ├── webrtc.py                    主播權限、逐觀眾 signaling、直播標題、觀看人數、登出清理
-├── gifts.py                     禮物目錄（伺服器價格）、送禮交易與廣播
-├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions
+├── gifts.py                     禮物目錄（伺服器價格）、送禮交易（含斗內留言）、每日領點與廣播
+├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions／daily_point_claims
 ├── schema.mysql.sql             MySQL 對應結構
 ├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
 ├── static/css/                  style、chat、media、auth
-├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts、danmaku、studio-effects（濾鏡、背景音樂與螢幕分享）
+├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（含主播斗內大卡片）、danmaku、studio-effects（濾鏡、背景音樂與螢幕分享）、speech（斗內語音）
 ├── static/vendor/               Socket.IO 固定版本、授權及來源
-├── tests/                       帳號、資料、聊天、影音、禮物、首頁與 JS 模擬測試
-├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級
-├── deploy/                      正式入口、設定範本、檢查／備份／封裝／遷移工具（含 migrate_gifts／rollback_gifts）
+├── tests/                       帳號、資料、聊天、影音、禮物、領點、首頁與 JS 模擬測試
+├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級、第 15 節領點與斗內留言升級
+├── deploy/                      正式入口、設定範本、檢查／備份／封裝／遷移工具（含 migrate_gifts／rollback_gifts、migrate_points_superchat／rollback_points_superchat）
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore

@@ -274,6 +274,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
 }
 
@@ -281,8 +282,16 @@
   font-size: var(--fs-base);
 }
 
-/* 彈幕開關：開啟時用品牌色，覆寫下方「aria-pressed=true 代表關鏡頭／靜音」的警示樣式。 */
-.live-page .danmaku-toggle {
+.chat-header-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 彈幕／語音開關：開啟時用品牌色，覆寫下方「aria-pressed=true 代表關鏡頭／靜音」的警示樣式。 */
+.live-page .danmaku-toggle,
+.live-page .tts-toggle {
   flex: 0 0 auto;
   min-height: 2rem;
   padding: var(--space-1) var(--space-3);
@@ -290,15 +299,57 @@
   font-size: var(--fs-sm);
 }
 
-.live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled) {
+.live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled),
+.live-page .tts-toggle[aria-pressed="true"]:not(:disabled) {
   color: var(--accent-text);
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 
-.live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled):hover {
+.live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled):hover,
+.live-page .tts-toggle[aria-pressed="true"]:not(:disabled):hover {
   color: var(--text);
   background: var(--accent);
+}
+
+/* 語音被瀏覽器擋下時的提示：疊在影片右上角，可點擊；點頁面其他地方也會解除。 */
+.live-page .tts-unlock {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 2;
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-pill);
+  color: #1a1300;
+  background: var(--gold);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  animation: tts-nudge 1.6s ease-in-out infinite;
+}
+
+/* 只用外框光暈提醒，按鈕本身不縮放，方便點擊。 */
+@keyframes tts-nudge {
+  0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 0 var(--gold-soft); }
+  50% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 8px var(--gold-soft); }
+}
+
+.live-page .tts-unlock[hidden] {
+  display: none;
+}
+
+.live-page .tts-unlock:hover:not(:disabled) {
+  color: #1a1300;
+  border-color: var(--text);
+  background: var(--gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-page .tts-unlock {
+    animation: none;
+  }
 }
 
 .watch-chat .conversation {
@@ -468,6 +519,49 @@
   font-size: var(--fs-base);
 }
 
+/* 點數與每日領點按鈕同一列，空間不足時換行。 */
+.live-page .points-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.live-page .daily-claim {
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-pill);
+  color: #1a1300;
+  background: var(--gold);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+/* 覆寫 style.css 的 button:hover（品牌紫），維持金色只稍微提亮。 */
+.live-page .daily-claim:hover:not(:disabled) {
+  color: #1a1300;
+  background: var(--gold);
+  filter: brightness(1.08);
+}
+
+/* 已領過（明天再來）或送出中：改成低調的停用樣式。 */
+.live-page .daily-claim:disabled {
+  color: var(--text-faint);
+  border-color: var(--border);
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+
+.live-page .daily-claim[hidden] {
+  display: none;
+}
+
+/* 斗內留言欄：沿用直播標題欄位的版面（.title-field）。 */
+.live-page .gift-message-field {
+  margin-top: var(--space-3);
+}
+
 .live-page .gift-bar {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
@@ -574,6 +668,125 @@
   padding: var(--space-4) 0;
   color: var(--text-faint);
   text-align: center;
+}
+
+/* ===== 主播頁斗內大卡片：一次一張，顏色與停留時間依價格分級（gifts.js 的 SUPERCHAT_TIERS） ===== */
+.superchat-panel .superchat-empty {
+  margin: 0;
+  padding: var(--space-5) var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.superchat-panel .superchat-empty[hidden],
+.superchat-panel .superchat-queue[hidden] {
+  display: none;
+}
+
+.superchat {
+  --superchat-color: var(--text-muted);
+  --superchat-soft: var(--surface-2);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-4) var(--space-4) var(--space-5);
+  overflow: hidden;
+  border: 2px solid var(--superchat-color);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, var(--superchat-soft), var(--surface) 75%);
+  box-shadow: var(--shadow-card);
+  animation: superchat-in 0.35s ease-out;
+}
+
+.superchat-tier-2 { --superchat-color: var(--accent); --superchat-soft: var(--accent-soft); }
+.superchat-tier-3 { --superchat-color: var(--live); --superchat-soft: var(--live-soft); }
+.superchat-tier-4 {
+  --superchat-color: var(--gold);
+  --superchat-soft: var(--gold-soft);
+  box-shadow: var(--shadow-card), 0 0 24px var(--gold-soft);
+}
+
+.superchat-emoji {
+  font-size: 3rem;
+  line-height: 1;
+}
+
+.superchat-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.superchat-sender {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+
+.superchat-gift {
+  color: var(--superchat-color);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.superchat-tier-1 .superchat-gift {
+  color: var(--text-muted);
+}
+
+/* 留言是卡片重點：字級最大，保留換行並允許長字斷行。 */
+.superchat-message {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.25);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 剩餘時間：動畫長度由 gifts.js 依價格設定在 inline style。 */
+.superchat-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: var(--superchat-color);
+  transform-origin: left center;
+  animation: superchat-progress linear forwards;
+}
+
+.superchat-queue {
+  margin: var(--space-3) 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-align: right;
+}
+
+@keyframes superchat-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes superchat-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 減少動態：卡片直接出現、進度條不動；計時器照常換下一張。 */
+  .superchat,
+  .superchat-progress {
+    animation: none;
+  }
 }
 
 /* 連線數據：原生 details 可收合 */

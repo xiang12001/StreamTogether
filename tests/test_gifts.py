@@ -389,7 +389,7 @@ class GiftSocketTests(unittest.TestCase):
             }])
         self.assertEqual(self.received(chat, "chat:gift", CHAT), [{
             "id": show["id"], "nickname": "觀眾甲", "gift_code": "rocket", "gift_name": "火箭",
-            "emoji": "🚀", "price": 200, "created_at": show["created_at"],
+            "emoji": "🚀", "price": 200, "message": None, "created_at": show["created_at"],
         }])
         host_id = self.query("SELECT id FROM users WHERE username = '主播甲'")[0][0]
         self.assertEqual(self.query(
@@ -460,7 +460,7 @@ class GiftSocketTests(unittest.TestCase):
     def test_sync_reports_catalog_balance_and_current_stream_leaderboard(self):
         guest, _ = self.viewer()
         idle = self.send(guest, "gift:sync")
-        self.assertEqual(idle, {"ok": True, "catalog": catalog(), "balance": None,
+        self.assertEqual(idle, {"ok": True, "catalog": catalog(), "balance": None, "daily": None,
                                 "leaderboard": {"stream_id": None, "version": 0, "entries": []}})
         host, _, state = self.live()
         viewer, _ = self.viewer("觀眾甲")

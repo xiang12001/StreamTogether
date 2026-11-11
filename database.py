@@ -21,6 +21,20 @@ MYSQL_ADD_POINTS = (
     "ALTER TABLE users ADD COLUMN points INT NOT NULL DEFAULT 1000, "
     "ADD CONSTRAINT chk_users_points CHECK (points >= 0)"
 )
+# 每日免費領點的點數（台灣時間每天一次）；每筆紀錄另存 amount，日後調整也能對帳。
+DAILY_CLAIM_POINTS = 500
+# 斗內留言上限（Unicode code point），與 schema 的 CHECK 一致（測試會檢查）。
+GIFT_MESSAGE_MAX_LENGTH = 50
+# 舊 gift_transactions 補留言欄位：可為 NULL，舊紀錄維持 NULL，不寫入任何既有列。
+SQLITE_ADD_GIFT_MESSAGE = (
+    "ALTER TABLE gift_transactions ADD COLUMN message TEXT "
+    "CHECK (message IS NULL OR length(message) BETWEEN 1 AND 50)"
+)
+MYSQL_ADD_GIFT_MESSAGE = (
+    "ALTER TABLE gift_transactions ADD COLUMN message VARCHAR(50) NULL, "
+    "ADD CONSTRAINT chk_gift_transactions_message "
+    "CHECK (message IS NULL OR CHAR_LENGTH(message) BETWEEN 1 AND 50)"
+)
 
 
 class StorageError(RuntimeError):
@@ -38,6 +52,10 @@ class GiftError(ValueError):
         super().__init__(message)
         self.code = code
         self.balance = balance
+
+
+class PointsClaimError(GiftError):
+    """每日領點被拒絕（今天已領過）；整筆交易已回滾，balance 為目前餘額。"""
 
 
 def _timestamp():
@@ -210,31 +228,100 @@ class DatabaseStore:
             row = cursor.fetchone()
             return int(row["points"]) if row is not None else None
 
-    def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, now=None):
-        """同一筆交易內：驗證登入 → 條件式扣點 → 寫入送禮紀錄，只 commit 一次。
+    def get_points_status(self, token_hash, claim_date, now=None):
+        """一次查詢回傳點數與今天（台灣日期）是否已領點；訪客、登出或過期回傳 None。"""
+        if not token_hash:
+            return None
+        now = int(time.time()) if now is None else int(now)
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(
+                cursor,
+                "SELECT u.points, (SELECT COUNT(*) FROM daily_point_claims AS c "
+                "WHERE c.user_id = u.id AND c.claim_date = ?) AS claims "
+                "FROM auth_sessions AS s JOIN users AS u ON u.id = s.user_id "
+                "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
+                (claim_date, token_hash, now),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            return {"balance": int(row["points"]), "claimed_today": int(row["claims"]) > 0}
+
+    def _locked_session_user(self, cursor, token_hash, now):
+        """寫入交易內重新驗證登入並鎖住帳號列；登入無效時回傳 None。"""
+        # 與登出共用同一個寫入鎖（SQLite）／列鎖（MySQL），登出後的舊 socket 無法改動點數。
+        self._execute(
+            cursor,
+            "SELECT u.id, u.username, u.points FROM auth_sessions AS s "
+            "JOIN users AS u ON u.id = s.user_id "
+            "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?" + self.row_lock,
+            (token_hash, now),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        return {"id": row["id"], "username": row["username"], "points": int(row["points"])}
+
+    def claim_daily_points(self, token_hash, *, claim_date, amount=DAILY_CLAIM_POINTS, now=None):
+        """同一筆交易內：驗證登入 → 寫入領點紀錄 → 加點，只 commit 一次。
+
+        不先查詢「今天領過沒」：直接 INSERT，由 (user_id, claim_date) 唯一限制擋下重複，
+        同時送出的兩個請求也只有一個能成功。重複時丟 PointsClaimError 並整筆回滾。
+        claim_date 由呼叫端以台灣時間計算，不接受瀏覽器傳來的值。登入無效時回傳 None。
+        """
+        if not token_hash:
+            return None
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("領取點數必須是正整數。")
+        now = int(time.time()) if now is None else int(now)
+        created_at = _timestamp()
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            user = self._locked_session_user(cursor, token_hash, now)
+            if user is None:
+                return None
+            balance = user["points"] + amount
+            try:
+                self._execute(
+                    cursor,
+                    "INSERT INTO daily_point_claims (user_id, claim_date, amount, balance_after, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (user["id"], claim_date, amount, balance, created_at),
+                )
+            except self.errors as error:
+                if self._is_duplicate(error):
+                    raise PointsClaimError(
+                        "ALREADY_CLAIMED", "今天已經領過點數，明天再來。", user["points"],
+                    ) from None
+                raise
+            claim_id = cursor.lastrowid
+            self._execute(cursor, "UPDATE users SET points = points + ? WHERE id = ?", (amount, user["id"]))
+            if cursor.rowcount != 1:
+                raise StorageError("領取點數未能完成，請稍後再試。")
+            return {
+                "id": claim_id, "user_id": user["id"], "claim_date": claim_date, "amount": amount,
+                "balance": balance, "created_at": created_at,
+            }
+
+    def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, message=None, now=None):
+        """同一筆交易內：驗證登入 → 條件式扣點 → 寫入送禮紀錄（含留言），只 commit 一次。
 
         任何一步失敗（含 GiftError）都整筆回滾，不會只扣點沒紀錄。price 由呼叫端的
-        伺服器目錄決定，這裡不接受瀏覽器傳來的值。登入無效時回傳 None。
+        伺服器目錄決定，這裡不接受瀏覽器傳來的值；message 須由呼叫端先驗證，沒有留言為 None。
+        登入無效時回傳 None。
         """
         if not token_hash:
             return None
         if type(price) is not int or price <= 0:
             raise ValueError("禮物價格必須是正整數。")
+        if message is not None and (not isinstance(message, str) or not message
+                                    or len(message) > GIFT_MESSAGE_MAX_LENGTH):
+            raise ValueError("斗內留言格式不正確。")
         now = int(time.time()) if now is None else int(now)
         created_at = _timestamp()
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
-            # 與登出共用同一個寫入鎖（SQLite）／列鎖（MySQL），登出後的舊 socket 無法扣點。
-            self._execute(
-                cursor,
-                "SELECT u.id, u.username, u.points FROM auth_sessions AS s "
-                "JOIN users AS u ON u.id = s.user_id "
-                "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?" + self.row_lock,
-                (token_hash, now),
-            )
-            row = cursor.fetchone()
-            if row is None:
+            sender = self._locked_session_user(cursor, token_hash, now)
+            if sender is None:
                 return None
-            sender = {"id": row["id"], "username": row["username"], "points": int(row["points"])}
             if receiver_id is not None and sender["id"] == receiver_id:
                 raise GiftError("SELF_GIFT", "主播不能送禮給自己。", sender["points"])
             # 條件式扣點：餘額不足時影響 0 列，同時保證點數不會變成負數。
@@ -250,13 +337,13 @@ class DatabaseStore:
             self._execute(
                 cursor,
                 "INSERT INTO gift_transactions (stream_id, sender_id, receiver_id, gift_code, "
-                "price, balance_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at),
+                "price, balance_after, created_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at, message),
             )
             return {
                 "id": cursor.lastrowid, "sender_id": sender["id"], "username": sender["username"],
                 "stream_id": stream_id, "gift_code": gift_code, "price": price,
-                "balance": balance, "created_at": created_at,
+                "balance": balance, "created_at": created_at, "message": message,
             }
 
     def gift_leaderboard(self, stream_id, limit=LEADERBOARD_LIMIT):
@@ -291,6 +378,7 @@ _REQUIRED_COLUMNS = {
     "messages": {"id", "nickname", "content", "created_at"},
     "gift_transactions": {"id", "stream_id", "sender_id", "receiver_id", "gift_code", "price",
                           "balance_after", "created_at"},
+    "daily_point_claims": {"id", "user_id", "claim_date", "amount", "balance_after", "created_at"},
 }
 
 
@@ -360,6 +448,9 @@ class SQLiteStore(DatabaseStore):
             if "users" in tables and "points" not in columns["users"]:
                 # 既有帳號直接取得 DEFAULT 1000；其他欄位與資料維持原值。
                 connection.execute(SQLITE_ADD_POINTS)
+            if "gift_transactions" in tables and "message" not in columns["gift_transactions"]:
+                # 舊送禮紀錄的留言維持 NULL；不改動任何既有列。
+                connection.execute(SQLITE_ADD_GIFT_MESSAGE)
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise StorageError("既有資料包含無效帳號關聯；未刪除資料，請先人工檢查。")
 
@@ -453,6 +544,9 @@ class MySQLStore(DatabaseStore):
             if "users" in columns and "points" not in columns["users"]:
                 # 既有帳號由 DEFAULT 取得 1000；只新增欄位，不 UPDATE 任何既有列。
                 cursor.execute(MYSQL_ADD_POINTS)
+            if "gift_transactions" in columns and "message" not in columns["gift_transactions"]:
+                # 舊送禮紀錄的留言維持 NULL；只新增欄位與 CHECK。
+                cursor.execute(MYSQL_ADD_GIFT_MESSAGE)
             connection.commit()
 
 

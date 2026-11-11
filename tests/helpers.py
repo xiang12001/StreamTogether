@@ -61,6 +61,59 @@ def step04_rows(path):
         return {table: connection.execute(sql).fetchall() for table, sql in STEP04_SELECTS.items()}
 
 
+# 禮物上線後、每日領點與斗內留言之前的 SQLite 結構：users 有 points，gift_transactions 沒有 message，
+# 也沒有 daily_point_claims。只用於暫存測試目錄。
+GIFT_ERA_GIFT_TABLE = """
+CREATE TABLE gift_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stream_id TEXT NOT NULL CHECK (length(stream_id) BETWEEN 1 AND 64),
+    sender_id INTEGER NOT NULL REFERENCES users(id),
+    receiver_id INTEGER NOT NULL REFERENCES users(id),
+    gift_code TEXT NOT NULL CHECK (length(gift_code) BETWEEN 1 AND 20),
+    price INTEGER NOT NULL CHECK (price > 0),
+    balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+    created_at TEXT NOT NULL
+);
+"""
+
+GIFT_ERA_ROWS = {
+    # 使用者 3 送了皇冠與玫瑰給使用者 8，剩 490 點；使用者 8 維持預設 1000 點。
+    "gift_transactions": [(1, "stream-old", 3, 8, "crown", 500, 500, "2026-11-10T00:00:00.000+00:00"),
+                          (2, "stream-old", 3, 8, "rose", 10, 490, "2026-11-10T00:01:00.000+00:00")],
+    "points": [(3, 490), (8, 1000)],
+}
+
+GIFT_ERA_SELECTS = {
+    "gift_transactions": "SELECT id, stream_id, sender_id, receiver_id, gift_code, price, balance_after, "
+                         "created_at FROM gift_transactions ORDER BY id",
+    "points": "SELECT id, points FROM users ORDER BY id",
+}
+
+
+def create_gift_era_database(path):
+    """建立已有禮物紀錄、但還沒有領點表與留言欄位的舊版資料庫。"""
+    create_step04_database(path)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute(
+            "ALTER TABLE users ADD COLUMN points INTEGER NOT NULL DEFAULT 1000 CHECK (points >= 0)"
+        )
+        connection.executescript(GIFT_ERA_GIFT_TABLE)
+        connection.executemany("INSERT INTO gift_transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                               GIFT_ERA_ROWS["gift_transactions"])
+        # 只在暫存測試庫設定送禮後的餘額。
+        connection.executemany("UPDATE users SET points = ? WHERE id = ?",
+                               [(points, user_id) for user_id, points in GIFT_ERA_ROWS["points"]])
+        connection.commit()
+
+
+def gift_era_rows(path):
+    """讀回舊有表與送禮紀錄的原始欄位，用來證明遷移／回復沒有改動既有資料。"""
+    rows = step04_rows(path)
+    with closing(sqlite3.connect(path)) as connection:
+        rows.update({name: connection.execute(sql).fetchall() for name, sql in GIFT_ERA_SELECTS.items()})
+    return rows
+
+
 def csrf_from(client, path="/login"):
     response = client.get(path)
     assert response.status_code == 200, (path, response.status_code)

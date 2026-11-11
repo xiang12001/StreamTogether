@@ -18,7 +18,8 @@ DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile"
                 "caddy.service.d/streamtogether.conf", "mysql/streamtogether.cnf", "requirements.txt",
                 "wsgi.py", "check_config.py", "validate_caddy.py", "package_release.py",
                 "backup_sqlite.py", "init_mysql.py", "migrate_sqlite_to_mysql.py",
-                "migrate_gifts.py", "rollback_gifts.py")
+                "migrate_gifts.py", "rollback_gifts.py",
+                "migrate_points_superchat.py", "rollback_points_superchat.py")
 
 # 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
 PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.py", "webrtc.py",
@@ -33,6 +34,7 @@ PRODUCTION_ASSET_FILES = (
     "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",
     "static/js/app.js", "static/js/chat.js", "static/js/broadcast.js", "static/js/watch.js",
     "static/js/webrtc-common.js", "static/js/gifts.js", "static/js/danmaku.js", "static/js/studio-effects.js",
+    "static/js/speech.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )

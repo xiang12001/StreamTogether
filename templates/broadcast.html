@@ -32,6 +32,8 @@
                 <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
                 {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住；文字與 aria-pressed 由 broadcast.js 設定。 #}
                 <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關本機預覽上的彈幕">彈幕：開</button>
+                {# 斗內語音只在這台電腦播放；偏好與觀眾頁分開記住。 #}
+                <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
               </div>
             </div>
             <div class="video-stage">
@@ -51,6 +53,8 @@
               <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
               <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
               <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
+              {# 瀏覽器擋下語音時由 broadcast.js 顯示；點這裡或頁面任何地方都會開始念。 #}
+              <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
             </div>
             {# 標題只存在伺服器記憶體，停播即清除；開播後鎖定，輸入框保留文字方便下次開播。 #}
             <div class="title-field">
@@ -135,6 +139,13 @@
         </div>
 
         <aside class="studio-side" aria-label="直播概況">
+          {# 斗內大卡片：一次一張、其餘排隊；禮物越貴停留越久。內容由 gifts.js 以 textContent 產生。 #}
+          <section class="superchat-panel card" aria-labelledby="superchat-heading">
+            <h2 id="superchat-heading" class="card-title">💬 斗內留言<span class="muted">越貴顯示越久</span></h2>
+            <div id="superchat-stage" class="superchat-stage" aria-live="polite"></div>
+            <p id="superchat-empty" class="media-note superchat-empty">開播後，觀眾的禮物與留言會在這裡放大顯示。</p>
+            <p id="superchat-queue" class="superchat-queue" hidden></p>
+          </section>
           {# 觀看人數由伺服器推送（含等待開播的訪客）；影音連線是本頁實際建立的 WebRTC 連線數。 #}
           <div class="card stat-card">
             <span class="stat-label">目前觀看人數</span>
@@ -157,6 +168,7 @@
               <li><span aria-hidden="true">⚠️</span>關閉此分頁會結束直播</li>
               <li><span aria-hidden="true">🎵</span>預覽聽不到背景音樂，請戴耳機開觀眾頁確認</li>
               <li><span aria-hidden="true">🖥️</span>分享其他分頁時可切過去操作，但不要關閉這一頁</li>
+              <li><span aria-hidden="true">🔊</span>斗內語音請戴耳機聽，避免麥克風收進去再送給觀眾</li>
             </ul>
           </section>
         </aside>
