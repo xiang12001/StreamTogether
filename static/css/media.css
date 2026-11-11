@@ -370,6 +370,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 主播分享螢幕時的標籤：品牌色膠囊，與 LIVE 徽章並排；顯示與否由 watch.js 控制。 */
+.badge-screen {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
 .streamer-sub {
   margin: 2px 0 0;
   color: var(--text-muted);
@@ -779,7 +785,48 @@
   pointer-events: none;
 }
 
-/* ===== 直播效果：濾鏡與背景音樂 ===== */
+/* 分享中的螢幕預覽：疊在鏡頭預覽上；開鏡頭小視窗時再被 canvas 蓋住。不攔截點擊。 */
+.live-page .screen-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  pointer-events: none;
+}
+
+/* ===== 直播效果：螢幕分享、濾鏡與背景音樂 ===== */
+.screen-share-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+}
+
+.screen-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.screen-options .monitor-field {
+  margin-top: 0;
+}
+
+/* 分享中用品牌色，覆寫下方「aria-pressed=true 代表關鏡頭／靜音」的警示樣式。 */
+.live-page .screen-share-button[aria-pressed="true"]:not(:disabled) {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.live-page .screen-share-button[aria-pressed="true"]:not(:disabled):hover {
+  color: var(--text);
+  background: var(--accent);
+}
+
 .effects-group + .effects-group {
   margin-top: var(--space-4);
   padding-top: var(--space-4);

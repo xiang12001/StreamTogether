@@ -10,6 +10,8 @@ const video = document.getElementById("remote-video");
 const heading = document.getElementById("streamer-heading");
 const DEFAULT_HEADING = "StreamTogether 直播間";
 const viewerCount = document.getElementById("viewer-count");
+// 主播分享螢幕時顯示的標籤；依伺服器的 stream:state 切換，不影響影音連線。
+const screenBadge = document.getElementById("screen-badge");
 const status = document.getElementById("watch-status");
 const error = document.getElementById("watch-error");
 const mediaState = document.getElementById("media-state");
@@ -88,6 +90,7 @@ function renderViewerCount(count) {
 function renderHeading() {
   const title = roomState.live && typeof roomState.title === "string" ? roomState.title.trim() : "";
   heading.textContent = title || DEFAULT_HEADING;
+  screenBadge.hidden = !(roomState.live && roomState.screen_sharing === true);
 }
 
 function giftHintText() {

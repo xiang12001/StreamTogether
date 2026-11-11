@@ -1,5 +1,5 @@
-// 主播端直播效果：濾鏡（canvas 處理後送出）與背景音樂（Web Audio 混音後送出）。
-// 兩者都只在主播瀏覽器處理，伺服器與觀眾頁不需改動；頁面以 replaceTrack 換掉送出的軌道，不重新協商。
+// 主播端直播效果：濾鏡與螢幕分享的鏡頭小視窗（canvas 處理後送出）、背景音樂與分頁聲音（Web Audio 混音後送出）。
+// 都只在主播瀏覽器處理；頁面以 replaceTrack 換掉送出的軌道，不重新協商。
 // 本模組不 import 其他檔案，方便測試以 data URL 載入。
 
 function effectError(code, message) {
@@ -27,6 +27,45 @@ export function findFilter(code) {
 }
 
 export const DEFAULT_FRAME_RATE = 30;
+// canvas 輸出的解析度上限；鏡頭 720p 不受影響，分享螢幕時超過 1080p 的畫面等比縮小。
+export const MAX_OUTPUT_WIDTH = 1920;
+export const MAX_OUTPUT_HEIGHT = 1080;
+// 送出軌道的 contentHint：鏡頭與濾鏡偏好流暢（motion），螢幕分享偏好清晰（detail），讓文字看得清楚。
+export const CAMERA_CONTENT_HINT = "motion";
+export const SCREEN_CONTENT_HINT = "detail";
+
+// 瀏覽器不支援 contentHint 時略過，不影響送出。
+export function setContentHint(track, hint) {
+  if (!track) return false;
+  try {
+    track.contentHint = hint;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 等比縮到上限以內；已在範圍內時維持原尺寸。
+export function fitOutputSize(width, height, maxWidth = MAX_OUTPUT_WIDTH, maxHeight = MAX_OUTPUT_HEIGHT) {
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+// 鏡頭小視窗：圓形，直徑約為畫面短邊的 26%，貼右下角，邊距約 3.5%。
+export const PIP_SIZE_RATIO = 0.26;
+export const PIP_MARGIN_RATIO = 0.035;
+export const DEFAULT_PIP_RING_COLOR = "#ffffff";
+
+export function pipLayout(width, height) {
+  const shortSide = Math.min(width, height);
+  const diameter = Math.round(shortSide * PIP_SIZE_RATIO);
+  const margin = Math.round(shortSide * PIP_MARGIN_RATIO);
+  const radius = diameter / 2;
+  return {
+    x: width - margin - radius, y: height - margin - radius, radius, diameter,
+    ringWidth: Math.max(2, Math.round(diameter * 0.03)),
+  };
+}
 
 export function frameIntervalMs(frameRate) {
   const rate = Number(frameRate);
@@ -109,12 +148,17 @@ export class FrameTicker {
   }
 }
 
-// 從預覽 <video>（原始鏡頭）定時畫到 canvas，再以 captureStream 輸出成新的影像軌。
-// 切換濾鏡只改繪製參數，同一條輸出軌持續送出，觀眾端不需要重新連線。
+// 從來源 <video>（鏡頭或分享的螢幕）定時畫到 canvas，再以 captureStream 輸出成新的影像軌。
+// 有 overlay 時在右下角疊一個圓形鏡頭小視窗。切換濾鏡、來源或小視窗都只改繪製參數，
+// 同一條輸出軌持續送出，觀眾端不需要重新連線。
 export class FilterPipeline {
-  constructor(source, canvas, { frameRate = DEFAULT_FRAME_RATE, createWorker, onResize } = {}) {
+  constructor(source, canvas, {
+    frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, ringColor = DEFAULT_PIP_RING_COLOR,
+  } = {}) {
     this.source = source;
     this.canvas = canvas;
+    this.overlay = overlay;
+    this.ringColor = ringColor || DEFAULT_PIP_RING_COLOR;
     this.intervalMs = frameIntervalMs(frameRate);
     this.frameRate = Math.round(1000 / this.intervalMs);
     this.createWorker = createWorker;
@@ -133,6 +177,16 @@ export class FilterPipeline {
     const chosen = findFilter(code);
     if (!chosen) throw effectError("INVALID_FILTER", "未知的濾鏡。");
     this.current = chosen;
+  }
+
+  // 換主畫面來源（鏡頭 ↔ 螢幕）；新來源還沒有畫面時保留上一格，不會送出空白。
+  setSource(source) {
+    this.source = source;
+  }
+
+  // 圓形鏡頭小視窗的來源；null 代表不畫（沒分享螢幕或主播關了攝影機）。
+  setOverlay(overlay) {
+    this.overlay = overlay || null;
   }
 
   get width() { return this.canvas?.width || 0; }
@@ -154,8 +208,8 @@ export class FilterPipeline {
       this.stream = this.canvas.captureStream(this.frameRate);
       this.track = this.stream?.getVideoTracks?.()[0] || null;
       if (!this.track) throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
-      // 與鏡頭相同，頻寬不足時優先保持流暢。
-      try { this.track.contentHint = "motion"; } catch { /* 不支援 contentHint 時略過 */ }
+      // 與鏡頭相同，頻寬不足時優先保持流暢；分享螢幕時由頁面改成 detail。
+      setContentHint(this.track, CAMERA_CONTENT_HINT);
     } catch (failure) {
       this.stop();
       return Promise.reject(failure);
@@ -188,10 +242,12 @@ export class FilterPipeline {
   draw() {
     const { source, canvas, context, current } = this;
     if (this.stopped || !context || !current) return false;
-    const width = source?.videoWidth || 0;
-    const height = source?.videoHeight || 0;
-    if (!(width > 0 && height > 0)) return false;
-    // canvas 尺寸跟著鏡頭，觀眾收到的解析度與沒開濾鏡時相同（不是 canvas 預設的 300×150）。
+    const sourceWidth = source?.videoWidth || 0;
+    const sourceHeight = source?.videoHeight || 0;
+    if (!(sourceWidth > 0 && sourceHeight > 0)) return false;
+    // canvas 尺寸跟著來源，觀眾收到的解析度與沒經過 canvas 時相同（不是 canvas 預設的 300×150）；
+    // 超過 1920×1080 時等比縮小。
+    const { width, height } = fitOutputSize(sourceWidth, sourceHeight);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -208,11 +264,44 @@ export class FilterPipeline {
         context.fillRect(0, 0, width, height);
         context.globalCompositeOperation = "source-over";
       }
-      return true;
     } catch {
       // 來源暫時無法繪製（例如裝置切換中）時略過這一格，下一次再畫。
       return false;
     }
+    // 小視窗畫失敗只略過小視窗，主畫面這一格照常送出。
+    try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
+    return true;
+  }
+
+  // 取鏡頭中央的正方形，裁成圓形畫在右下角，外圈描邊；鏡頭還沒有畫面時不畫。
+  drawOverlay(width, height) {
+    const { overlay, context } = this;
+    const overlayWidth = overlay?.videoWidth || 0;
+    const overlayHeight = overlay?.videoHeight || 0;
+    if (!(overlayWidth > 0 && overlayHeight > 0)) return false;
+    const { x, y, radius, diameter, ringWidth } = pipLayout(width, height);
+    const side = Math.min(overlayWidth, overlayHeight);
+    context.save();
+    try {
+      context.filter = "none";
+      context.globalCompositeOperation = "source-over";
+      context.beginPath();
+      context.arc(x, y, radius, 0, Math.PI * 2);
+      context.closePath();
+      context.clip();
+      context.drawImage(
+        overlay, (overlayWidth - side) / 2, (overlayHeight - side) / 2, side, side,
+        x - radius, y - radius, diameter, diameter,
+      );
+    } finally {
+      context.restore();
+    }
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.lineWidth = ringWidth;
+    context.strokeStyle = this.ringColor;
+    context.stroke();
+    return true;
   }
 
   stop() {
@@ -251,9 +340,10 @@ export function clampVolume(value, fallback = 1) {
 }
 
 // 麥克風 → micGain ─┐
-// 音樂 → musicGain ─┴→ MediaStreamDestination（送給觀眾的混音軌）
-//          └→ monitorGain → 本機喇叭（本機監聽，預設 0）
-// 麥克風靜音由頁面關閉原始麥克風軌，這裡的混音軌保持啟用，音樂照常送出。
+// 音樂 → musicGain ─┼→ MediaStreamDestination（送給觀眾的混音軌）
+//   │  分頁聲音 → tabGain ─┘（分享螢幕時才接上；分頁本身已在播放，不進本機監聽）
+//   └→ monitorGain → 本機喇叭（本機監聽，預設 0）
+// 麥克風靜音由頁面關閉原始麥克風軌，這裡的混音軌保持啟用，音樂與分頁聲音照常送出。
 export class AudioMixer {
   constructor(micStream, {
     AudioContextClass = defaultAudioContext(),
@@ -267,6 +357,8 @@ export class AudioMixer {
     this.closed = false;
     this.audio = null;
     this.musicSource = null;
+    this.tabSource = null;
+    this.tabGain = null;
     this.createAudio = createAudio;
     this.onMusicState = onMusicState;
     this.context = new AudioContextClass();
@@ -349,6 +441,37 @@ export class AudioMixer {
   get hasMusic() { return !!this.audio; }
   get playing() { return !!this.audio && !this.audio.paused; }
 
+  // 分享螢幕時一併送出的分頁聲音；傳 null 中斷。成功接上回傳 true。
+  setTabAudio(stream) {
+    if (this.closed) return false;
+    this.clearTabAudio();
+    if (!stream) return false;
+    try {
+      if (!this.tabGain) {
+        this.tabGain = this.context.createGain();
+        this.tabGain.connect(this.destination);
+      }
+      this.tabSource = this.context.createMediaStreamSource(stream);
+      this.tabSource.connect(this.tabGain);
+      return true;
+    } catch {
+      this.clearTabAudio();
+      return false;
+    }
+  }
+
+  clearTabAudio() {
+    try { this.tabSource?.disconnect(); } catch { /* 已中斷 */ }
+    this.tabSource = null;
+  }
+
+  get hasTabAudio() { return !!this.tabSource; }
+
+  // 混音器不是在點擊當下建立時，AudioContext 可能被自動播放限制暫停；盡量恢復，失敗不影響直播。
+  async resume() {
+    if (!this.closed && this.context.state === "suspended") await this.context.resume();
+  }
+
   // 由使用者點擊觸發：先恢復 AudioContext（瀏覽器的自動播放限制），再播放音樂。
   async play() {
     const audio = this.audio;
@@ -367,7 +490,8 @@ export class AudioMixer {
     if (this.closed) return;
     this.closed = true;
     this.clearMusic();
-    for (const node of [this.micSource, this.micGain, this.musicGain, this.monitorGain]) {
+    this.clearTabAudio();
+    for (const node of [this.micSource, this.micGain, this.musicGain, this.monitorGain, this.tabGain]) {
       try { node?.disconnect(); } catch { /* 已中斷 */ }
     }
     this.track?.stop();
@@ -376,4 +500,50 @@ export class AudioMixer {
       closing?.catch?.(() => {});
     } catch { /* 已關閉 */ }
   }
+}
+
+// ===== 螢幕分享 =====
+export const SCREEN_UNSUPPORTED_MESSAGE = "這個瀏覽器不支援螢幕分享（手機瀏覽器目前無法分享螢幕），請改用電腦版 Chrome 或 Edge。";
+
+// 需要安全來源（localhost／HTTPS）與 getDisplayMedia；手機瀏覽器沒有這個 API。
+export function screenShareSupported(mediaDevices, secureContext = true) {
+  return !!secureContext && typeof mediaDevices?.getDisplayMedia === "function";
+}
+
+// 解析度上限 1080p（ideal／max 只會縮小，不會因為螢幕較小而失敗）；影格率最多 30。
+// selfBrowserSurface：選單不列出主播後台自己的分頁，避免畫面無限重複。
+// systemAudio：只收分頁聲音，不收整台電腦的聲音（可能包含觀眾頁的直播聲音而形成回音）。
+// 不支援這些選項的瀏覽器會忽略它們。
+export function screenCaptureOptions({ audio = false } = {}) {
+  return {
+    video: {
+      width: { max: MAX_OUTPUT_WIDTH },
+      height: { max: MAX_OUTPUT_HEIGHT },
+      frameRate: { ideal: DEFAULT_FRAME_RATE, max: DEFAULT_FRAME_RATE },
+    },
+    audio: !!audio,
+    selfBrowserSurface: "exclude",
+    systemAudio: "exclude",
+  };
+}
+
+// getDisplayMedia 需要使用者點擊：呼叫端必須在點擊處理函式中、任何 await 之前呼叫。
+export function captureScreen(mediaDevices, { audio = false } = {}) {
+  return mediaDevices.getDisplayMedia(screenCaptureOptions({ audio }));
+}
+
+const SCREEN_ERROR_MESSAGES = Object.freeze({
+  NotAllowedError: "已取消分享螢幕（或系統未允許瀏覽器錄製螢幕），畫面維持鏡頭。",
+  NotFoundError: "找不到可以分享的畫面，畫面維持鏡頭。",
+  NotReadableError: "無法擷取螢幕畫面，請關閉其他正在錄影或分享螢幕的軟體後再試。",
+  AbortError: "螢幕分享被中斷，畫面維持鏡頭，請再試一次。",
+  InvalidStateError: "請直接點「分享螢幕」按鈕再試一次。",
+  NotSupportedError: "這個瀏覽器無法分享螢幕，請改用電腦版 Chrome 或 Edge。",
+  TypeError: "這個瀏覽器無法分享螢幕，請改用電腦版 Chrome 或 Edge。",
+});
+
+export function screenShareErrorMessage(error) {
+  const name = error?.name;
+  return (typeof name === "string" && Object.hasOwn(SCREEN_ERROR_MESSAGES, name))
+    ? SCREEN_ERROR_MESSAGES[name] : "無法開始分享螢幕，畫面維持鏡頭，請再試一次。";
 }

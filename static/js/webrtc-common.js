@@ -75,6 +75,8 @@ export const VIDEO_MAX_BITRATE_BPS = 2_500_000;
 export const VIDEO_MIN_BITRATE_BPS = 500_000;
 // 頻寬不足時先降解析度、保持影格率，畫面動作較順，也較不會累積編碼佇列。
 export const DEGRADATION_PREFERENCE = "maintain-framerate";
+// 分享螢幕時相反：頻寬不足時先降影格率、保留解析度，讓文字維持清楚。切回鏡頭後改回上面的低延遲設定。
+export const SCREEN_DEGRADATION_PREFERENCE = "maintain-resolution";
 
 export function videoBitrateForViewers(count) {
   const viewers = Math.max(1, Math.floor(Number(count) || 0));
