@@ -420,6 +420,7 @@ socket.on("gift:show", (data) => {
 socket.on("gift:leaderboard", (data) => { leaderboard.apply(data); });
 // 只在直播中且觀眾開啟彈幕時顯示；沒在直播時的聊天只留在聊天室。
 socket.on("danmaku:show", (data) => { if (roomState.live && danmakuEnabled) danmaku.show(data); });
+socket.on("moderation:deleted", (data) => { danmaku.removeMessage(data?.id); });
 socket.on("viewers:count", (data) => { renderViewerCount(data?.count); });
 
 function scheduleRetry(value, delay) {

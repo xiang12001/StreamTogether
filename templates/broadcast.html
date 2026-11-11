@@ -6,9 +6,12 @@
     <title>主播後台 | StreamTogether</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
   </head>
   <body>
     {% include '_account_nav.html' %}
@@ -139,6 +142,12 @@
         </div>
 
         <aside class="studio-side" aria-label="直播概況">
+          {% include '_poll_panel.html' %}
+          <section id="host-chat" class="host-chat card" data-username="{{ current_user.username }}" aria-labelledby="host-chat-heading">
+            <h2 id="host-chat-heading" class="card-title">聊天室管理</h2>
+            <p class="stats-note">開播後可刪除觀眾的一般留言，所有人即時同步；原始紀錄保留供管理查核。禮物通知不在此功能範圍。</p>
+            {% include '_chat_panel.html' %}
+          </section>
           {# 斗內大卡片：一次一張、其餘排隊；禮物越貴停留越久。內容由 gifts.js 以 textContent 產生。 #}
           <section class="superchat-panel card" aria-labelledby="superchat-heading">
             <h2 id="superchat-heading" class="card-title">💬 斗內留言<span class="muted">越貴顯示越久</span></h2>

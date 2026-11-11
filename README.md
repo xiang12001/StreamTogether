@@ -1,5 +1,13 @@
 # StreamTogether
 
+## 新增：主播刪留言與即時投票（本機開發）
+
+分支 `feature/host-moderation-polls` 新增主播後台聊天室管理與單題即時投票。
+只有目前開播的登入工作階段可刪除觀眾一般留言／發起與結束投票；留言採軟刪除，重新整理不回復原文。
+登入觀眾每帳號每題一票；投票結果保留，停播或重啟後結束。既有帳號、聊天、禮物與點數不清空。
+本機啟動新版會只增不刪地建立四張表，已有資料先備份；沒有部署／升級 Azure 或正式 MySQL。
+使用方式、資料表、事件及逐步驗收見 [HOST-INTERACTIONS.md](HOST-INTERACTIONS.md)。
+
 電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收；每日免費領點與斗內留言語音（`feature/points-superchat`）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態

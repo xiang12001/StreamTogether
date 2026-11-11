@@ -261,3 +261,50 @@
     padding: var(--space-3);
   }
 }
+
+/* 主播聊天管理與投票：沿用全站色彩，窄螢幕保持單欄。 */
+.host-chat > .conversation {
+    height: 20rem;
+}
+.host-chat > #chat-form {
+    margin-top: var(--space-3);
+}
+.message-deleted .message-content {
+    color: var(--text-faint);
+    font-style: italic;
+}
+.delete-message {
+    margin-top: var(--space-2);
+    min-height: 2rem;
+    font-size: var(--fs-xs);
+}
+.poll-panel {
+    margin-bottom: var(--space-4);
+    overflow-wrap: anywhere;
+}
+.poll-options, .poll-create {
+    display: grid;
+    gap: var(--space-3);
+}
+.poll-option {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--surface-2);
+    border-radius: var(--radius);
+}
+.poll-option progress, .poll-create input {
+    width: 100%;
+    min-width: 0;
+}
+.poll-option progress {
+    accent-color: var(--accent);
+}
+.poll-create input {
+    padding: var(--space-2);
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font: inherit;
+}

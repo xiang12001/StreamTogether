@@ -44,15 +44,18 @@ export class DanmakuLayer {
     this.lanes = lanes;
     this.nextLane = 0;
     this.active = new Map();
+    this.deleted = new Set();
   }
 
   // 回傳是否真的顯示；格式不符、內容空白或已達上限時不動作。
   show(data) {
+    if (this.deleted.has(data?.id)) return false;
     const text = danmakuText(data?.content);
     if (!text || !this.container || this.active.size >= this.limit) return false;
     // document／setTimeout 在呼叫當下才取得，配合測試替換的假物件。
     const element = globalThis.document.createElement("span");
     element.className = "danmaku";
+    if (Number.isInteger(data?.id)) element.dataset.messageId = String(data.id);
     element.textContent = text;
     // 軌道輪流使用，讓連續訊息分散在不同高度。
     const lane = this.nextLane;
@@ -70,6 +73,15 @@ export class DanmakuLayer {
     globalThis.clearTimeout(this.active.get(element));
     this.active.delete(element);
     element.remove();
+  }
+
+  // 刪留言時，同步移除正在飛的彈幕；遲到的同一則訊息也不再顯示。
+  removeMessage(id) {
+    if (!Number.isInteger(id)) return;
+    this.deleted.add(id);
+    for (const element of [...this.active.keys()]) {
+      if (element.dataset.messageId === String(id)) this.remove(element);
+    }
   }
 
   // 停播、換場、斷線或觀眾關閉彈幕時，立即清掉畫面與計時器。

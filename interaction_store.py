@@ -1,0 +1,127 @@
+"""主播管理與投票資料層；沿用既有 SQLite／MySQL 的交易與參數化 SQL。"""
+
+import time
+from datetime import datetime, timezone
+
+
+REMOVED_MESSAGE = "此留言已由主播移除"
+
+
+class InteractionError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+class InteractionStoreMixin:
+    def _interaction_user(self, cursor, token_hash, expected_user_id=None):
+        # 寫入交易內重新驗證登入，與登出使用相同的 SQLite 寫入鎖／MySQL 列鎖。
+        user = self._locked_session_user(cursor, token_hash, int(time.time()))
+        if user is None or (expected_user_id is not None and user["id"] != expected_user_id):
+            raise InteractionError("AUTH_REQUIRED", "登入已失效，請重新登入。")
+        return user
+
+    def moderate_message(self, token_hash, moderator_id, message_id):
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._interaction_user(cursor, token_hash, moderator_id)
+            self._execute(cursor, "SELECT id, user_id FROM messages WHERE id = ?" + self.row_lock,
+                          (message_id,))
+            message = cursor.fetchone()
+            if message is None:
+                raise InteractionError("NOT_FOUND", "找不到這則留言。")
+            if message["user_id"] == moderator_id:
+                raise InteractionError("OWN_MESSAGE", "這個功能用來移除觀眾留言。")
+            self._execute(cursor, "SELECT message_id FROM message_moderations WHERE message_id = ?",
+                          (message_id,))
+            if cursor.fetchone() is None:
+                self._execute(cursor,
+                              "INSERT INTO message_moderations (message_id, moderator_id, deleted_at) "
+                              "VALUES (?, ?, ?)", (message_id, moderator_id, timestamp()))
+        return {"id": message_id, "deleted": True, "content": REMOVED_MESSAGE}
+
+    def create_poll(self, token_hash, host_id, stream_id, question, options):
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._interaction_user(cursor, token_hash, host_id)
+            self._execute(cursor, "SELECT id FROM polls WHERE active_slot = 1" + self.row_lock)
+            if cursor.fetchone() is not None:
+                raise InteractionError("POLL_ACTIVE", "請先結束目前的投票。")
+            self._execute(cursor,
+                          "INSERT INTO polls (stream_id, host_user_id, question, created_at, active_slot) "
+                          "VALUES (?, ?, ?, ?, 1)", (stream_id, host_id, question, timestamp()))
+            poll_id = cursor.lastrowid
+            for index, label in enumerate(options, 1):
+                self._execute(cursor, "INSERT INTO poll_options (poll_id, option_id, label) VALUES (?, ?, ?)",
+                              (poll_id, index, label))
+        return poll_id
+
+    def vote_poll(self, token_hash, poll_id, option_id, stream_id):
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            user = self._interaction_user(cursor, token_hash)
+            self._execute(cursor, "SELECT id, host_user_id, stream_id, closed_at FROM polls "
+                          "WHERE id = ?" + self.row_lock, (poll_id,))
+            poll = cursor.fetchone()
+            if poll is None or poll["closed_at"] is not None or poll["stream_id"] != stream_id:
+                raise InteractionError("POLL_CLOSED", "這個投票已結束。")
+            if user["id"] == poll["host_user_id"]:
+                raise InteractionError("HOST_CANNOT_VOTE", "主播可查看結果，投票開放給觀眾。")
+            self._execute(cursor, "SELECT option_id FROM poll_options WHERE poll_id = ? AND option_id = ?",
+                          (poll_id, option_id))
+            if cursor.fetchone() is None:
+                raise InteractionError("INVALID_OPTION", "投票選項不存在。")
+            self._execute(cursor, "SELECT option_id FROM poll_votes WHERE poll_id = ? AND user_id = ?",
+                          (poll_id, user["id"]))
+            if cursor.fetchone() is not None:
+                raise InteractionError("ALREADY_VOTED", "你已經投過票，不能重複投票。")
+            # 複合主鍵再保護一次：同帳號多分頁也只能保存一票。
+            self._execute(cursor, "INSERT INTO poll_votes (poll_id, user_id, option_id, created_at) "
+                          "VALUES (?, ?, ?, ?)", (poll_id, user["id"], option_id, timestamp()))
+            self._execute(cursor, "UPDATE polls SET version = version + 1 WHERE id = ?", (poll_id,))
+
+    def close_poll(self, token_hash, host_id, poll_id, stream_id):
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._interaction_user(cursor, token_hash, host_id)
+            self._execute(cursor, "SELECT id FROM polls WHERE id = ? AND host_user_id = ? AND stream_id = ?"
+                          + self.row_lock, (poll_id, host_id, stream_id))
+            if cursor.fetchone() is None:
+                raise InteractionError("NOT_FOUND", "找不到這場直播的投票。")
+            self._execute(cursor, "UPDATE polls SET closed_at = ?, active_slot = NULL, version = version + 1 "
+                          "WHERE id = ? AND closed_at IS NULL", (timestamp(), poll_id))
+
+    def close_stale_polls(self, active_stream_id=None):
+        # 停播、主播斷線或程式重啟時結束舊題目，結果保留，不清空任何投票紀錄。
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            sql = "UPDATE polls SET closed_at = ?, active_slot = NULL, version = version + 1 WHERE closed_at IS NULL"
+            parameters = (timestamp(),)
+            if active_stream_id is not None:
+                sql += " AND stream_id <> ?"
+                parameters += (active_stream_id,)
+            self._execute(cursor, sql, parameters)
+
+    def poll_snapshot(self, user_id=None):
+        # 單一讀取交易避免票數與版本取自不同時點；不回傳其他人的帳號或投票明細。
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._execute(cursor, "SELECT id, stream_id, host_user_id, question, created_at, closed_at, version "
+                          "FROM polls ORDER BY id DESC LIMIT 1")
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            poll = dict(row)
+            self._execute(cursor,
+                          "SELECT o.option_id, o.label, COUNT(v.user_id) AS votes FROM poll_options AS o "
+                          "LEFT JOIN poll_votes AS v ON v.poll_id = o.poll_id AND v.option_id = o.option_id "
+                          "WHERE o.poll_id = ? GROUP BY o.option_id, o.label ORDER BY o.option_id", (poll["id"],))
+            poll["options"] = [{"id": item["option_id"], "label": item["label"], "votes": int(item["votes"])}
+                               for item in cursor.fetchall()]
+            poll["total"] = sum(item["votes"] for item in poll["options"])
+            poll["voted_option"] = None
+            if user_id is not None:
+                self._execute(cursor, "SELECT option_id FROM poll_votes WHERE poll_id = ? AND user_id = ?",
+                              (poll["id"], user_id))
+                vote = cursor.fetchone()
+                if vote is not None:
+                    poll["voted_option"] = vote["option_id"]
+            return poll

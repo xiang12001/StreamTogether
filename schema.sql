@@ -58,3 +58,40 @@ CREATE TABLE IF NOT EXISTS daily_point_claims (
     created_at TEXT NOT NULL,
     CONSTRAINT uq_daily_point_claims_user_date UNIQUE (user_id, claim_date)
 );
+
+
+-- Host moderation and polls: additive tables; existing rows remain unchanged.
+CREATE TABLE IF NOT EXISTS message_moderations (
+    message_id INTEGER NOT NULL PRIMARY KEY,
+    moderator_id INTEGER NOT NULL,
+    deleted_at TEXT NOT NULL,
+    FOREIGN KEY (message_id) REFERENCES messages(id),
+    FOREIGN KEY (moderator_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS polls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stream_id TEXT NOT NULL,
+    host_user_id INTEGER NOT NULL,
+    question TEXT NOT NULL CHECK (length(question) BETWEEN 1 AND 100),
+    created_at TEXT NOT NULL,
+    closed_at TEXT,
+    active_slot INTEGER UNIQUE CHECK (active_slot IS NULL OR active_slot = 1),
+    version INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (host_user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS poll_options (
+    poll_id INTEGER NOT NULL,
+    option_id INTEGER NOT NULL CHECK (option_id BETWEEN 1 AND 4),
+    label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 50),
+    PRIMARY KEY (poll_id, option_id),
+    FOREIGN KEY (poll_id) REFERENCES polls(id)
+);
+CREATE TABLE IF NOT EXISTS poll_votes (
+    poll_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    option_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (poll_id, user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (poll_id, option_id) REFERENCES poll_options(poll_id, option_id)
+);

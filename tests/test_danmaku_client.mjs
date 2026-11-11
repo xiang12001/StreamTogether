@@ -111,3 +111,15 @@ test("軌道輪流使用並設定不同高度，clear 立即清掉畫面與計�
   assert.equal(timers.size, 0);
   assert.equal(danmaku.active.size, 0);
 }));
+
+test("刪除留言即移除相同 ID 的彈幕，遲到的同一則不再顯示，其他彈幕不受影響", () => withFakeDom(() => {
+  const container = node();
+  const layer = new DanmakuLayer(container);
+  layer.show(chat("remove me", 1));
+  layer.show(chat("keep me", 2));
+  layer.removeMessage(1);
+  assert.equal(container.children.length, 1);
+  assert.equal(container.children[0].textContent, "keep me");
+  assert.equal(layer.show(chat("late copy", 1)), false);
+  layer.clear();
+}));

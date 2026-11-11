@@ -11,6 +11,7 @@
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
   </head>
   <body>
     {% include '_account_nav.html' %}
@@ -44,6 +45,7 @@
         </section>
 
         <div class="watch-details">
+          {% include '_poll_panel.html' %}
           {# LIVE 徽章由 media.css 依表情按鈕是否啟用切換：watch.js 只在連線且直播中時啟用它們。 #}
           <section class="streamer-card card" aria-labelledby="streamer-heading">
             <div class="streamer-row">

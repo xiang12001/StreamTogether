@@ -1,0 +1,26 @@
+<section id="poll-panel" class="poll-panel card" aria-labelledby="poll-heading">
+  <h2 id="poll-heading" class="card-title">📊 即時投票</h2>
+  <p id="poll-status" class="media-note" role="status">正在連線並讀取投票…</p>
+  <div id="poll-result" hidden>
+    <h3 id="poll-question"></h3>
+    <div id="poll-options" class="poll-options"></div>
+    <p id="poll-total" class="media-note"></p>
+    <button id="poll-close" class="secondary-button" type="button" hidden>結束投票</button>
+  </div>
+  <form id="poll-create" class="poll-create" hidden>
+    <label for="poll-question-input">投票題目（最多 100 字）</label>
+    <input id="poll-question-input" name="question" type="text" required autocomplete="off">
+    <label for="poll-option-1">選項 1（每項最多 50 字）</label>
+    <input id="poll-option-1" type="text" required autocomplete="off">
+    <label for="poll-option-2">選項 2</label>
+    <input id="poll-option-2" type="text" required autocomplete="off">
+    <label for="poll-option-3">選項 3（選填）</label>
+    <input id="poll-option-3" type="text" autocomplete="off">
+    <label for="poll-option-4">選項 4（選填）</label>
+    <input id="poll-option-4" type="text" autocomplete="off">
+    <button id="poll-start" type="submit">發起投票</button>
+  </form>
+  <p class="stats-note">登入觀眾每題一票，送出後不能改票。結果即時更新；停播自動結束，保留結果。</p>
+  <p id="interaction-error" class="media-error" role="alert"></p>
+  <button id="interaction-refresh" class="secondary-button" type="button">重新讀取投票與權限</button>
+</section>

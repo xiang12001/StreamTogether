@@ -112,6 +112,10 @@ def register_chat_handlers(socketio):
             connections.pop(request.sid, None)
 
     def send_message(data=None):
+        with current_app.extensions["chat_message_lock"]:
+            return save_and_broadcast(data)
+
+    def save_and_broadcast(data=None):
         limiter = current_app.extensions["chat_rate_limiter"]
         user_id = stamp = None
         try:

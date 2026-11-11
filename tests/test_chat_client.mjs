@@ -29,7 +29,7 @@ function element() {
 // 訪客模板只有狀態列與訊息區，表單相關元素都不存在。
 const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "character-count", "chat-login-prompt"]);
 
-function withChat({ guest = false } = {}) {
+function withChat({ guest = false, host = false } = {}) {
   const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
     "character-count", "messages", "empty-chat", "chat-login-prompt"];
   const elements = new Map(ids.map((id) => [id, element()]));
@@ -37,6 +37,9 @@ function withChat({ guest = false } = {}) {
   elements.get("chat-form").requestSubmit = () => elements.get("chat-form").dispatch("submit");
   const conversation = element();
   const outgoing = [];
+  const documentEvents = new Map();
+  const hostPanel = element();
+  hostPanel.dataset.username = "Host";
   let ioCalls = 0;
   const socket = {
     connected: false, active: true, listeners: new Map(), disconnectCount: 0,
@@ -56,7 +59,12 @@ function withChat({ guest = false } = {}) {
   };
   vm.runInNewContext(source, {
     document: {
-      getElementById(id) { return guest && FORM_IDS.has(id) ? null : elements.get(id); },
+      getElementById(id) {
+        if (id === "host-chat") return host ? hostPanel : null;
+        return guest && FORM_IDS.has(id) ? null : elements.get(id);
+      },
+      addEventListener: (name, handler) => documentEvents.set(name, handler),
+      dispatchEvent: (event) => documentEvents.get(event.type)?.(event),
       querySelector(selector) { assert.equal(selector, ".conversation"); return conversation; },
       createElement: () => element(),
       createDocumentFragment: () => element(),
@@ -68,7 +76,7 @@ function withChat({ guest = false } = {}) {
       return socket;
     },
   }, { filename: "static/js/chat.js" });
-  return { elements, conversation, outgoing, socket, get ioCalls() { return ioCalls; } };
+  return { elements, conversation, outgoing, socket, documentEvents, get ioCalls() { return ioCalls; } };
 }
 
 const message = (id, content = "測試訊息", nickname = "帳號甲") => ({
@@ -243,4 +251,28 @@ test("網路暫斷保留草稿，namespace 拒絕則提示重新登入", () => {
   socket.server("connect_error", new Error("Connection rejected by server"));
   assert.equal(socket.disconnectCount, 1);
   assert.equal(elements.get("chat-login-prompt").hidden, false);
+});
+
+test("刪除事件先於歷史或 ACK 到達也不復活原文，重新連線仍保留墓碑", () => {
+  const { socket, elements } = withChat();
+  socket.server("chat:deleted", { id: 1 });
+  socket.server("chat:history", { messages: [message(1, "private original")] });
+  socket.server("chat:message", message(1, "late original"));
+  const row = elements.get("messages").children[0];
+  assert.equal(row.children[1].textContent, "此留言已由主播移除");
+  assert.ok(row.classes.has("message-deleted"));
+  socket.server("disconnect");
+  socket.server("chat:history", { messages: [message(1, "stale snapshot")] });
+  assert.equal(elements.get("messages").children[0].children[1].textContent, "此留言已由主播移除");
+});
+
+test("只有主播管理頁收到有效權限才顯示刪除按鈕，停播立即移除按鈕", () => {
+  const { socket, elements, documentEvents } = withChat({ host: true });
+  socket.server("chat:history", { messages: [message(1, "viewer"), message(2, "own", "Host")] });
+  assert.equal(elements.get("messages").children[0].children.length, 2);
+  documentEvents.get("host:permissions")({ detail: { allowed: true } });
+  assert.equal(elements.get("messages").children[0].children[2].textContent, "刪除留言");
+  assert.equal(elements.get("messages").children[1].children.length, 2);
+  documentEvents.get("host:permissions")({ detail: { allowed: false } });
+  assert.equal(elements.get("messages").children[0].children.length, 2);
 });

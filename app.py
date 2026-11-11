@@ -1,6 +1,7 @@
 """StreamTogether 本機網站、即時聊天室與 WebRTC signaling。"""
 
 import os
+from threading import RLock
 from datetime import timedelta
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from auth import login_required, register_auth
 from chat import ChatRateLimiter, register_chat_handlers
 from database import create_store
 from gifts import register_gift_handlers
+from interactions import register_interaction_handlers
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
 
 
@@ -54,6 +56,7 @@ def create_app(test_config=None):
     app.extensions["webrtc_room"] = LiveRoom()
     # 聊天限流狀態只在記憶體；正式環境固定 1 個 worker，重新啟動即重設。
     app.extensions["chat_rate_limiter"] = ChatRateLimiter()
+    app.extensions["chat_message_lock"] = RLock()
     store = create_store(app.config, BASE_DIR)
     app.extensions["db_store"] = store
     app.extensions["chat_store"] = store
@@ -63,6 +66,8 @@ def create_app(test_config=None):
     revoke_chat = register_chat_handlers(socketio)
     revoke_broadcast = register_webrtc_handlers(socketio)
     register_gift_handlers(socketio)
+    with app.app_context():
+        register_interaction_handlers(socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。

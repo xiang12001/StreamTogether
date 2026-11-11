@@ -193,6 +193,9 @@ def register_webrtc_handlers(socketio):
 
     def emit_state(live_room):
         emit("stream:state", live_room.state())
+        callback = current_app.extensions.get("interaction_stream_changed")
+        if callback is not None:
+            callback(live_room)
 
     def emit_viewer_count(live_room, target=None):
         # 不放進 stream:state：觀眾頁收到 state 會判斷是否換場，人數變動不該觸發。

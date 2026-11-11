@@ -17,6 +17,10 @@
   const conversation = document.querySelector(".conversation");
   const loginPrompt = document.getElementById("chat-login-prompt");
   const messages = new Map();
+  // 墓碑保留至離開頁面，避免遲到的歷史紀錄或送出確認把原文蓋回來。
+  const deletedMessages = new Set();
+  const moderationPanel = document.getElementById("host-chat");
+  let canModerate = false;
   // 禮物行（含斗內留言）只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
   const giftLines = new Map();
   const MAX_GIFT_LINES = 50;
@@ -96,6 +100,17 @@
       if (row.message) {
         const item = messageItem(row.message.nickname, row.message.created_at, row.message.content);
         item.dataset.messageId = String(row.message.id);
+        if (row.message.deleted) item.classList.toggle("message-deleted", true);
+        if (canModerate && !row.message.deleted && row.message.nickname !== moderationPanel?.dataset.username) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "secondary-button delete-message";
+          button.textContent = "刪除留言";
+          button.addEventListener("click", () => {
+            document.dispatchEvent(new CustomEvent("host:delete-message", { detail: { id: row.message.id } }));
+          });
+          item.append(button);
+        }
         fragment.append(item);
       } else {
         const { gift } = row;
@@ -120,6 +135,8 @@
   }
 
   function addMessage(message) {
+    if (message.deleted) deletedMessages.add(message.id);
+    if (deletedMessages.has(message.id)) message = { ...message, deleted: true, content: "此留言已由主播移除" };
     messages.set(message.id, message);
     if (Number.isInteger(message.id)) latestMessageId = Math.max(latestMessageId, message.id);
   }
@@ -151,11 +168,23 @@
     addMessage(message);
     renderMessages();
   });
+  socket.on("chat:deleted", (message) => {
+    if (!Number.isInteger(message?.id)) return;
+    deletedMessages.add(message.id);
+    if (messages.has(message.id)) addMessage({ ...messages.get(message.id), deleted: true });
+    renderMessages();
+  });
+  document.addEventListener?.("host:permissions", (event) => {
+    canModerate = !!moderationPanel && event.detail?.allowed === true;
+    renderMessages();
+  });
   socket.on("chat:gift", (gift) => {
     if (authRequired) return;
     if (addGift(gift)) renderMessages();
   });
   socket.on("disconnect", () => {
+    canModerate = false;
+    renderMessages();
     if (authRequired) return;
     historyReady = false;
     updateForm();

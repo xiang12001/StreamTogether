@@ -8,6 +8,8 @@ import time
 
 import pymysql
 
+from interaction_store import InteractionStoreMixin, REMOVED_MESSAGE
+
 
 HISTORY_LIMIT = 50
 # 新帳號與既有帳號的 Demo 點數；與 schema.sql／schema.mysql.sql 的 DEFAULT 一致（測試會檢查）。
@@ -76,7 +78,7 @@ def _statements(path):
         raise StorageError("資料庫結構檔案包含不完整的 SQL。")
 
 
-class DatabaseStore:
+class DatabaseStore(InteractionStoreMixin):
     """每次操作獨立連線，不在 Flask 執行緒間共用連線。"""
 
     placeholder = "?"
@@ -182,12 +184,19 @@ class DatabaseStore:
         with self._connection() as connection, self._cursor(connection) as cursor:
             self._execute(
                 cursor,
-                "SELECT id, nickname, content, created_at FROM messages "
-                "ORDER BY id DESC LIMIT ?",
-                (HISTORY_LIMIT,),
+                "SELECT m.id, m.nickname, CASE WHEN d.message_id IS NULL THEN m.content ELSE ? END AS content, "
+                "m.created_at, d.message_id AS deleted_id FROM messages AS m "
+                "LEFT JOIN message_moderations AS d ON d.message_id = m.id ORDER BY m.id DESC LIMIT ?",
+                (REMOVED_MESSAGE, HISTORY_LIMIT),
             )
             rows = cursor.fetchall()
-            return [dict(row) for row in reversed(rows)]
+            result = []
+            for row in reversed(rows):
+                message = dict(row)
+                if message.pop("deleted_id", None) is not None:
+                    message["deleted"] = True
+                result.append(message)
+            return result
 
     def save_message(self, token_hash, content):
         """以資料庫驗證有效登入，再原子寫入帳號名稱，避免登出後沿用舊 socket。"""
@@ -379,6 +388,10 @@ _REQUIRED_COLUMNS = {
     "gift_transactions": {"id", "stream_id", "sender_id", "receiver_id", "gift_code", "price",
                           "balance_after", "created_at"},
     "daily_point_claims": {"id", "user_id", "claim_date", "amount", "balance_after", "created_at"},
+    "message_moderations": {"message_id", "moderator_id", "deleted_at"},
+    "polls": {"id", "stream_id", "host_user_id", "question", "created_at", "closed_at", "active_slot", "version"},
+    "poll_options": {"poll_id", "option_id", "label"},
+    "poll_votes": {"poll_id", "user_id", "option_id", "created_at"},
 }
 
 

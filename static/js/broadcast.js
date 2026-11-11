@@ -965,6 +965,7 @@ socket.on("gift:show", (data) => {
 socket.on("gift:leaderboard", (data) => { if (streamId) leaderboard.apply(data); });
 // 聊天訊息只在自己直播且主播開啟彈幕時疊在預覽上。
 socket.on("danmaku:show", (data) => { if (streamId && danmakuEnabled) danmaku.show(data); });
+socket.on("moderation:deleted", (data) => { danmaku.removeMessage(data?.id); });
 socket.on("viewers:count", (data) => {
   const count = data?.count;
   audienceCount.textContent = Number.isInteger(count) && count >= 0 ? count.toLocaleString("zh-TW") : "—";
