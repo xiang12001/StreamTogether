@@ -270,9 +270,24 @@ test("只有主播管理頁收到有效權限才顯示刪除按鈕，停播立�
   const { socket, elements, documentEvents } = withChat({ host: true });
   socket.server("chat:history", { messages: [message(1, "viewer"), message(2, "own", "Host")] });
   assert.equal(elements.get("messages").children[0].children.length, 2);
-  documentEvents.get("host:permissions")({ detail: { allowed: true } });
+  // afterMessageId: 0 代表這場開播前沒有任何留言，所有觀眾留言都屬於本場。
+  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 0 } });
   assert.equal(elements.get("messages").children[0].children[2].textContent, "刪除留言");
   assert.equal(elements.get("messages").children[1].children.length, 2);
   documentEvents.get("host:permissions")({ detail: { allowed: false } });
   assert.equal(elements.get("messages").children[0].children.length, 2);
+});
+
+test("刪除按鈕只出現在本場留言（id 大於起點）；不知道起點時一律不顯示", () => {
+  const { socket, elements, documentEvents } = withChat({ host: true });
+  socket.server("chat:history", {
+    messages: [message(1, "earlier stream"), message(2, "current stream"), message(3, "own", "Host")],
+  });
+  const rows = () => elements.get("messages").children;
+  documentEvents.get("host:permissions")({ detail: { allowed: true } });
+  assert.ok(rows().every((row) => row.children.length === 2), "沒有起點時不顯示刪除按鈕");
+  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
+  assert.equal(rows()[0].children.length, 2, "上一場的留言沒有刪除按鈕");
+  assert.equal(rows()[1].children[2].textContent, "刪除留言");
+  assert.equal(rows()[2].children.length, 2, "自己的留言沒有刪除按鈕");
 });

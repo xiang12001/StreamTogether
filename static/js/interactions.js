@@ -1,4 +1,9 @@
 // 主播管理與投票使用獨立的訊號連線，不加入觀眾，不增加觀看人數、不更動影音軌道。
+// 投票變更由伺服器合併後廣播公開結果（poll:changed），各頁直接套用，不再每次變更都回頭查詢；
+// 自己的投票選擇只在連線、換場、自己操作或按「重新讀取」時向伺服器查詢。
+const RETRY_DELAY_MS = 2000;
+const EMPTY_STATE = Object.freeze({ can_manage: false, logged_in: false, is_host_account: false, stream_id: null });
+
 export function validatePollDraft(question, options) {
   const title = String(question ?? "").trim();
   const labels = options.map((value) => String(value ?? "").trim()).filter(Boolean);
@@ -17,39 +22,73 @@ export function acceptPoll(current, incoming) {
   return incoming.id > current.id || (incoming.id === current.id && incoming.version >= current.version);
 }
 
-export function createInteractions(doc, socket, { notify = (name, detail) => {
-  doc.dispatchEvent(new CustomEvent(name, { detail }));
-} } = {}) {
+// 廣播不含個人選擇：同一題保留自己的選擇；新題剛發起、還沒有人投過，選擇為 null。
+export function mergePublicPoll(current, incoming) {
+  const voted = current && current.id === incoming.id ? current.voted_option ?? null : null;
+  return { ...incoming, voted_option: voted };
+}
+
+export function createInteractions(doc, socket, {
+  notify = (name, detail) => { doc.dispatchEvent(new CustomEvent(name, { detail })); },
+  setTimer = (callback, delay) => setTimeout(callback, delay),
+  clearTimer = (timer) => clearTimeout(timer),
+} = {}) {
   const element = (id) => doc.getElementById(id);
   const panel = element("poll-panel");
   if (!panel) return null;
+  // 只有主播後台有聊天室管理區；觀眾頁不查詢刪留言權限。
+  const managesChat = !!element("host-chat");
   const error = element("interaction-error");
   const status = element("poll-status");
   const createForm = element("poll-create");
   const closeButton = element("poll-close");
   const optionList = element("poll-options");
   let snapshot = null;
-  let state = { can_manage: false, can_vote: false, logged_in: false };
+  let state = { ...EMPTY_STATE };
   let busy = false;
-  let syncVersion = 0;
+  let pollSyncVersion = 0;
+  let moderationSyncVersion = 0;
+  // 畫面上的題目被廣播或自己的投票更新時遞增；進行中的查詢回來時據此判斷結果是否可能較舊。
+  let localChange = 0;
+  // 目前已知的場次；undefined 代表這次連線還沒收到 stream:state。
+  let knownStream;
+  let retryTimer = null;
+  const retryKinds = new Set();
 
   function call(event, payload = {}) {
     return new Promise((resolve, reject) => {
       if (!socket.connected) return reject(new Error("連線已中斷，請稍後重試。"));
       socket.timeout(7000).emit(event, payload, (failure, result) => {
         if (failure) reject(new Error("未收到操作確認，請重新讀取後確認結果，避免重複送出。"));
-        else if (!result?.ok) reject(new Error(result?.error || "操作未能完成。"));
+        else if (!result?.ok) reject(Object.assign(new Error(result?.error || "操作未能完成。"), { code: result?.code }));
         else resolve(result);
       });
     });
   }
 
-  function permissions(allowed) {
-    notify("host:permissions", { allowed: allowed && socket.connected });
+  // afterMessageId：id 大於它的才是本場留言，聊天室只在這些留言上顯示刪除按鈕。
+  function permissions(allowed, afterMessageId = null) {
+    const granted = allowed && socket.connected;
+    notify("host:permissions", {
+      allowed: granted,
+      afterMessageId: granted && Number.isInteger(afterMessageId) ? afterMessageId : null,
+    });
+  }
+
+  function normalize(poll) {
+    return poll ? { ...poll, voted_option: poll.voted_option ?? null } : null;
+  }
+
+  // 與伺服器 poll:sync 的 can_vote 規則相同；收到新題的公開廣播時，不必回頭查詢就能判斷。
+  function canVote() {
+    return !!snapshot && snapshot.closed_at === null && state.logged_in && !state.is_host_account
+      && !state.can_manage && state.stream_id !== null && snapshot.stream_id === state.stream_id
+      && snapshot.voted_option === null;
   }
 
   function render() {
     const active = !!snapshot && snapshot.closed_at === null;
+    const votable = canVote();
     element("poll-result").hidden = !snapshot;
     createForm.hidden = !state.can_manage || active;
     closeButton.hidden = !state.can_manage || !active;
@@ -76,7 +115,7 @@ export function createInteractions(doc, socket, { notify = (name, detail) => {
       progress.value = option.votes;
       progress.setAttribute("aria-label", `${option.label} 得票比例`);
       row.append(label, progress);
-      if (active && state.can_vote) {
+      if (votable) {
         const button = doc.createElement("button");
         button.type = "button";
         button.className = "secondary-button";
@@ -90,24 +129,89 @@ export function createInteractions(doc, socket, { notify = (name, detail) => {
     optionList.replaceChildren(...rows);
   }
 
-  async function sync() {
-    const version = ++syncVersion;
+  // 被限流時保留目前畫面，稍後各重試一次；同一時間只排一個計時器。
+  function scheduleRetry(kind) {
+    retryKinds.add(kind);
+    if (retryTimer !== null) return;
+    retryTimer = setTimer(() => {
+      retryTimer = null;
+      const kinds = [...retryKinds];
+      retryKinds.clear();
+      if (!socket.connected) return;
+      if (kinds.includes("poll")) void syncPoll();
+      if (kinds.includes("moderation")) void syncModeration();
+    }, RETRY_DELAY_MS);
+  }
+
+  function cancelRetry() {
+    if (retryTimer !== null) clearTimer(retryTimer);
+    retryTimer = null;
+    retryKinds.clear();
+  }
+
+  function applySyncedPoll(incoming, raced) {
+    incoming = normalize(incoming);
+    // 查詢期間畫面沒被更新：以伺服器回應為準，包含「本場還沒有投票」的 null（清掉上一場的題目）。
+    if (!raced) {
+      snapshot = incoming;
+      return;
+    }
+    // 查詢期間收到廣播或自己投了票：不以可能較舊的結果清空或倒退畫面；
+    // 同一題的自己選擇只會從 null 變成有值，所以兩邊取有值的一方。
+    if (!incoming) return;
+    const sameVote = snapshot && snapshot.id === incoming.id
+      ? snapshot.voted_option ?? incoming.voted_option : incoming.voted_option;
+    if (acceptPoll(snapshot, incoming)) snapshot = { ...incoming, voted_option: sameVote };
+    else if (snapshot && snapshot.id === incoming.id) snapshot = { ...snapshot, voted_option: sameVote };
+  }
+
+  async function syncPoll() {
+    const version = ++pollSyncVersion;
+    const changeAtStart = localChange;
     const sid = socket.id;
     try {
-      const [poll, permission] = await Promise.all([call("poll:sync"), call("moderation:sync")]);
-      if (version !== syncVersion || sid !== socket.id || !socket.connected) return;
-      if (acceptPoll(snapshot, poll.poll)) snapshot = poll.poll;
-      state = poll;
-      permissions(permission.can_moderate);
+      const result = await call("poll:sync");
+      if (version !== pollSyncVersion || sid !== socket.id || !socket.connected) return;
+      state = {
+        can_manage: result.can_manage === true, logged_in: result.logged_in === true,
+        is_host_account: result.is_host_account === true,
+        stream_id: typeof result.stream_id === "string" ? result.stream_id : null,
+      };
+      applySyncedPoll(result.poll, changeAtStart !== localChange);
       render();
     } catch (failure) {
-      if (version === syncVersion && socket.connected) {
-        permissions(false);
-        state = { can_manage: false, can_vote: false, logged_in: false };
-        render();
-        error.textContent = failure.message;
+      if (version !== pollSyncVersion || sid !== socket.id || !socket.connected) return;
+      error.textContent = failure.message;
+      if (failure.code === "RATE_LIMITED") {
+        scheduleRetry("poll");
+        return;
       }
+      state = { ...EMPTY_STATE };
+      render();
     }
+  }
+
+  async function syncModeration() {
+    if (!managesChat) return;
+    const version = ++moderationSyncVersion;
+    const sid = socket.id;
+    try {
+      const result = await call("moderation:sync");
+      if (version !== moderationSyncVersion || sid !== socket.id || !socket.connected) return;
+      permissions(result.can_moderate === true, result.after_message_id);
+    } catch (failure) {
+      if (version !== moderationSyncVersion || sid !== socket.id || !socket.connected) return;
+      error.textContent = failure.message;
+      if (failure.code === "RATE_LIMITED") {
+        scheduleRetry("moderation");
+        return;
+      }
+      permissions(false);
+    }
+  }
+
+  async function sync() {
+    await Promise.all([syncPoll(), syncModeration()]);
   }
 
   async function perform(event, payload) {
@@ -115,16 +219,24 @@ export function createInteractions(doc, socket, { notify = (name, detail) => {
     busy = true;
     error.textContent = "";
     render();
+    let succeeded = false;
     try {
       await call(event, payload);
+      succeeded = true;
       if (event === "poll:create") createForm.reset();
+      if (event === "poll:vote" && snapshot?.id === payload.poll_id) {
+        // 自己的選擇直接由 ACK 標記，票數等合併廣播更新，不必回頭查詢。
+        snapshot = { ...snapshot, voted_option: payload.option_id };
+        ++localChange;
+      }
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
       busy = false;
-      await sync();
-      render();
     }
+    // 主播發起／結束投票後查一次（只有主播自己）；投票失敗（例如已在其他分頁投過）時重新取得自己的狀態。
+    if (event === "poll:create" || event === "poll:close" || (event === "poll:vote" && !succeeded)) await syncPoll();
+    render();
   }
 
   createForm.addEventListener("submit", (event) => {
@@ -143,19 +255,45 @@ export function createInteractions(doc, socket, { notify = (name, detail) => {
   });
   element("interaction-refresh").addEventListener("click", () => { error.textContent = ""; void sync(); });
   socket.on("connect", () => { void sync(); });
-  socket.on("stream:state", () => { void sync(); });
-  socket.on("poll:changed", () => { void sync(); });
+  socket.on("stream:state", (data) => {
+    // 只有換場（開播、停播）才重新查詢；主播切換麥克風、鏡頭或螢幕分享不影響投票與權限。
+    const streamId = data?.live === true && typeof data.stream_id === "string" ? data.stream_id : null;
+    if (streamId === knownStream) return;
+    // 連線時伺服器會先送一次 stream:state，再由 connect 觸發查詢，第一則不必另外查。
+    const first = knownStream === undefined;
+    knownStream = streamId;
+    state = { ...state, stream_id: streamId };
+    render();
+    if (!first) void sync();
+  });
+  socket.on("poll:changed", (data) => {
+    const incoming = data?.poll;
+    if (!incoming || !Number.isInteger(incoming.id)) return;
+    // 直播中只顯示本場題目，不顯示上一場的投票；沒開播時顯示最近一題的最後結果。
+    if (state.stream_id !== null && incoming.stream_id !== state.stream_id) return;
+    if (!acceptPoll(snapshot, incoming)) return;
+    snapshot = mergePublicPoll(snapshot, incoming);
+    ++localChange;
+    render();
+  });
   socket.on("disconnect", () => {
-    ++syncVersion;
+    ++pollSyncVersion;
+    ++moderationSyncVersion;
+    knownStream = undefined;
+    cancelRetry();
     permissions(false);
-    state = { can_manage: false, can_vote: false, logged_in: false };
+    state = { ...EMPTY_STATE };
     render();
   });
   socket.on("connect_error", () => {
     permissions(false);
     status.textContent = "無法連到投票服務，請重新整理或按重新讀取。";
   });
-  return { sync, render, perform, get snapshot() { return snapshot; } };
+  return {
+    sync, syncPoll, syncModeration, render, perform,
+    get snapshot() { return snapshot; },
+    get state() { return state; },
+  };
 }
 
 if (typeof document !== "undefined" && document.getElementById("poll-panel")) {

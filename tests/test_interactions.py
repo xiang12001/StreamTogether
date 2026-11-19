@@ -2,15 +2,19 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch, MagicMock
 
 from app import create_app, socketio
 from database import StorageError, MySQLStore
 from deploy.migrate_interactions import inspect_sqlite, main as migrate
+import interactions as interaction_module
 from interaction_store import InteractionError, REMOVED_MESSAGE
 from tests.helpers import login_user, csrf_from, create_gift_era_database, gift_era_rows
 
@@ -23,8 +27,10 @@ class InteractionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "test.sqlite3"
+        # POLL_CHANGE_DELAY=None：不啟動背景計時器，合併廣播由測試以 flush() 送出，結果可預期。
         self.config = {"TESTING": True, "SECRET_KEY": "interactions-test-only-key",
-                       "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(self.path)}
+                       "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(self.path),
+                       "POLL_CHANGE_DELAY": None}
         self.app = create_app(self.config)
         self.clients = []
         self.addCleanup(self.cleanup)
@@ -64,6 +70,54 @@ class InteractionTests(unittest.TestCase):
         result = (client or self.viewer).emit("chat:send", {"content": content}, namespace="/chat", callback=True)
         self.assertTrue(result["ok"], result)
         return result["message"]["id"]
+
+    def token(self, http):
+        with http.session_transaction() as state:
+            return hashlib.sha256(state["login_token"].encode("ascii")).hexdigest()
+
+    def flush(self):
+        return self.app.extensions["poll_change_notifier"].flush()
+
+    def drain(self):
+        for client in self.clients:
+            for namespace in (NS, "/chat"):
+                if client.is_connected(namespace):
+                    client.get_received(namespace)
+
+    def poll_changes(self, client):
+        return [event["args"][0] for event in client.get_received(NS) if event["name"] == "poll:changed"]
+
+    def fake_clock(self, limiter):
+        now = [1000.0]
+        limiter.clock = lambda: now[0]
+        return now
+
+    def assert_room_lock_free_during(self, method, action):
+        """在資料庫方法執行的當下，從另一條執行緒試著取得 room.lock；取得得到才代表沒有持鎖做 I/O。"""
+        room = self.app.extensions["webrtc_room"]
+        original = getattr(self.store, method)
+        observed = []
+
+        def probe(*args, **kwargs):
+            acquired = []
+
+            def other_thread():
+                got = room.lock.acquire(timeout=1)
+                if got:
+                    room.lock.release()
+                acquired.append(got)
+
+            thread = threading.Thread(target=other_thread)
+            thread.start()
+            thread.join(3)
+            observed.append(bool(acquired and acquired[0]))
+            return original(*args, **kwargs)
+
+        with patch.object(self.store, method, side_effect=probe):
+            result = action()
+        self.assertTrue(result["ok"], (method, result))
+        self.assertTrue(observed, f"{method} 沒有被呼叫")
+        self.assertTrue(all(observed), f"{method} 執行時 room.lock 被占用")
 
     def test_only_current_host_session_can_delete(self):
         message_id = self.send_message()
@@ -146,12 +200,19 @@ class InteractionTests(unittest.TestCase):
 
     def test_results_public_personal_choice_private_and_late_join_works(self):
         poll_id = self.create_poll(question="<img src=x>")
-        for client in self.clients:
-            client.get_received(NS)
+        self.flush()
+        self.drain()
         self.emit(self.viewer, "poll:vote", {"poll_id": poll_id, "option_id": 2})
+        self.assertTrue(self.flush())
         for client in self.clients:
-            changes = [event for event in client.get_received(NS) if event["name"] == "poll:changed"]
-            self.assertEqual(changes[0]["args"], [{}])
+            changes = self.poll_changes(client)
+            # 廣播直接附公開結果：票數與版本，不含任何人的選擇、主播帳號 id 或投票者名稱。
+            self.assertEqual(len(changes), 1)
+            public = changes[0]["poll"]
+            self.assertEqual((public["id"], public["total"], public["stream_id"]), (poll_id, 1, self.stream))
+            self.assertNotIn("voted_option", public)
+            self.assertNotIn("host_user_id", public)
+            self.assertNotIn("Viewer", str(changes))
         _, late = self.client()
         public = self.snapshot(late)
         self.assertEqual(public["poll"]["total"], 1)
@@ -252,6 +313,232 @@ class InteractionTests(unittest.TestCase):
         self.assertIn("js/chat.js", host)
         self.assertNotIn('id="host-chat"', viewer)
 
+    # ---- 投票扇出與合併廣播 ----
+
+    def test_vote_fan_out_is_coalesced_into_one_public_broadcast(self):
+        voters = [self.client(f"Voter{index}")[1] for index in range(5)]
+        poll_id = self.create_poll()
+        self.flush()
+        self.drain()
+        notifier = self.app.extensions["poll_change_notifier"]
+        with patch.object(self.store, "poll_snapshot", wraps=self.store.poll_snapshot) as reads:
+            for voter in voters:
+                self.assertTrue(self.emit(voter, "poll:vote", {"poll_id": poll_id, "option_id": 1})["ok"])
+            # 五票只排一次廣播；投票本身不查結果，各頁也不會因此回頭查詢。
+            self.assertTrue(notifier.pending)
+            self.assertEqual(reads.call_count, 0)
+            for client in self.clients:
+                self.assertEqual(self.poll_changes(client), [])
+            self.assertTrue(notifier.flush())
+            self.assertFalse(notifier.flush())
+            self.assertEqual(reads.call_count, 1)
+        for client in self.clients:
+            changes = self.poll_changes(client)
+            self.assertEqual(len(changes), 1)
+            self.assertEqual(changes[0]["poll"]["total"], 5)
+        # 送出後再有變更，會再排下一次廣播。
+        _, late = self.client("LateVoter")
+        self.assertTrue(self.emit(late, "poll:vote", {"poll_id": poll_id, "option_id": 2})["ok"])
+        self.assertTrue(notifier.flush())
+        self.assertEqual(self.poll_changes(self.guest)[0]["poll"]["total"], 6)
+
+    def test_poll_change_timer_sends_broadcast_in_background(self):
+        notifier = self.app.extensions["poll_change_notifier"]
+        done = threading.Event()
+        original_flush = notifier.flush
+
+        def flush_and_signal():
+            try:
+                return original_flush()
+            finally:
+                done.set()
+
+        notifier.flush = flush_and_signal
+        notifier.delay = 0.05
+        self.addCleanup(lambda: (notifier.__dict__.pop("flush", None), setattr(notifier, "delay", None)))
+        poll_id = self.create_poll()
+        self.assertTrue(done.wait(3), "合併廣播沒有在背景送出")
+        changes = self.poll_changes(self.guest)
+        self.assertEqual(changes[0]["poll"]["id"], poll_id)
+        self.assertFalse(notifier.pending)
+
+    # ---- 鎖：資料庫 I/O 不在 room.lock 內；換場與寫入互相排隊 ----
+
+    def test_database_io_never_runs_inside_room_lock(self):
+        message_id = self.send_message()
+        poll_id = self.create_poll()
+        self.flush()
+        checks = (
+            ("poll_snapshot", lambda: self.emit(self.viewer, "poll:sync")),
+            ("resolve_login_session", lambda: self.emit(self.host, "moderation:sync")),
+            ("vote_poll", lambda: self.emit(self.viewer, "poll:vote", {"poll_id": poll_id, "option_id": 1})),
+            ("moderate_message", lambda: self.emit(self.host, "moderation:delete", {"message_id": message_id})),
+            ("close_poll", lambda: self.emit(self.host, "poll:close", {"poll_id": poll_id})),
+            ("create_poll", lambda: self.emit(self.host, "poll:create", {"question": "Next", "options": ["A", "B"]})),
+        )
+        for method, action in checks:
+            with self.subTest(method=method):
+                self.assert_room_lock_free_during(method, action)
+
+    def test_stop_waits_for_inflight_poll_write_and_then_closes_it(self):
+        _, host_tab = self.client(http=self.host_http)
+        entered, release = threading.Event(), threading.Event()
+        original = self.store.create_poll
+
+        def slow_create(*args, **kwargs):
+            entered.set()
+            release.wait(5)
+            return original(*args, **kwargs)
+
+        results = {}
+        with patch.object(self.store, "create_poll", side_effect=slow_create):
+            creator = threading.Thread(target=lambda: results.setdefault(
+                "create", self.emit(host_tab, "poll:create", {"question": "Q", "options": ["A", "B"]})))
+            creator.start()
+            self.assertTrue(entered.wait(5))
+            stopper = threading.Thread(target=lambda: results.setdefault(
+                "stop", self.emit(self.host, "broadcast:stop", {"stream_id": self.stream})))
+            stopper.start()
+            stopper.join(0.3)
+            self.assertTrue(stopper.is_alive(), "停播應等待進行中的投票寫入完成")
+            release.set()
+            creator.join(5)
+            stopper.join(5)
+        self.assertTrue(results["create"]["ok"], results)
+        self.assertTrue(results["stop"]["ok"], results)
+        # 寫入先 commit，換場再結束它：不會留下屬於已結束場次的進行中投票。
+        snapshot = self.store.poll_snapshot()
+        self.assertEqual(snapshot["id"], results["create"]["poll_id"])
+        self.assertIsNotNone(snapshot["closed_at"])
+        self.assertTrue(self.app.extensions["poll_change_notifier"].pending)
+
+    def test_write_rejected_if_stream_ends_after_permission_check(self):
+        real = interaction_module.get_current_user
+        token = self.token(self.host_http)
+
+        def stop_after_check():
+            user = real()
+            # 權限檢查剛通過、還沒進入寫入時，主播登出使直播停止。
+            self.app.extensions["auth_revoked_callback"](token)
+            return user
+
+        with patch.object(interaction_module, "get_current_user", side_effect=stop_after_check):
+            result = self.emit(self.host, "poll:create", {"question": "Q", "options": ["A", "B"]})
+        self.assertEqual(result["code"], "HOST_REQUIRED")
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM polls").fetchone()[0], 0)
+
+    def test_poll_snapshot_reads_while_another_connection_holds_write_lock(self):
+        self.create_poll()
+        blocker = sqlite3.connect(self.path, isolation_level=None, timeout=1)
+        try:
+            blocker.execute("BEGIN IMMEDIATE")
+            started = time.monotonic()
+            snapshot = self.store.poll_snapshot()
+            elapsed = time.monotonic() - started
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+        # 改為一般讀取交易後，不必等其他寫入（改前會等到 10 秒 timeout）。
+        self.assertEqual(snapshot["question"], "Choose a feature")
+        self.assertLess(elapsed, 2)
+
+    # ---- 限流 ----
+
+    def test_sync_rate_limit_per_connection_and_event_without_database(self):
+        now = self.fake_clock(self.app.extensions["interaction_sync_limiter"])
+        with patch.object(self.store, "poll_snapshot", wraps=self.store.poll_snapshot) as reads:
+            for _ in range(5):
+                self.assertTrue(self.snapshot()["ok"])
+            limited = self.snapshot()
+            self.assertEqual(limited["code"], "RATE_LIMITED")
+            # 被擋下的請求不查資料庫。
+            self.assertEqual(reads.call_count, 5)
+            # 不同事件、不同連線各自計數。
+            self.assertTrue(self.emit(self.viewer, "moderation:sync")["ok"])
+            self.assertTrue(self.snapshot(self.guest)["ok"])
+            now[0] += 5.0
+            self.assertTrue(self.snapshot()["ok"])
+
+    def test_disconnect_forgets_sync_rate_limit_records(self):
+        limiter = self.app.extensions["interaction_sync_limiter"]
+        _, extra = self.client("Extra")
+        before = len(limiter)
+        self.assertTrue(self.emit(extra, "poll:sync")["ok"])
+        self.assertEqual(len(limiter), before + 1)
+        extra.disconnect(namespace=NS)
+        self.assertEqual(len(limiter), before)
+
+    def test_moderation_rate_limit_per_host_and_non_hosts_do_not_count(self):
+        now = self.fake_clock(self.app.extensions["moderation_rate_limiter"])
+        token = self.token(self.viewer_http)
+        ids = [self.store.save_message(token, f"message {index}")["id"] for index in range(6)]
+        for _ in range(10):
+            self.assertEqual(self.emit(self.viewer, "moderation:delete", {"message_id": ids[0]})["code"],
+                             "HOST_REQUIRED")
+        self.assertEqual(self.emit(self.host, "moderation:delete", {"message_id": "bad"})["code"], "INVALID_INPUT")
+        for message_id in ids[:5]:
+            self.assertTrue(self.emit(self.host, "moderation:delete", {"message_id": message_id})["ok"])
+        self.assertEqual(self.emit(self.host, "moderation:delete", {"message_id": ids[5]})["code"], "RATE_LIMITED")
+        now[0] += 10.0
+        self.assertTrue(self.emit(self.host, "moderation:delete", {"message_id": ids[5]})["ok"])
+
+    # ---- 只能刪本場留言 ----
+
+    def test_only_messages_from_current_stream_can_be_deleted(self):
+        earlier = self.send_message(content="before this stream")
+        self.emit(self.host, "broadcast:stop", {"stream_id": self.stream})
+        offline = self.send_message(content="sent while offline")
+        self.assertTrue(self.emit(self.host, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})["ok"])
+        current = self.send_message(content="current stream")
+        permission = self.emit(self.host, "moderation:sync")
+        self.assertTrue(permission["can_moderate"])
+        self.assertEqual(permission["after_message_id"], offline)
+        for message_id in (earlier, offline):
+            self.assertEqual(self.emit(self.host, "moderation:delete", {"message_id": message_id})["code"],
+                             "NOT_CURRENT_STREAM")
+        self.assertTrue(self.emit(self.host, "moderation:delete", {"message_id": current})["ok"])
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("SELECT message_id FROM message_moderations").fetchall(), [(current,)])
+        viewer = self.emit(self.viewer, "moderation:sync")
+        self.assertFalse(viewer["can_moderate"])
+        self.assertIsNone(viewer["after_message_id"])
+
+    def test_moderation_unavailable_when_stream_start_cannot_read_message_baseline(self):
+        self.emit(self.host, "broadcast:stop", {"stream_id": self.stream})
+        with patch.object(self.store, "latest_message_id", side_effect=StorageError("private")):
+            self.assertTrue(self.emit(self.host, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})["ok"])
+        message_id = self.send_message()
+        permission = self.emit(self.host, "moderation:sync")
+        self.assertTrue(permission["can_moderate"])
+        self.assertIsNone(permission["after_message_id"])
+        result = self.emit(self.host, "moderation:delete", {"message_id": message_id})
+        self.assertEqual(result["code"], "MODERATION_UNAVAILABLE")
+        self.assertNotIn("private", str(result))
+
+    # ---- 第 9 項：新一場不顯示上一場的投票 ----
+
+    def test_new_stream_hides_previous_poll_but_offline_page_shows_last_result(self):
+        old_poll = self.create_poll()
+        self.emit(self.viewer, "poll:vote", {"poll_id": old_poll, "option_id": 1})
+        self.emit(self.host, "broadcast:stop", {"stream_id": self.stream})
+        offline = self.snapshot(self.guest)
+        self.assertEqual(offline["poll"]["id"], old_poll)
+        self.assertIsNotNone(offline["poll"]["closed_at"])
+        self.assertIsNone(offline["stream_id"])
+        started = self.emit(self.host, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})
+        live = self.snapshot(self.guest)
+        self.assertIsNone(live["poll"])
+        self.assertEqual(live["stream_id"], started["state"]["stream_id"])
+        new_poll = self.create_poll()
+        self.assertEqual(self.snapshot(self.guest)["poll"]["id"], new_poll)
+        host_view = self.snapshot(self.host)
+        self.assertTrue(host_view["can_manage"])
+        self.assertTrue(host_view["is_host_account"])
+        viewer_view = self.snapshot(self.viewer)
+        self.assertFalse(viewer_view["is_host_account"])
+        self.assertTrue(viewer_view["can_vote"])
+
 
 class InteractionMigrationTests(unittest.TestCase):
     def test_incompatible_existing_interaction_table_is_not_rebuilt(self):
@@ -326,6 +613,25 @@ class MySQLInteractionAdapterTests(unittest.TestCase):
         self.assertIn("%s", insert.args[0])
         self.assertEqual(insert.args[1][:3], (9, 2, 1))
         connection.commit.assert_called_once()
+
+    def test_mysql_poll_snapshot_is_plain_read_transaction(self):
+        store, connection, cursor = self.store_and_cursor()
+        cursor.fetchone.side_effect = [
+            {"id": 9, "stream_id": "stream-test", "host_user_id": 1, "question": "Q", "created_at": "t",
+             "closed_at": None, "version": 2},
+            {"option_id": 1},
+        ]
+        cursor.fetchall.return_value = [{"option_id": 1, "label": "A", "votes": 2},
+                                        {"option_id": 2, "label": "B", "votes": 0}]
+        with patch.object(store, "connect", return_value=connection):
+            poll = store.poll_snapshot(5, stream_id="stream-test")
+        queries = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertIn("WHERE stream_id = %s", queries[0])
+        self.assertFalse(any("FOR UPDATE" in sql for sql in queries))
+        connection.begin.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.rollback.assert_called_once()
+        self.assertEqual((poll["total"], poll["voted_option"]), (2, 1))
 
     def test_invalid_vote_rolls_back_without_insert(self):
         store, connection, cursor = self.store_and_cursor()

@@ -1,14 +1,44 @@
-"""主播軟刪除留言與一人一票活動；所有權限都由伺服器驗證。"""
+"""主播軟刪除留言與一人一票活動；所有權限都由伺服器驗證。
 
-from threading import RLock
+鎖的順序固定為 room.lock → write_lock → chat_message_lock，不可反向取得：
 
-from flask import current_app
+- room.lock（LiveRoom，WebRTC signaling 共用）：這裡只用來複製直播狀態，持有期間不做資料庫 I/O。
+  唯一例外是開播／停播時由 webrtc.emit_state 呼叫的 stream_changed（每場各一次）。
+- write_lock（每個應用程式一把）：互動寫入（發起／結束投票、投票、刪留言）與換場互相排隊。
+  寫入在鎖內確認「仍是同一場」才進資料庫交易；換場在鎖內更新目前場次並結束舊投票。
+  因此停播在寫入之前發生時寫入會被拒絕，在之後發生時會等寫入 commit 再結束該題，
+  不會留下屬於已結束場次的進行中投票。寫入路徑在此鎖內不再取得 room.lock。
+- chat_message_lock：刪留言與聊天存檔／廣播互斥，避免先刪除才收到原文。
+
+限流器與廣播合併器各有自己的小鎖，持有期間不取得任何其他鎖。
+唯讀的 poll:sync／moderation:sync 不取得 write_lock，資料庫查詢也不在任何鎖內。
+"""
+
+from collections import deque
+from dataclasses import dataclass
+from threading import Lock, RLock
+import time
+
+from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
 from chat import CHAT_NAMESPACE, CHAT_ROOM, clean_text
 from database import StorageError
 from interaction_store import InteractionError
 from webrtc import WEBRTC_NAMESPACE
+
+
+# 照表情反應的做法：每個連線、每種同步事件各自一個滑動視窗，只記錄放行的請求。
+SYNC_LIMIT = 5
+SYNC_WINDOW_SECONDS = 5.0
+# 刪留言：每位主播（登入工作階段）任意 10 秒內最多 5 則。
+MODERATION_LIMIT = 5
+MODERATION_WINDOW_SECONDS = 10.0
+# 短時間內的多次投票變更合併成一次廣播；設定 POLL_CHANGE_DELAY 可調整，None 代表只由 flush() 送出（測試用）。
+POLL_CHANGE_DELAY = 0.3
+
+HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以操作。"
+STREAM_ENDED_MESSAGE = "直播已結束，無法投票。"
 
 
 def positive_id(data, name):
@@ -31,34 +61,162 @@ def validate_poll(data):
     return question, options
 
 
+class SlidingWindowLimiter:
+    """滑動視窗限流：owner（連線 sid 或主播登入）＋ kind（事件名稱）各自計數。
+
+    只記錄放行的請求，被擋下的不延長等待；斷線時以 forget() 清除。測試可替換 clock。
+    """
+
+    def __init__(self, limit, window, clock=time.monotonic):
+        self.limit = limit
+        self.window = window
+        self.clock = clock
+        self._recent = {}
+        self._lock = Lock()
+
+    def allow(self, owner, kind=None):
+        with self._lock:
+            now = self.clock()
+            recent = self._recent.setdefault(owner, {}).setdefault(kind, deque())
+            while recent and now - recent[0] >= self.window:
+                recent.popleft()
+            if len(recent) >= self.limit:
+                return False
+            recent.append(now)
+            return True
+
+    def forget(self, owner):
+        with self._lock:
+            self._recent.pop(owner, None)
+
+    def clear(self):
+        with self._lock:
+            self._recent.clear()
+
+    def __len__(self):
+        with self._lock:
+            return len(self._recent)
+
+
+class PollChangeNotifier:
+    """把短時間內的多次投票變更合併成一次 poll:changed 廣播。
+
+    廣播內容是公開結果（題目、選項票數、版本），每次只查一次資料庫，不含任何人的投票選擇；
+    各頁自行保留自己的選擇，不必每次變更都回頭查詢。delay 為 None 時不啟動背景計時器，
+    由呼叫端（測試、量測腳本）以 flush() 送出。
+    """
+
+    def __init__(self, socketio, app, delay):
+        self.socketio = socketio
+        self.app = app
+        self.delay = delay
+        self._pending = False
+        self._lock = Lock()
+
+    @property
+    def pending(self):
+        with self._lock:
+            return self._pending
+
+    def mark(self):
+        """資料庫 commit 後呼叫；已有待送廣播時只合併，不再排一次。"""
+        with self._lock:
+            if self._pending:
+                return False
+            self._pending = True
+        if self.delay is not None:
+            self.socketio.start_background_task(self._send_later)
+        return True
+
+    def _send_later(self):
+        self.socketio.sleep(self.delay)
+        self.flush()
+
+    def flush(self):
+        # 先清除旗標再查詢：查詢期間 commit 的變更會再排一次廣播，不會漏掉；
+        # 較晚查詢的結果版本較新，前端只套用不比畫面舊的版本。
+        with self._lock:
+            if not self._pending:
+                return False
+            self._pending = False
+        with self.app.app_context():
+            try:
+                poll = self.app.extensions["db_store"].public_poll()
+            except StorageError:
+                self.app.logger.error("未能讀取投票結果；各頁可按「重新讀取投票與權限」。")
+                return False
+            self.socketio.emit("poll:changed", {"poll": poll}, namespace=WEBRTC_NAMESPACE)
+        return True
+
+
+@dataclass(frozen=True)
+class LiveSnapshot:
+    """在 room.lock 內複製的直播狀態；之後的判斷與資料庫操作都使用這份副本。"""
+
+    broadcaster_id: str | None
+    stream_id: str | None
+    host_user_id: int | None
+    host_session: str | None
+
+    @property
+    def live(self):
+        return self.broadcaster_id is not None and self.stream_id is not None
+
+
+class InteractionState:
+    """每個應用程式一份，存在 app.extensions["interactions"]。"""
+
+    def __init__(self, socketio, app):
+        self.write_lock = RLock()
+        # (目前場次 stream_id, 本場留言起點)；只在 write_lock 內整組替換，讀取不需加鎖也能取得一致的一組。
+        self.stream = (None, None)
+        self.sync_limiter = SlidingWindowLimiter(SYNC_LIMIT, SYNC_WINDOW_SECONDS)
+        self.moderation_limiter = SlidingWindowLimiter(MODERATION_LIMIT, MODERATION_WINDOW_SECONDS)
+        self.notifier = PollChangeNotifier(socketio, app, app.config.get("POLL_CHANGE_DELAY", POLL_CHANGE_DELAY))
+
+
 def register_interaction_handlers(socketio):
-    operation_lock = RLock()
-    last_stream_id = [None]
+    """須在 app context 內呼叫；處理函式一律經 current_app 取得該應用程式自己的狀態。"""
+    app = current_app._get_current_object()
+    interactions = InteractionState(socketio, app)
+    app.extensions["interactions"] = interactions
+    # 測試與量測腳本可直接調整限流器的時鐘／上限，或手動送出合併廣播。
+    app.extensions["interaction_sync_limiter"] = interactions.sync_limiter
+    app.extensions["moderation_rate_limiter"] = interactions.moderation_limiter
+    app.extensions["poll_change_notifier"] = interactions.notifier
+
+    def state():
+        return current_app.extensions["interactions"]
 
     def store():
         return current_app.extensions["db_store"]
 
-    def room():
-        return current_app.extensions["webrtc_room"]
+    def live_snapshot():
+        live_room = current_app.extensions["webrtc_room"]
+        with live_room.lock:
+            return LiveSnapshot(live_room.broadcaster_id, live_room.stream_id,
+                                live_room.broadcaster_user_id, live_room.broadcaster_session_id)
 
-    def host_user(live_room):
+    def is_host(live, user, token_hash):
+        return bool(user is not None and live.live and user["id"] == live.host_user_id
+                    and token_hash is not None and token_hash == live.host_session)
+
+    def require_host(live):
+        # 查登入是資料庫讀取，不在任何鎖內；寫入交易內會再驗證一次。
         user = get_current_user()
-        if (user is None or live_room.broadcaster_id is None
-                or user["id"] != live_room.broadcaster_user_id
-                or session_token_hash() != live_room.broadcaster_session_id):
-            raise InteractionError("HOST_REQUIRED", "只有目前開播的主播可以操作。")
+        if not is_host(live, user, session_token_hash()):
+            raise InteractionError("HOST_REQUIRED", HOST_REQUIRED_MESSAGE)
         return user
 
-    def changed():
-        # 只廣播「資料有變」，每位觀眾自行取得結果及自己的投票狀態，避免洩漏別人的選擇。
-        socketio.emit("poll:changed", {}, namespace=WEBRTC_NAMESPACE)
+    def require_same_stream(current, live, code="HOST_REQUIRED", message=HOST_REQUIRED_MESSAGE):
+        # 呼叫端須持有 write_lock：權限檢查之後若已換場（停播、主播斷線、登出），拒絕寫入。
+        if not live.live or current.stream[0] != live.stream_id:
+            raise InteractionError(code, message)
 
-    def safe(handler):
+    def guarded(handler):
         def execute(data=None):
             try:
-                # 與停播共用房間鎖：檢查權限、DB commit、發送事件保持同一個順序。
-                with room().lock, operation_lock:
-                    return handler(data)
+                return handler(data)
             except InteractionError as error:
                 return {"ok": False, "code": error.code, "error": str(error)}
             except ValueError as error:
@@ -68,76 +226,135 @@ def register_interaction_handlers(socketio):
                 return {"ok": False, "code": "STORAGE_ERROR", "error": "操作未能完成，請重新讀取後確認結果。"}
         return execute
 
-    def moderation_sync(data):
-        try:
-            host_user(room())
-            allowed = True
-        except InteractionError:
-            allowed = False
-        return {"ok": True, "can_moderate": allowed}
+    def rate_limited(event, handler):
+        # 先限流再做任何事：被擋下的請求不碰資料庫也不取得任何鎖（限流器自己的小鎖除外）。
+        def execute(data=None):
+            if not state().sync_limiter.allow(request.sid, event):
+                return {"ok": False, "code": "RATE_LIMITED", "error": "讀取太頻繁，請稍候再試。"}
+            return handler(data)
+        return execute
 
-    def delete_message(data):
-        user = host_user(room())
-        message_id = positive_id(data, "message_id")
-        # 與聊天寫入／廣播共用鎖，避免先刪除才收到原始訊息。
-        with current_app.extensions["chat_message_lock"]:
-            result = store().moderate_message(session_token_hash(), user["id"], message_id)
-            socketio.emit("chat:deleted", result, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
-            socketio.emit("moderation:deleted", result, namespace=WEBRTC_NAMESPACE)
-        return {"ok": True, "message": result}
+    def moderation_sync(data):
+        live = live_snapshot()
+        allowed = is_host(live, get_current_user(), session_token_hash())
+        stream_id, after_message_id = state().stream
+        if not allowed or stream_id != live.stream_id:
+            after_message_id = None
+        # after_message_id：id 大於它的才是本場留言；None 代表這場無法刪除（不是主播或起點未知）。
+        return {"ok": True, "can_moderate": allowed, "after_message_id": after_message_id}
 
     def poll_sync(data):
+        live = live_snapshot()
         user = get_current_user()
-        snapshot = store().poll_snapshot(user["id"] if user else None)
-        try:
-            host_user(room())
-            can_manage = True
-        except InteractionError:
-            can_manage = False
-        can_vote = bool(snapshot and snapshot["closed_at"] is None and room().broadcaster_id
-                        and snapshot["stream_id"] == room().stream_id and user
+        token_hash = session_token_hash()
+        # 直播中只取本場題目；沒開播時取最近一題，顯示最後結果。
+        snapshot = store().poll_snapshot(user["id"] if user else None,
+                                         stream_id=live.stream_id if live.live else None)
+        can_vote = bool(snapshot and snapshot["closed_at"] is None and live.live
+                        and snapshot["stream_id"] == live.stream_id and user
                         and user["id"] != snapshot["host_user_id"] and snapshot["voted_option"] is None)
         if snapshot:
             snapshot.pop("host_user_id")
-        return {"ok": True, "poll": snapshot, "can_manage": can_manage, "can_vote": can_vote,
-                "logged_in": user is not None}
+        return {"ok": True, "poll": snapshot, "can_manage": is_host(live, user, token_hash),
+                "can_vote": can_vote, "logged_in": user is not None,
+                # 前端在收到新題的公開廣播時，用這兩項自行判斷能不能投，不必回頭查詢。
+                "is_host_account": bool(user and live.live and user["id"] == live.host_user_id),
+                "stream_id": live.stream_id if live.live else None}
 
     def create(data):
-        user = host_user(room())
+        live = live_snapshot()
+        user = require_host(live)
         question, options = validate_poll(data)
-        poll_id = store().create_poll(session_token_hash(), user["id"], room().stream_id, question, options)
-        changed()
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live)
+            poll_id = store().create_poll(session_token_hash(), user["id"], live.stream_id, question, options)
+        current.notifier.mark()
         return {"ok": True, "poll_id": poll_id}
 
     def vote(data):
         poll_id, option_id = positive_id(data, "poll_id"), positive_id(data, "option_id")
-        if room().broadcaster_id is None:
-            raise InteractionError("POLL_CLOSED", "直播已結束，無法投票。")
-        store().vote_poll(session_token_hash(), poll_id, option_id, room().stream_id)
-        changed()
-        return {"ok": True}
+        live = live_snapshot()
+        if not live.live:
+            raise InteractionError("POLL_CLOSED", STREAM_ENDED_MESSAGE)
+        token_hash = session_token_hash()
+        if token_hash is None:
+            raise InteractionError("AUTH_REQUIRED", "登入已失效，請重新登入。")
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live, "POLL_CLOSED", STREAM_ENDED_MESSAGE)
+            store().vote_poll(token_hash, poll_id, option_id, live.stream_id)
+        current.notifier.mark()
+        # 前端以 ACK 標記自己的選擇，票數由合併廣播更新。
+        return {"ok": True, "poll_id": poll_id, "option_id": option_id}
 
     def close(data):
-        user = host_user(room())
-        store().close_poll(session_token_hash(), user["id"], positive_id(data, "poll_id"), room().stream_id)
-        changed()
+        live = live_snapshot()
+        user = require_host(live)
+        poll_id = positive_id(data, "poll_id")
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live)
+            store().close_poll(session_token_hash(), user["id"], poll_id, live.stream_id)
+        current.notifier.mark()
         return {"ok": True}
 
-    def stream_changed(live_room):
-        if live_room.stream_id == last_stream_id[0]:
-            return
-        try:
-            with operation_lock:
-                store().close_stale_polls(live_room.stream_id)
-                last_stream_id[0] = live_room.stream_id
-        except StorageError:
-            # 不讓投票 DB 錯誤妨礙影音停播與裝置清理；下一次啟動會再次結束舊投票。
-            current_app.logger.error("未能結束舊投票；請確認資料庫後重新啟動網站。")
+    def delete_message(data):
+        live = live_snapshot()
+        user = require_host(live)
+        message_id = positive_id(data, "message_id")
+        token_hash = session_token_hash()
+        current = state()
+        # 通過主播檢查與格式檢查才計數；找不到、不是本場或自己的留言也算一次，避免逐一掃描 id。
+        if not current.moderation_limiter.allow(token_hash):
+            raise InteractionError("RATE_LIMITED", "刪除太快，請稍候再試。")
+        with current.write_lock:
+            require_same_stream(current, live)
+            after_message_id = current.stream[1]
+            if after_message_id is None:
+                raise InteractionError("MODERATION_UNAVAILABLE", "暫時無法確認本場留言範圍，本場無法刪除留言。")
+            if message_id <= after_message_id:
+                raise InteractionError("NOT_CURRENT_STREAM", "只能刪除本場直播的留言。")
+            # 與聊天寫入／廣播共用鎖，避免先刪除才收到原始訊息。
+            with current_app.extensions["chat_message_lock"]:
+                result = store().moderate_message(token_hash, user["id"], message_id)
+                socketio.emit("chat:deleted", result, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
+                socketio.emit("moderation:deleted", result, namespace=WEBRTC_NAMESPACE)
+        return {"ok": True, "message": result}
 
-    current_app.extensions["interaction_stream_changed"] = stream_changed
+    def stream_changed(live_room):
+        """由 webrtc.emit_state 在 room.lock 內呼叫；只在場次改變時處理（開播、停播各一次）。"""
+        current = state()
+        new_stream = live_room.stream_id
+        # 只有本函式會改 current.stream，而它一定在 room.lock 內執行，這裡的比較不會與其他換場交錯。
+        if new_stream == current.stream[0]:
+            return
+        closed = 0
+        with current.write_lock:
+            after_message_id = None
+            try:
+                closed = store().close_stale_polls(new_stream)
+                if new_stream is not None:
+                    after_message_id = store().latest_message_id()
+            except StorageError:
+                # 不讓投票 DB 錯誤妨礙影音停播與裝置清理；本場暫停刪留言，下一次換場或重啟會再結束舊投票。
+                current_app.logger.error("未能結束舊投票或取得本場留言起點；請確認資料庫。")
+            current.stream = (new_stream, after_message_id)
+            current.moderation_limiter.clear()
+        if closed:
+            current.notifier.mark()
+
+    def connection_closed(sid):
+        # webrtc 斷線時呼叫（不在 room.lock 內），清除該連線的同步限流紀錄。
+        state().sync_limiter.forget(sid)
+
+    app.extensions["interaction_stream_changed"] = stream_changed
+    app.extensions["interaction_connection_closed"] = connection_closed
     store().close_stale_polls()
     for event, handler in {
-        "moderation:sync": moderation_sync, "moderation:delete": delete_message,
-        "poll:sync": poll_sync, "poll:create": create, "poll:vote": vote, "poll:close": close,
+        "moderation:sync": rate_limited("moderation:sync", moderation_sync),
+        "poll:sync": rate_limited("poll:sync", poll_sync),
+        "moderation:delete": delete_message,
+        "poll:create": create, "poll:vote": vote, "poll:close": close,
     }.items():
-        socketio.on_event(event, safe(handler), namespace=WEBRTC_NAMESPACE)
+        socketio.on_event(event, guarded(handler), namespace=WEBRTC_NAMESPACE)

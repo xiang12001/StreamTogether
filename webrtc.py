@@ -425,6 +425,10 @@ def register_webrtc_handlers(socketio):
                 live_room.viewers.discard(request.sid)
                 remove_pair(live_room, request.sid)
                 emit_viewer_count(live_room)
+        # 互動模組的每連線限流紀錄在斷線時一併清除；不在房間鎖內呼叫。
+        closed = current_app.extensions.get("interaction_connection_closed")
+        if closed is not None:
+            closed(request.sid)
 
     def revoke_broadcast(token_hash):
         live_room = room()

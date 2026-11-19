@@ -92,7 +92,7 @@ class InteractionStoreMixin:
                           "WHERE id = ? AND closed_at IS NULL", (timestamp(), poll_id))
 
     def close_stale_polls(self, active_stream_id=None):
-        # 停播、主播斷線或程式重啟時結束舊題目，結果保留，不清空任何投票紀錄。
+        """停播、主播斷線或程式重啟時結束舊題目，結果保留，不清空任何投票紀錄；回傳結束的題數。"""
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             sql = "UPDATE polls SET closed_at = ?, active_slot = NULL, version = version + 1 WHERE closed_at IS NULL"
             parameters = (timestamp(),)
@@ -100,12 +100,35 @@ class InteractionStoreMixin:
                 sql += " AND stream_id <> ?"
                 parameters += (active_stream_id,)
             self._execute(cursor, sql, parameters)
+            closed = max(cursor.rowcount or 0, 0)
+        return closed
 
-    def poll_snapshot(self, user_id=None):
-        # 單一讀取交易避免票數與版本取自不同時點；不回傳其他人的帳號或投票明細。
-        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
-            self._execute(cursor, "SELECT id, stream_id, host_user_id, question, created_at, closed_at, version "
-                          "FROM polls ORDER BY id DESC LIMIT 1")
+    def latest_message_id(self):
+        """本場留言起點：開播當下最大的留言 id，之後存檔的留言 id 都比它大；沒有留言時為 0。"""
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(cursor, "SELECT COALESCE(MAX(id), 0) AS latest FROM messages")
+            return int(cursor.fetchone()["latest"])
+
+    def public_poll(self):
+        """廣播用的公開結果：全表最新一題，不含主播帳號 id，也不含任何人的投票選擇。"""
+        poll = self.poll_snapshot()
+        if poll is not None:
+            poll.pop("host_user_id", None)
+            poll.pop("voted_option", None)
+        return poll
+
+    def poll_snapshot(self, user_id=None, stream_id=None):
+        """stream_id 有值時只取該場最新一題（直播中不顯示上一場的題目），沒有值時取全表最新一題。
+
+        一般讀取交易：題目、票數與版本取自同一時點，但不取得寫入鎖，不阻擋聊天、送禮或投票寫入。
+        不回傳其他人的帳號或投票明細。
+        """
+        with self._connection(snapshot=True) as connection, self._cursor(connection) as cursor:
+            columns = "SELECT id, stream_id, host_user_id, question, created_at, closed_at, version FROM polls "
+            if stream_id is None:
+                self._execute(cursor, columns + "ORDER BY id DESC LIMIT 1")
+            else:
+                self._execute(cursor, columns + "WHERE stream_id = ? ORDER BY id DESC LIMIT 1", (stream_id,))
             row = cursor.fetchone()
             if row is None:
                 return None
