@@ -34,6 +34,29 @@ class SQLiteDatabaseTests(unittest.TestCase):
         self.store.create_login_session(user["id"], token, int(time.time()) + 600)
         return user, token
 
+    def test_connection_modes_default_write_and_snapshot(self):
+        # 預設模式維持原本行為：不另開交易；寫入模式仍是 BEGIN IMMEDIATE。
+        with self.store._connection() as connection:
+            self.assertFalse(connection.in_transaction)
+        with self.store._connection(write=True) as connection:
+            self.assertTrue(connection.in_transaction)
+            other = sqlite3.connect(self.path, isolation_level=None, timeout=0.2)
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    other.execute("BEGIN IMMEDIATE")
+            finally:
+                other.close()
+        # 讀取快照交易：有交易但不取得寫入鎖，其他連線可以同時寫入。
+        with self.store._connection(snapshot=True) as connection:
+            connection.execute("SELECT COUNT(*) FROM users").fetchone()
+            self.assertTrue(connection.in_transaction)
+            other = sqlite3.connect(self.path, isolation_level=None, timeout=0.2)
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("ROLLBACK")
+            finally:
+                other.close()
+
     def test_relative_path_and_foreign_keys(self):
         directory = self.path.parent / "relative"
         directory.mkdir()
@@ -297,6 +320,24 @@ class MySQLAdapterTests(unittest.TestCase):
             with self.subTest(error=error), patch.object(store, "connect", return_value=connection):
                 with self.assertRaises(expected):
                     store.create_user("test", "test", "dummy-test-hash")
+
+    def test_mysql_connection_modes_default_write_and_snapshot(self):
+        store = MySQLStore(self.config)
+        expected = {
+            # 預設：不 begin／commit／rollback（與修改前相同）；寫入：begin＋commit；快照：begin＋rollback。
+            "default": ({}, 0, 0, 0),
+            "write": ({"write": True}, 1, 1, 0),
+            "snapshot": ({"snapshot": True}, 1, 0, 1),
+        }
+        for name, (options, begins, commits, rollbacks) in expected.items():
+            connection = MagicMock()
+            with self.subTest(mode=name), patch.object(store, "connect", return_value=connection):
+                with store._connection(**options):
+                    pass
+                self.assertEqual(connection.begin.call_count, begins)
+                self.assertEqual(connection.commit.call_count, commits)
+                self.assertEqual(connection.rollback.call_count, rollbacks)
+                connection.close.assert_called_once()
 
     def test_mysql_requires_credentials_and_valid_port(self):
         for change in ({"MYSQL_USER": ""}, {"MYSQL_PASSWORD": ""}, {"MYSQL_DATABASE": ""},

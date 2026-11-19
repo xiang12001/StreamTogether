@@ -90,21 +90,32 @@ class DatabaseStore(InteractionStoreMixin):
         return statement.replace("?", self.placeholder)
 
     @contextmanager
-    def _connection(self, write=False):
+    def _connection(self, write=False, snapshot=False):
+        """write：寫入交易（SQLite BEGIN IMMEDIATE／MySQL begin），成功才 commit。
+
+        snapshot：唯讀的一致快照交易，多個查詢取自同一時點，但不取得寫入鎖、不阻擋其他寫入；
+        結束時一律 rollback。兩者都未指定時維持原本行為：不另開交易，也不 commit／rollback。
+        同時指定時以 write 為準。
+        """
         connection = self.connect()
+        transaction = write or snapshot
         try:
             if write:
                 self._begin(connection)
+            elif snapshot:
+                self._begin_snapshot(connection)
             yield connection
             if write:
                 connection.commit()
+            elif snapshot:
+                connection.rollback()
         except self.errors:
-            if write:
+            if transaction:
                 connection.rollback()
             # 不讓驅動程式的錯誤訊息／例外鏈洩漏主機、帳密或 SQL 參數。
             raise StorageError("資料庫操作失敗，請檢查本機資料庫設定。") from None
         except BaseException:
-            if write:
+            if transaction:
                 connection.rollback()
             raise
         finally:
@@ -412,6 +423,11 @@ class SQLiteStore(DatabaseStore):
         # 與登出／新增訊息使用同一寫入鎖，避免驗證與儲存間的競態。
         connection.execute("BEGIN IMMEDIATE")
 
+    def _begin_snapshot(self, connection):
+        # 一般（DEFERRED）交易：WAL 模式下第一個 SELECT 建立讀取快照，之後的查詢都取自同一時點，
+        # 不取得寫入鎖，聊天、送禮、投票的寫入不必等它。
+        connection.execute("BEGIN")
+
     def _is_duplicate(self, error):
         return isinstance(error, sqlite3.IntegrityError) and getattr(
             error, "sqlite_errorcode", None
@@ -507,6 +523,10 @@ class MySQLStore(DatabaseStore):
             raise StorageError("無法連線 MySQL，請檢查環境設定與資料庫服務。") from None
 
     def _begin(self, connection):
+        connection.begin()
+
+    def _begin_snapshot(self, connection):
+        # InnoDB 預設 REPEATABLE READ：同一交易內的一般 SELECT 都讀同一個一致快照，不加列鎖。
         connection.begin()
 
     def _is_duplicate(self, error):

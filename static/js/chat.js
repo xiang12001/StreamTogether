@@ -21,6 +21,8 @@
   const deletedMessages = new Set();
   const moderationPanel = document.getElementById("host-chat");
   let canModerate = false;
+  // 本場留言起點：只有 id 大於它的留言（本場直播期間的留言）才顯示刪除按鈕；伺服器也會檢查。
+  let moderationAfterId = null;
   // 禮物行（含斗內留言）只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
   const giftLines = new Map();
   const MAX_GIFT_LINES = 50;
@@ -101,7 +103,8 @@
         const item = messageItem(row.message.nickname, row.message.created_at, row.message.content);
         item.dataset.messageId = String(row.message.id);
         if (row.message.deleted) item.classList.toggle("message-deleted", true);
-        if (canModerate && !row.message.deleted && row.message.nickname !== moderationPanel?.dataset.username) {
+        if (canModerate && Number.isInteger(moderationAfterId) && row.message.id > moderationAfterId
+            && !row.message.deleted && row.message.nickname !== moderationPanel?.dataset.username) {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "secondary-button delete-message";
@@ -176,6 +179,8 @@
   });
   document.addEventListener?.("host:permissions", (event) => {
     canModerate = !!moderationPanel && event.detail?.allowed === true;
+    const after = event.detail?.afterMessageId;
+    moderationAfterId = canModerate && Number.isInteger(after) ? after : null;
     renderMessages();
   });
   socket.on("chat:gift", (gift) => {

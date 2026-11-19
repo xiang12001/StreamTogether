@@ -16,36 +16,73 @@ function element() {
   return node;
 }
 
-const poll = (extra = {}) => ({ id: 1, version: 1, closed_at: null, question: "<img src=x>",
+const poll = (extra = {}) => ({ id: 1, version: 1, stream_id: "stream-1", closed_at: null, question: "<img src=x>",
   total: 1, voted_option: null, options: [{ id: 1, label: "<b>Option</b>", votes: 1 },
     { id: 2, label: "B", votes: 0 }], ...extra });
 
-function fixture(state = {}) {
+// 伺服器 poll:changed 廣播的公開結果：沒有 voted_option。
+const publicPoll = (extra = {}) => ({ id: 1, version: 2, stream_id: "stream-1", closed_at: null, question: "Q",
+  total: 3, options: [{ id: 1, label: "A", votes: 2 }, { id: 2, label: "B", votes: 1 }], ...extra });
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+// hostChat: false 模擬觀眾頁（沒有聊天室管理區）。
+function fixture(state = {}, { hostChat = true } = {}) {
   const nodes = new Map();
   const docEvents = new Map();
   const doc = {
-    getElementById(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); },
+    getElementById(id) {
+      if (id === "host-chat" && !hostChat) return null;
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id);
+    },
     createElement: element,
     addEventListener: (name, handler) => docEvents.set(name, handler),
   };
   const permissions = [];
   const sent = [];
-  let result = { ok: true, poll: poll(), can_vote: true, can_manage: false, logged_in: true, ...state };
+  const timers = [];
+  const once = new Map();
+  const holds = new Map();
+  let result = { ok: true, poll: poll(), can_vote: true, can_manage: false, logged_in: true,
+    is_host_account: false, stream_id: "stream-1", ...state };
   let rejectOperation = false;
   const socket = {
     id: "socket-test", connected: true, listeners: new Map(),
     on(name, handler) { this.listeners.set(name, handler); },
+    server(name, data) { return this.listeners.get(name)?.(data); },
     timeout() { return { emit(event, payload, ack) {
       sent.push({ event, payload });
-      if (event === "poll:sync") ack(null, result);
-      else if (event === "moderation:sync") ack(null, { ok: true, can_moderate: result.can_manage });
-      else if (rejectOperation) ack(null, { ok: false, error: "已投票，不能重複投票" });
+      const holder = holds.get(event);
+      if (holder) {
+        holds.delete(event);
+        holder(ack);
+        return;
+      }
+      const scripted = once.get(event)?.shift();
+      if (scripted) ack(null, scripted);
+      else if (event === "poll:sync") ack(null, result);
+      else if (event === "moderation:sync") {
+        ack(null, { ok: true, can_moderate: result.can_manage, after_message_id: result.can_manage ? 7 : null });
+      } else if (rejectOperation) ack(null, { ok: false, error: "已投票，不能重複投票" });
       else ack(null, { ok: true });
     } }; },
   };
-  const controller = createInteractions(doc, socket, { notify: (name, detail) => permissions.push({ name, detail }) });
-  return { controller, doc, nodes, socket, sent, permissions, docEvents,
-    update: (next) => { result = { ...result, ...next }; }, fail: () => { rejectOperation = true; } };
+  const controller = createInteractions(doc, socket, {
+    notify: (name, detail) => permissions.push({ name, detail }),
+    setTimer: (callback, delay) => { timers.push({ callback, delay }); return timers.length; },
+    clearTimer: () => {},
+  });
+  return { controller, doc, nodes, socket, sent, permissions, docEvents, timers,
+    update: (next) => { result = { ...result, ...next }; }, fail: () => { rejectOperation = true; },
+    // 下一次 event 的回應只用一次。
+    respondOnce: (event, response) => { if (!once.has(event)) once.set(event, []); once.get(event).push(response); },
+    // 暫緩下一次 event 的 ACK，回傳放行函式，用來模擬查詢期間收到廣播。
+    hold: (event) => {
+      let release = null;
+      holds.set(event, (ack) => { release = (response) => ack(null, response); });
+      return (response) => release(response);
+    } };
 }
 
 test("投票草稿修剪空白、支援 emoji 字數，拒絕重複或過長選項", () => {
@@ -133,4 +170,101 @@ test("主播刪除按鈕事件轉成受保護的管理請求", async () => {
   f.docEvents.get("host:delete-message")({ detail: { id: 42 } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(f.sent.find((item) => item.event === "moderation:delete").payload, { message_id: 42 });
+});
+
+test("收到 poll:changed 直接套用公開結果、不送任何請求，同一題保留自己的選擇", async () => {
+  const f = fixture({ poll: poll({ voted_option: 1 }) });
+  await f.controller.sync();
+  f.sent.length = 0;
+  f.socket.server("poll:changed", { poll: publicPoll() });
+  assert.deepEqual(f.sent, [], "廣播不應觸發任何查詢");
+  assert.equal(f.controller.snapshot.voted_option, 1);
+  assert.equal(f.nodes.get("poll-total").textContent, "共 3 票");
+  assert.match(f.nodes.get("poll-options").children[0].children[0].textContent, /2 票.*你的選擇/);
+});
+
+test("新題的廣播重設自己的選擇並顯示投票按鈕；較舊版本與其他場次的廣播被忽略", async () => {
+  const f = fixture({ poll: poll({ voted_option: 2, version: 5 }) });
+  await f.controller.sync();
+  f.socket.server("poll:changed", { poll: publicPoll({ version: 4, total: 99 }) });
+  assert.equal(f.controller.snapshot.total, 1, "較舊版本不覆蓋畫面");
+  f.socket.server("poll:changed", { poll: publicPoll({ id: 3, stream_id: "other-stream" }) });
+  assert.equal(f.controller.snapshot.id, 1, "直播中不顯示其他場次的題目");
+  f.socket.server("poll:changed", { poll: publicPoll({ id: 2, version: 0, total: 0 }) });
+  assert.equal(f.controller.snapshot.id, 2);
+  assert.equal(f.controller.snapshot.voted_option, null);
+  assert.equal(f.nodes.get("poll-options").children[0].children[2].textContent, "投這一票");
+  assert.equal(f.sent.filter((item) => item.event === "poll:sync").length, 1, "只有一開始的查詢");
+});
+
+test("stream:state 只在換場時重新查詢；觀眾頁從不送 moderation:sync", async () => {
+  const f = fixture({}, { hostChat: false });
+  f.socket.server("stream:state", { live: true, stream_id: "stream-1" });
+  assert.equal(f.sent.length, 0, "連線後第一則 stream:state 交給 connect 查詢");
+  f.socket.server("connect");
+  await tick();
+  assert.deepEqual(f.sent.map((item) => item.event), ["poll:sync"]);
+  f.socket.server("stream:state", { live: true, stream_id: "stream-1", mic_enabled: false, screen_sharing: true });
+  assert.equal(f.sent.length, 1, "同一場切換麥克風或分享螢幕不重新查詢");
+  f.socket.server("stream:state", { live: false, stream_id: null });
+  await tick();
+  assert.deepEqual(f.sent.map((item) => item.event), ["poll:sync", "poll:sync"]);
+
+  const host = fixture({ can_manage: true });
+  host.socket.server("connect");
+  await tick();
+  assert.deepEqual(host.sent.map((item) => item.event).sort(), ["moderation:sync", "poll:sync"]);
+  assert.deepEqual(host.permissions.at(-1).detail, { allowed: true, afterMessageId: 7 });
+});
+
+test("直播中查到本場還沒有投票時，清掉上一場的題目", async () => {
+  const f = fixture({ poll: poll({ closed_at: "ended" }), stream_id: null });
+  await f.controller.sync();
+  assert.equal(f.nodes.get("poll-result").hidden, false, "沒開播時顯示最近一題的最後結果");
+  f.update({ poll: null, stream_id: "stream-2" });
+  f.socket.server("stream:state", { live: false, stream_id: null });
+  f.socket.server("stream:state", { live: true, stream_id: "stream-2" });
+  await tick();
+  assert.equal(f.controller.snapshot, null);
+  assert.equal(f.nodes.get("poll-result").hidden, true);
+});
+
+test("查詢期間收到較新的廣播時，不被較舊的查詢結果蓋掉，但仍取得自己的選擇", async () => {
+  const f = fixture();
+  await f.controller.sync();
+  const release = f.hold("poll:sync");
+  const pending = f.controller.syncPoll();
+  f.socket.server("poll:changed", { poll: publicPoll({ version: 3, total: 5 }) });
+  release({ ok: true, poll: poll({ version: 2, total: 4, voted_option: 2 }), can_manage: false,
+    logged_in: true, is_host_account: false, stream_id: "stream-1" });
+  await pending;
+  assert.equal(f.controller.snapshot.version, 3);
+  assert.equal(f.controller.snapshot.total, 5);
+  assert.equal(f.controller.snapshot.voted_option, 2);
+});
+
+test("投票成功由 ACK 標記自己的選擇，不回頭查詢", async () => {
+  const f = fixture();
+  await f.controller.sync();
+  f.sent.length = 0;
+  await f.controller.perform("poll:vote", { poll_id: 1, option_id: 2 });
+  assert.deepEqual(f.sent.map((item) => item.event), ["poll:vote"]);
+  assert.equal(f.controller.snapshot.voted_option, 2);
+  assert.match(f.nodes.get("poll-status").textContent, /你已投票/);
+});
+
+test("被限流時保留目前畫面，稍後重試一次", async () => {
+  const f = fixture({ can_manage: true });
+  await f.controller.sync();
+  assert.equal(f.nodes.get("poll-close").hidden, false);
+  f.respondOnce("poll:sync", { ok: false, code: "RATE_LIMITED", error: "讀取太頻繁，請稍候再試。" });
+  await f.controller.syncPoll();
+  assert.match(f.nodes.get("interaction-error").textContent, /太頻繁/);
+  assert.equal(f.nodes.get("poll-close").hidden, false, "被限流不應收起主播控制");
+  assert.equal(f.timers.length, 1);
+  assert.equal(f.timers[0].delay, 2000);
+  f.sent.length = 0;
+  f.timers[0].callback();
+  await tick();
+  assert.deepEqual(f.sent.map((item) => item.event), ["poll:sync"]);
 });
