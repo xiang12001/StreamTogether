@@ -846,6 +846,74 @@
   overflow-wrap: anywhere;
 }
 
+/* ===== 延遲測試 ===== */
+/* 主播頁：按鈕與進度在直播控制正下方，空間不足時換行（375px 時按鈕獨占一列）。 */
+.latency-test-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.latency-test-button {
+  flex: 0 0 auto;
+  min-width: 8rem;
+  min-height: 2.75rem;
+}
+
+.latency-test-status {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+}
+
+/* 觀眾頁：實測延遲獨立一張卡，與連線數據的估計延遲分開。 */
+.latency-card .latency-summary {
+  margin: var(--space-2) 0 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.latency-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.latency-results:empty {
+  display: none;
+}
+
+.latency-sample {
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.latency-sample.latency-pending {
+  color: var(--text-faint);
+}
+
+.latency-sample.latency-missing,
+.latency-sample.latency-not-sent,
+.latency-sample.latency-invalid,
+.latency-sample.latency-no-clock {
+  color: var(--danger);
+}
+
 .playback-note {
   text-align: center;
 }

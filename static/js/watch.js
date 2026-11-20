@@ -5,6 +5,9 @@ import {
 import { GIFT_MESSAGE_MAX_LENGTH, GiftLayer, Leaderboard, formatPoints, messageLength } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 import { GiftSpeaker } from "./speech.js";
+import {
+  MarkerDetector, LatencyResults, syncClock, formatLatencySample, formatLatencySummary, formatLatencyError,
+} from "./latency-test.js";
 
 const video = document.getElementById("remote-video");
 // 直播標題與觀看人數：都由伺服器推送，這裡只以 textContent 顯示。
@@ -27,6 +30,17 @@ const statFields = {
   route: document.getElementById("stat-route"),
 };
 const bufferTarget = document.getElementById("stat-buffer-target");
+// 實測延遲（主播按「延遲測試」時才量）：與上面每秒推算的估計延遲分開顯示。
+const latencyStatus = document.getElementById("latency-status");
+const latencySummary = document.getElementById("latency-summary");
+const latencyList = document.getElementById("latency-results");
+const latencyError = document.getElementById("latency-error");
+// 進行中或最近一次的測試：{ testId, streamId, results, detector, timer, state, clockFailed, precise }
+let latencyRun = null;
+// 連線數據最近一次的影格率，用來說明每個樣本的影格時間差。
+let lastFps = null;
+// 主播沒送結束通知（例如斷線）時，預定長度再加 5 秒自行結束。
+const LATENCY_FINISH_GRACE_MS = 5000;
 // 表情反應：代號與伺服器一致，畫面動畫由 ReactionLayer 控制數量與移除。
 const reactionButtons = [
   ["heart", document.getElementById("reaction-heart")],
@@ -321,7 +335,114 @@ function isCurrent(value) {
 function renderStats(view) {
   const text = formatPlaybackStats(view);
   for (const [name, element] of Object.entries(statFields)) element.textContent = text[name];
+  if (Number.isFinite(view?.fps) && view.fps > 0) lastFps = view.fps;
 }
+
+// ===== 延遲測試（觀眾端） =====
+// 收到 latency:test 開始：向伺服器校正時鐘、逐格偵測影片左上角的標記；主播的 latency:mark 帶來
+// 每個編號的送出時間（伺服器時間）。兩者都到齊就算出「畫面送出到觀眾顯示」的延遲。
+function validLatencyStart(data) {
+  const integer = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
+  return data?.phase === "start" && typeof data.test_id === "string" && data.test_id.length > 0
+    && typeof data.stream_id === "string" && integer(data.samples, 1, 15) && integer(data.interval_ms, 100, 10000)
+    && integer(data.lead_in_ms, 0, 10000) && integer(data.tail_ms, 0, 10000)
+    && Number.isFinite(data.host_clock_error_ms) && data.host_clock_error_ms >= 0;
+}
+
+function latencyStatusText(run) {
+  const { count, samples } = run.results.summary();
+  if (run.state === "running") {
+    if (run.clockFailed) return "延遲測試中：無法與伺服器校正時鐘，這次無法換算延遲。";
+    if (!run.results.clock) return "延遲測試中：正在與伺服器校正時鐘…";
+    return `延遲測試中：已量到 ${count}／${samples} 次…`;
+  }
+  const progress = `已量到 ${count}／${samples} 次`;
+  const endings = {
+    done: count ? `延遲測試完成：成功 ${count}／${samples} 次。` : "延遲測試結束，但沒有量到結果；請確認這個分頁在前景、影片正在播放。",
+    cancelled: `主播取消了延遲測試（${progress}）。`,
+    timeout: `延遲測試逾時結束（${progress}）。`,
+    interrupted: `直播已結束或重新開播，延遲測試中斷（${progress}）。`,
+    disconnected: `網站連線中斷，延遲測試中斷（${progress}）。`,
+  };
+  const text = endings[run.state] || endings.done;
+  return run.clockFailed ? `${text}無法與伺服器校正時鐘，這次無法換算延遲。` : text;
+}
+
+function renderLatencyTest() {
+  const run = latencyRun;
+  if (!run) return;
+  const status = latencyStatusText(run);
+  // role=status：內容有變才寫入，避免重複朗讀。
+  if (latencyStatus.textContent !== status) latencyStatus.textContent = status;
+  latencySummary.textContent = formatLatencySummary(run.results.summary());
+  latencyList.replaceChildren(...run.results.all().map((item) => {
+    const entry = document.createElement("li");
+    entry.className = `latency-sample latency-${item.status}`;
+    entry.textContent = formatLatencySample(item);
+    return entry;
+  }));
+  const clock = run.results.clock;
+  latencyError.hidden = !clock;
+  latencyError.textContent = clock ? formatLatencyError({
+    hostClockErrorMs: run.results.hostClockErrorMs, viewerClockErrorMs: clock.errorMs, fps: lastFps, precise: run.precise,
+  }) : "";
+}
+
+function finishLatencyRun(run, state) {
+  if (!run || latencyRun !== run || run.state !== "running") return;
+  run.state = state;
+  run.detector.stop();
+  clearTimeout(run.timer);
+  run.results.finish();
+  renderLatencyTest();
+}
+
+function startLatencyRun(data) {
+  if (!validLatencyStart(data) || !roomState.live || data.stream_id !== roomState.stream_id) return;
+  if (latencyRun?.testId === data.test_id) return;
+  finishLatencyRun(latencyRun, "interrupted");
+  const results = new LatencyResults({ samples: data.samples, hostClockErrorMs: data.host_clock_error_ms });
+  const run = {
+    testId: data.test_id, streamId: data.stream_id, results, state: "running", clockFailed: false,
+    detector: null, timer: null, precise: null,
+  };
+  run.detector = new MarkerDetector(video, {
+    onCode: (code, time, info) => {
+      if (latencyRun !== run || run.state !== "running") return;
+      // 準備標記（0）、重複或比已偵測到的還舊的編號都不算。
+      if (code < 1 || code <= results.lastDetected) return;
+      if (results.addDisplay(code, time, info)) renderLatencyTest();
+    },
+  });
+  latencyRun = run;
+  run.precise = run.detector.start();
+  run.timer = setTimeout(() => finishLatencyRun(run, "done"),
+    data.lead_in_ms + data.samples * data.interval_ms + data.tail_ms + LATENCY_FINISH_GRACE_MS);
+  renderLatencyTest();
+  void syncClock(async () => (await request(socket, "latency:clock", {})).server_time).then((clock) => {
+    if (latencyRun !== run) return;
+    results.setClock(clock);
+    renderLatencyTest();
+  }, () => {
+    if (latencyRun !== run) return;
+    run.clockFailed = true;
+    renderLatencyTest();
+  });
+}
+
+socket.on("latency:test", (data) => {
+  if (data?.phase === "start") {
+    startLatencyRun(data);
+  } else if (data?.phase === "end" && latencyRun && data.test_id === latencyRun.testId) {
+    finishLatencyRun(latencyRun, data.reason === "cancelled" || data.reason === "timeout" ? data.reason : "done");
+  }
+});
+socket.on("latency:mark", (data) => {
+  const run = latencyRun;
+  // 伺服器以多執行緒處理事件，最後一個標記可能晚於結束通知抵達；同一次測試結束後仍收下。
+  if (!run || data?.test_id !== run.testId) return;
+  if (run.results.addMark(data.seq, data.sent_at)) renderLatencyTest();
+});
 
 function renderBufferTarget(applied) {
   bufferTarget.textContent = applied === undefined
@@ -457,6 +578,8 @@ socket.on("stream:state", (state) => {
     gifts.clear();
     speaker.clear();
     leaderboard.reset(state.live ? state.stream_id : null);
+    // 進行中的延遲測試中斷；已量到的結果保留到下一次測試。
+    finishLatencyRun(latencyRun, "interrupted");
     automaticRetries = 0;
     error.textContent = "";
     status.textContent = state.live ? "主播已開播，正在建立影音連線…" : "主播尚未開播或已停止，請留在此頁等待。";
@@ -557,6 +680,7 @@ socket.on("disconnect", () => {
   gifts.clear();
   speaker.clear();
   leaderboard.reset(null);
+  finishLatencyRun(latencyRun, "disconnected");
   // 重新連線後再 sync；期間停用送禮與領點按鈕。
   giftReady = false;
   applyDaily(null);
@@ -581,6 +705,7 @@ window.addEventListener("pagehide", () => {
   gifts.clear();
   speaker.clear();
   clearTimeout(dailyTimer);
+  finishLatencyRun(latencyRun, "disconnected");
   socket.disconnect();
 });
 window.addEventListener("pageshow", (event) => {

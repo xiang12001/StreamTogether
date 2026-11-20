@@ -189,6 +189,7 @@ export class FilterPipeline {
     this.now = now;
     // 每個來源 <video> 上次請它繼續播放的時間。
     this.resumedAt = new WeakMap();
+    this.marker = null;
     this.current = null;
     this.context = null;
     // start() 時偵測；false 代表用 compat 混合模式（相容模式）。
@@ -215,6 +216,11 @@ export class FilterPipeline {
   // 圓形鏡頭小視窗的來源；null 代表不畫（沒分享螢幕或主播關了攝影機）。
   setOverlay(overlay) {
     this.overlay = overlay || null;
+  }
+
+  // 延遲測試標記：callback(context, width, height) 在每格最後呼叫，畫在濾鏡與小視窗之上；null 代表不畫。
+  setMarker(callback) {
+    this.marker = typeof callback === "function" ? callback : null;
   }
 
   get width() { return this.canvas?.width || 0; }
@@ -307,6 +313,17 @@ export class FilterPipeline {
     }
     // 小視窗畫失敗只略過小視窗，主畫面這一格照常送出。
     try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
+    if (this.marker) {
+      try {
+        // 標記一律用純黑白、一般合成，不受濾鏡影響。
+        if (this.contextFilter) context.filter = "none";
+        context.globalCompositeOperation = "source-over";
+        context.globalAlpha = 1;
+        this.marker(context, width, height);
+      } catch {
+        // 標記畫失敗只略過標記，主畫面這一格照常送出。
+      }
+    }
     return true;
   }
 

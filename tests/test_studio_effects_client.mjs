@@ -354,6 +354,41 @@ test("來源影片被暫停（iOS 捲出畫面）時請它繼續播放，同一�
   });
 });
 
+test("FilterPipeline.setMarker：延遲測試標記畫在濾鏡、色調與小視窗之後，不受濾鏡影響；失敗只略過標記", async () => {
+  await withFakeTimers(async ({ tick }) => {
+    for (const filter of [true, false]) {
+      const canvas = makeCanvas({ filter });
+      const camera = { videoWidth: 640, videoHeight: 480 };
+      const pipeline = new FilterPipeline({ videoWidth: 1280, videoHeight: 720 }, canvas, { createWorker: noWorker, overlay: camera });
+      const calls = [];
+      pipeline.setMarker((context, width, height) => {
+        calls.push({
+          width, height, filter: context.filter, operation: context.globalCompositeOperation, alpha: context.globalAlpha,
+          after: [...context.ops], fills: context.fills.length,
+        });
+        context.ops.push("marker");
+      });
+      await pipeline.start("warm");
+      assert.equal(calls.length, 1, "第一格就畫標記");
+      assert.deepEqual(calls[0].after, ["main", "overlay", "ring"], "畫在主畫面與小視窗之後");
+      assert.equal(calls[0].fills, 1, "在暖色色調之後");
+      assert.equal(calls[0].operation, "source-over");
+      assert.equal(calls[0].alpha, 1);
+      assert.equal(calls[0].filter, filter ? "none" : undefined, "標記不套濾鏡；相容模式不設定 filter");
+      assert.deepEqual([calls[0].width, calls[0].height], [1280, 720]);
+      pipeline.setMarker(() => { throw new Error("test-only marker failure"); });
+      assert.equal(pipeline.draw(), true, "標記失敗時這一格照常送出");
+      pipeline.setMarker("not a function");
+      tick();
+      pipeline.setMarker(null);
+      tick();
+      assert.equal(calls.length, 1, "移除後不再呼叫");
+      assert.equal(canvas.captures.length, 1, "加上或移除標記都沿用同一條輸出軌");
+      pipeline.stop();
+    }
+  });
+});
+
 test("FilterPipeline 單一格繪製失敗只略過，下一格照常", async () => {
   await withFakeTimers(async ({ tick }) => {
     const canvas = makeCanvas();
