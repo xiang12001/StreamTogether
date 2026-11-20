@@ -12,6 +12,8 @@
 
 限流器與廣播合併器各有自己的小鎖，持有期間不取得任何其他鎖。
 唯讀的 poll:sync／moderation:sync 不取得 write_lock，資料庫查詢也不在任何鎖內。
+換場時若未能結束舊投票（資料庫暫時錯誤），由背景每隔 STALE_POLL_RETRY_DELAY 秒重試；
+重試只取得 write_lock（不取得 room.lock），成功後廣播最後結果。
 """
 
 from collections import deque
@@ -36,6 +38,9 @@ MODERATION_LIMIT = 5
 MODERATION_WINDOW_SECONDS = 10.0
 # 短時間內的多次投票變更合併成一次廣播；設定 POLL_CHANGE_DELAY 可調整，None 代表只由 flush() 送出（測試用）。
 POLL_CHANGE_DELAY = 0.3
+# 換場時未能結束舊投票，每隔幾秒在背景重試，直到成功（或下一次換場成功）；
+# 設定 STALE_POLL_RETRY_DELAY 可調整，None 代表不重試，只等下一次換場或重啟（測試用）。
+STALE_POLL_RETRY_DELAY = 5.0
 
 HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以操作。"
 STREAM_ENDED_MESSAGE = "直播已結束，無法投票。"
@@ -170,6 +175,11 @@ class InteractionState:
         self.write_lock = RLock()
         # (目前場次 stream_id, 本場留言起點)；只在 write_lock 內整組替換，讀取不需加鎖也能取得一致的一組。
         self.stream = (None, None)
+        # 換場時未能結束的舊投票，等待背景重試；只在 write_lock 內寫入。
+        self.stale_polls_pending = False
+        # 背景重試是否在執行；以 retry_lock 保護，同一時間只有一個重試迴圈。
+        self.stale_retry_running = False
+        self.retry_lock = Lock()
         self.sync_limiter = SlidingWindowLimiter(SYNC_LIMIT, SYNC_WINDOW_SECONDS)
         self.moderation_limiter = SlidingWindowLimiter(MODERATION_LIMIT, MODERATION_WINDOW_SECONDS)
         self.notifier = PollChangeNotifier(socketio, app, app.config.get("POLL_CHANGE_DELAY", POLL_CHANGE_DELAY))
@@ -322,6 +332,58 @@ def register_interaction_handlers(socketio):
                 socketio.emit("moderation:deleted", result, namespace=WEBRTC_NAMESPACE)
         return {"ok": True, "message": result}
 
+    def close_stale_locked(current, active_stream_id):
+        """呼叫端須持有 write_lock：結束不屬於 active_stream_id 的進行中投票，回傳結束的題數。
+
+        資料庫錯誤時記下 stale_polls_pending、回傳 0，由背景重試；不讓錯誤妨礙影音停播與裝置清理。
+        """
+        try:
+            closed = store().close_stale_polls(active_stream_id)
+        except StorageError:
+            current.stale_polls_pending = True
+            return 0
+        current.stale_polls_pending = False
+        return closed
+
+    def retry_stale_polls():
+        """背景執行：以目前場次再結束一次舊投票；成功結束題目時排一次公開結果廣播。"""
+        current = app.extensions["interactions"]
+        with app.app_context():
+            with current.write_lock:
+                if not current.stale_polls_pending:
+                    return
+                closed = close_stale_locked(current, current.stream[0])
+            if closed:
+                current_app.logger.warning("已結束換場時未能結束的舊投票。")
+                current.notifier.mark()
+
+    def stale_retry_loop(current, delay):
+        while True:
+            socketio.sleep(delay)
+            try:
+                retry_stale_polls()
+            except Exception:
+                # 非預期錯誤：放掉旗標結束迴圈，下一次換場失敗時會再啟動。
+                app.logger.error("重試結束舊投票時發生非預期錯誤；下一次換場或重啟會再結束。")
+                with current.retry_lock:
+                    current.stale_retry_running = False
+                return
+            with current.retry_lock:
+                # 在鎖內確認：若剛好又有換場失敗，繼續重試，不會漏掉。
+                if not current.stale_polls_pending:
+                    current.stale_retry_running = False
+                    return
+
+    def schedule_stale_retry(current):
+        delay = app.config.get("STALE_POLL_RETRY_DELAY", STALE_POLL_RETRY_DELAY)
+        if delay is None:
+            return
+        with current.retry_lock:
+            if current.stale_retry_running:
+                return
+            current.stale_retry_running = True
+        socketio.start_background_task(stale_retry_loop, current, delay)
+
     def stream_changed(live_room):
         """由 webrtc.emit_state 在 room.lock 內呼叫；只在場次改變時處理（開播、停播各一次）。"""
         current = state()
@@ -329,20 +391,24 @@ def register_interaction_handlers(socketio):
         # 只有本函式會改 current.stream，而它一定在 room.lock 內執行，這裡的比較不會與其他換場交錯。
         if new_stream == current.stream[0]:
             return
-        closed = 0
         with current.write_lock:
+            closed = close_stale_locked(current, new_stream)
+            if current.stale_polls_pending:
+                # 舊題目在資料庫中仍是進行中：背景重試結束它；頁面也不會把它當成本場進行中的投票。
+                current_app.logger.error("未能結束舊投票；資料庫恢復後會自動重試。")
             after_message_id = None
-            try:
-                closed = store().close_stale_polls(new_stream)
-                if new_stream is not None:
+            if new_stream is not None:
+                try:
                     after_message_id = store().latest_message_id()
-            except StorageError:
-                # 不讓投票 DB 錯誤妨礙影音停播與裝置清理；本場暫停刪留言，下一次換場或重啟會再結束舊投票。
-                current_app.logger.error("未能結束舊投票或取得本場留言起點；請確認資料庫。")
+                except StorageError:
+                    current_app.logger.error("未能取得本場留言起點；本場暫停刪留言，請確認資料庫。")
             current.stream = (new_stream, after_message_id)
             current.moderation_limiter.clear()
+            pending = current.stale_polls_pending
         if closed:
             current.notifier.mark()
+        if pending:
+            schedule_stale_retry(current)
 
     def connection_closed(sid):
         # webrtc 斷線時呼叫（不在 room.lock 內），清除該連線的同步限流紀錄。
