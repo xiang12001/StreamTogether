@@ -403,6 +403,31 @@ button:disabled {
   font-size: var(--fs-sm);
 }
 
+/* 主播、觀看人數、已直播時間：三格並排，窄螢幕自動換行；數字等寬，每秒更新時不跳動。 */
+.live-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+.live-card-meta div {
+  min-width: 0;
+}
+
+.live-card-meta dt {
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+
+.live-card-meta dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .feature-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

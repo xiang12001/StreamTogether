@@ -105,6 +105,7 @@ class WebRTCTests(unittest.TestCase):
         waiting = self.received(host, "stream:state")[0]
         self.assertEqual(waiting, {
             "live": False, "broadcaster_id": None, "stream_id": None, "title": "",
+            "host_name": "", "started_at": None,
             "camera_enabled": False, "mic_enabled": False, "screen_sharing": False,
         })
         state = self.start(host)

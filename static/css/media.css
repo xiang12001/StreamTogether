@@ -277,6 +277,7 @@
   grid-template-columns: minmax(0, 1fr) 22rem;
   grid-template-areas:
     "player chat"
+    "info chat"
     "details chat";
   gap: var(--space-4);
   align-items: start;
@@ -285,6 +286,43 @@
 .watch-player {
   grid-area: player;
   min-width: 0;
+}
+
+/* 直播資訊列：影片正下方，頭像＋標題列＋主播／已直播／觀看人數。 */
+.stream-info {
+  grid-area: info;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.stream-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stream-facts li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.stream-facts strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .watch-details {
@@ -1115,6 +1153,35 @@
   color: var(--danger);
 }
 
+/* 主播後台的直播標題：輸入框｜字數｜更新標題；結果說明在下一行，沒有內容時不佔空間。 */
+.stream-title-field {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.stream-title-field .update-title {
+  min-height: 2.5rem;
+  white-space: nowrap;
+}
+
+.stream-title-field .title-status {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.stream-title-field .title-status:empty {
+  display: none;
+}
+
+@media (max-width: 38rem) {
+  .stream-title-field {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .stream-title-field input {
+    grid-column: 1 / -1;
+  }
+}
+
 .studio-controls {
   margin-top: var(--space-4);
 }
@@ -1408,6 +1475,7 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "player"
+      "info"
       "chat"
       "details";
   }
@@ -1568,9 +1636,27 @@ body:has(.watch-page.theater-mode) .account-nav {
   padding: var(--space-4) var(--space-5) var(--space-7);
 }
 
+/* 直播資訊列在全高影片下方，往下捲就看得到；與下方資訊同樣留邊。 */
+.watch-page.theater-mode .stream-info {
+  margin: var(--space-4) var(--space-5) 0;
+}
+
 /* 平板與手機：影片在上（貼齊兩側、捲動時固定在頂端，16:9 但最高半個視窗），聊天室在下並填滿剩下的視窗高度。
    先寫 vh 再寫 dvh：不支援 dvh 的瀏覽器略過第二行，沿用 vh。 */
 @media (max-width: 62rem) {
+  /* 影片與聊天室剛好填滿一個視窗，直播資訊列移到聊天室下方。 */
+  .watch-page.theater-mode .watch-layout {
+    grid-template-areas:
+      "player"
+      "chat"
+      "info"
+      "details";
+  }
+
+  .watch-page.theater-mode .stream-info {
+    margin: var(--space-3) var(--space-3) 0;
+  }
+
   .watch-page.theater-mode .watch-player {
     position: sticky;
     top: 0;

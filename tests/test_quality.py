@@ -173,8 +173,10 @@ class QualityTests(unittest.TestCase):
         self.viewer.disconnect(namespace=NS)
         self.assertEqual(self.room.viewer_quality, {}, "斷線時清除")
         self.assertNotIn("viewer_quality", self.room.state())
-        self.assertEqual(set(self.room.state()), {"live", "broadcaster_id", "stream_id", "title", "camera_enabled",
-                                                  "mic_enabled", "screen_sharing"}, "stream:state 欄位不變")
+        # host_name／started_at 是直播資訊列的欄位（live_info.py）；畫質選擇不加任何欄位。
+        self.assertEqual(set(self.room.state()), {"live", "broadcaster_id", "stream_id", "title", "host_name",
+                                                  "started_at", "camera_enabled", "mic_enabled", "screen_sharing"},
+                         "stream:state 沒有畫質欄位")
 
     def test_set_does_not_touch_the_database(self):
         self.go_live()

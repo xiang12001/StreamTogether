@@ -8,6 +8,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1" defer></script>
+    {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
+    <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
   </head>
   <body>

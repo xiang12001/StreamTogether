@@ -63,8 +63,12 @@ class LiveRoom:
     broadcaster_session_id: str | None = None
     # 主播帳號 id：禮物紀錄的 receiver_id，也用來拒絕主播送禮給自己；不放進 state()。
     broadcaster_user_id: int | None = None
+    # 主播的帳號名稱（與聊天室顯示的名稱相同）：直播資訊列與首頁卡片顯示用，不含帳號 id。停播時清除。
+    host_name: str = ""
+    # 開播時間（Unix 毫秒）：觀眾頁與首頁據此計算「已直播時間」。停播時清除。
+    started_at: int | None = None
     stream_id: str | None = None
-    # 開播時由主播填寫的標題；空字串代表未填，前端顯示預設名稱。
+    # 主播填寫的標題；空字串代表未填，前端顯示預設名稱。開播時帶入，直播中可由 live_info.py 的 broadcast:title 更新。
     title: str = ""
     camera_enabled: bool = False
     mic_enabled: bool = False
@@ -83,7 +87,13 @@ class LiveRoom:
     latency_test: dict | None = None
     # 測試可替換成假時鐘；monotonic 不受系統校時影響。
     clock: object = time.monotonic
+    # 開播時間與觀眾校正時差用的牆上時鐘（Unix 秒）；測試可替換。
+    wall_clock: object = time.time
     lock: RLock = field(default_factory=RLock)
+
+    def now_ms(self):
+        """伺服器目前的 Unix 毫秒；觀眾以 viewer:join 的 ACK 校正自己和伺服器的時差。"""
+        return int(self.wall_clock() * 1000)
 
     def allow_reaction(self, sid):
         """滑動視窗限流：最近 3 次已轉發的第一筆距今不到 1 秒就丟棄。
@@ -104,6 +114,9 @@ class LiveRoom:
             "broadcaster_id": self.broadcaster_id,
             "stream_id": self.stream_id,
             "title": self.title,
+            # 主播名稱與開播時間都是公開資訊（聊天室本來就顯示帳號名稱）；帳號 id 不放進來。
+            "host_name": self.host_name,
+            "started_at": self.started_at,
             "camera_enabled": self.camera_enabled,
             "mic_enabled": self.mic_enabled,
             "screen_sharing": self.screen_sharing,
@@ -126,8 +139,8 @@ def _valid_text(value, limit, allow_empty=False):
     return True
 
 
-def _stream_title(value):
-    """回傳正規化後的標題；未提供時為空字串，格式不符時丟出 ValueError。"""
+def stream_title(value):
+    """回傳正規化後的標題；未提供時為空字串，格式不符時丟出 ValueError。開播與直播中改標題共用。"""
     if value is None:
         return ""
     if not isinstance(value, str):
@@ -235,8 +248,10 @@ def register_webrtc_handlers(socketio):
         live_room.broadcaster_session_id = None
         live_room.broadcaster_user_id = None
         live_room.stream_id = None
-        # 標題只屬於這一場；停播、主播斷線或登出撤銷都經過這裡清除。
+        # 標題、主播名稱與開播時間只屬於這一場；停播、主播斷線或登出撤銷都經過這裡清除。
         live_room.title = ""
+        live_room.host_name = ""
+        live_room.started_at = None
         live_room.camera_enabled = False
         live_room.mic_enabled = False
         live_room.screen_sharing = False
@@ -273,7 +288,7 @@ def register_webrtc_handlers(socketio):
         if not _media_flags(data):
             return _failure("請提供攝影機與麥克風狀態。")
         try:
-            title = _stream_title(data.get("title"))
+            title = stream_title(data.get("title"))
         except ValueError as error:
             return _failure(str(error))
         live_room = room()
@@ -294,6 +309,8 @@ def register_webrtc_handlers(socketio):
             live_room.broadcaster_id = request.sid
             live_room.broadcaster_session_id = session_token_hash()
             live_room.broadcaster_user_id = user["id"]
+            live_room.host_name = user["username"]
+            live_room.started_at = live_room.now_ms()
             live_room.stream_id = str(uuid4())
             live_room.title = title
             live_room.camera_enabled = data["camera_enabled"]
@@ -358,7 +375,8 @@ def register_webrtc_handlers(socketio):
             # 重複 join 不改變人數，也不重發。
             if joined:
                 emit_viewer_count(live_room)
-            return {"ok": True, "state": live_room.state()}
+            # server_time：觀眾頁用來校正自己和伺服器的時差，「已直播時間」不受裝置時鐘誤差影響。
+            return {"ok": True, "state": live_room.state(), "server_time": live_room.now_ms()}
 
     def viewer_retry(data=None):
         live_room = room()

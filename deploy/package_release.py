@@ -14,6 +14,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "gifts.py", "webrtc.py", "schema.sql", "schema.mysql.sql", "requirements.txt",
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
+              "live_info.py", "LIVE-INFO.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -26,6 +27,7 @@ DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile"
 # 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
 PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.py", "webrtc.py",
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
+                         "live_info.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
     "README.md", "DEPLOY.md", "package_release.py",
@@ -43,6 +45,9 @@ PRODUCTION_ASSET_FILES = (
     "static/js/latency-test.js",
     "static/js/viewer-quality.js",
     "static/js/theater.js",
+    "static/js/live-info.js",
+    "static/js/home.js",
+    "static/js/chat-compose.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )

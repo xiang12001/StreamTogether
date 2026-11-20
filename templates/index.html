@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/home.js') }}"></script>
   </head>
   <body>
     {% include '_account_nav.html' %}
@@ -21,23 +22,26 @@
             <a class="button large secondary" href="{{ url_for('broadcast') }}">開始直播</a>
           </div>
         </div>
-        {# is_live 是頁面載入當下的狀態；重新整理後更新。 #}
-        <a class="live-card card{% if is_live %} is-live{% endif %}" href="{{ url_for('watch') }}" aria-labelledby="live-card-heading">
-          <div class="live-card-preview" aria-hidden="true">{% if is_live %}●{% else %}◌{% endif %}</div>
-          <span class="badge badge-live{% if is_live %} is-live{% endif %}">
+        {# 直播卡片：先以載入當下的狀態顯示；home.js 每 15 秒向 /api/live 更新，已直播時間每秒往上加。
+           標題與主播名稱由使用者輸入，Jinja 自動跳脫、home.js 以 textContent 寫入，都只當作文字顯示。 #}
+        <a id="live-card" class="live-card card{% if live.live %} is-live{% endif %}" href="{{ url_for('watch') }}" aria-labelledby="live-card-heading"{% if live.live %} aria-describedby="live-card-meta"{% endif %}>
+          <div id="live-card-preview" class="live-card-preview" aria-hidden="true">{% if live.live %}●{% else %}◌{% endif %}</div>
+          <span id="live-card-badge" class="badge badge-live{% if live.live %} is-live{% endif %}">
             <span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span>
           </span>
-          {% if is_live and stream_title %}
-          {# 標題由主播輸入，Jinja 自動跳脫，只當作文字顯示。 #}
-          <h2 id="live-card-heading" class="live-card-title">{{ stream_title }}</h2>
-          <p>主播正在直播，點這裡進入直播間，和其他觀眾一起看、一起聊。</p>
-          {% elif is_live %}
+          {% if live.live and live.title %}
+          <h2 id="live-card-heading" class="live-card-title">{{ live.title }}</h2>
+          {% elif live.live %}
           <h2 id="live-card-heading">主播正在直播</h2>
-          <p>點這裡進入直播間，和其他觀眾一起看、一起聊。</p>
           {% else %}
           <h2 id="live-card-heading">目前沒有直播</h2>
-          <p>可以先進入直播間等待，主播開播後會自動連線。此狀態為頁面載入時的結果，重新整理即可更新。</p>
           {% endif %}
+          <dl id="live-card-meta" class="live-card-meta"{% if not live.live %} hidden{% endif %}>
+            <div><dt>主播</dt><dd id="live-card-host">{{ live.host_name or "—" }}</dd></div>
+            <div><dt>觀看</dt><dd><span id="live-card-viewers">{{ "{:,}".format(live.viewers) if live.live else "—" }}</span> 人</dd></div>
+            <div><dt>已直播</dt><dd id="live-card-uptime">{{ live.elapsed_ms | elapsed }}</dd></div>
+          </dl>
+          <p id="live-card-summary">{% if live.live %}點這裡進入直播間，和其他觀眾一起看、一起聊。{% else %}可以先進入直播間等待，主播開播後會自動連線。{% endif %}</p>
         </a>
       </section>
 

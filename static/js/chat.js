@@ -38,6 +38,15 @@
   let historyReady = false;
   let sending = false;
   let authRequired = false;
+  // 表情選單與 @提及（chat-compose.js）：只有登入的發言表單才有。selfName 是模板放在表單上的帳號名稱
+  // （與聊天室顯示的名稱相同，不是帳號 id），用來標示「有人 @ 你」的訊息，並把自己排除在候選名單外。
+  const compose = globalThis.StreamTogetherChatCompose;
+  const selfName = typeof form?.dataset?.username === "string" ? form.dataset.username : "";
+  const emojiToggle = readOnly ? null : document.getElementById("emoji-toggle");
+  const emojiPanel = readOnly ? null : document.getElementById("emoji-picker");
+  const mentionList = readOnly ? null : document.getElementById("mention-menu");
+  let emojiPicker = null;
+  let mentionMenu = null;
 
   if (typeof io !== "function") {
     status.textContent = "聊天室程式未能載入，請重新整理頁面。";
@@ -59,6 +68,26 @@
     sendButton.disabled = authRequired || sending || !socket.connected || !historyReady ||
       length === 0 || length > 200;
     sendButton.textContent = sending ? "正在送出…" : "送出訊息";
+    // 斷線時仍可編輯草稿（含插入表情）；只有登入失效時停用。
+    if (emojiToggle) {
+      emojiToggle.disabled = authRequired;
+      if (authRequired) emojiPicker?.setOpen(false);
+    }
+  }
+
+  // 是否有人 @ 自己：自己的訊息、已移除的留言不算；訪客沒有帳號名稱，一律不標示。
+  function mentionsMe(message) {
+    if (!compose || !selfName || message.deleted) return false;
+    if (compose.nameKey(message.nickname) === compose.nameKey(selfName)) return false;
+    return compose.mentionsUser(message.content, selfName);
+  }
+
+  function mentionLabel() {
+    const label = document.createElement("span");
+    label.className = "chat-mention-label";
+    label.textContent = "@你";
+    label.title = "這則訊息提及你";
+    return label;
   }
 
   function updateConnection() {
@@ -135,6 +164,11 @@
         const item = messageItem(row.message.nickname, row.message.created_at, row.message.content, row.message);
         item.dataset.messageId = String(row.message.id);
         if (row.message.deleted) item.classList.toggle("message-deleted", true);
+        // 提及自己的訊息整列醒目標示，並在時間後面加「@你」標籤（螢幕閱讀器也會念出）。
+        if (mentionsMe(row.message)) {
+          item.classList.toggle("chat-mention", true);
+          item.children[0].append(mentionLabel());
+        }
         if (canModerate() && Number.isInteger(moderationAfterId) && row.message.id > moderationAfterId
             && !row.message.deleted && row.message.nickname !== moderationPanel?.dataset.username) {
           const button = document.createElement("button");
@@ -251,12 +285,46 @@
 
   if (!readOnly) {
     socket.on("chat:auth_required", (response) => requireLogin(response?.error));
-    content.addEventListener("input", () => {
+    // 打字、插入表情或選定 @名稱後共用：更新字數提示與送出按鈕。
+    function contentChanged() {
       if (authRequired) return;
       errorMessage.textContent = Array.from(content.value.trim()).length > 200 ? "訊息最多 200 字。" : "";
       updateForm();
+    }
+    if (compose && mentionList) {
+      mentionMenu = new compose.MentionMenu({
+        input: content, list: mentionList, onChange: contentChanged,
+        getNames: () => compose.recentSpeakers(messages.values(), selfName),
+      });
+    }
+    if (compose && emojiToggle && emojiPanel) {
+      emojiPicker = new compose.EmojiPicker({
+        toggle: emojiToggle, panel: emojiPanel,
+        // 插在游標位置（有選取文字時取代選取）；選單保持開啟，可以連續插入。
+        onPick: (emoji) => {
+          if (authRequired) return;
+          const next = compose.insertAt(content.value, content.selectionStart, content.selectionEnd, emoji);
+          content.value = next.value;
+          content.setSelectionRange?.(next.caret, next.caret);
+          mentionMenu?.close();
+          contentChanged();
+        },
+        onClose: () => content.focus(),
+      });
+    }
+    content.addEventListener("input", () => {
+      contentChanged();
+      mentionMenu?.update();
     });
+    // 點擊或用方向鍵移動游標時，重新判斷游標前是不是正在輸入 @名稱。
+    content.addEventListener("click", () => mentionMenu?.update());
+    content.addEventListener("keyup", (event) => {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) mentionMenu?.update();
+    });
+    content.addEventListener("blur", () => mentionMenu?.close());
     content.addEventListener("keydown", (event) => {
+      // @提及選單開著時，Enter／Tab 是選名稱、Esc 是關選單，不送出訊息。
+      if (mentionMenu?.handleKey(event)) return;
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         form.requestSubmit();
@@ -297,7 +365,11 @@
         } else {
           addMessage(response.message);
           renderMessages();
-          if (content.value === draft) content.value = "";
+          if (content.value === draft) {
+            content.value = "";
+            mentionMenu?.close();
+            emojiPicker?.setOpen(false);
+          }
           content.focus();
         }
         updateForm();

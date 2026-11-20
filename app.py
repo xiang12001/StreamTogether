@@ -15,6 +15,7 @@ from database import create_store
 from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
 from latency import register_latency_handlers
+from live_info import format_elapsed, public_live_info, register_live_info_handlers
 from quality import register_quality_handlers
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
 
@@ -74,6 +75,7 @@ def create_app(test_config=None):
         register_interaction_handlers(socketio)
         register_latency_handlers(socketio)
         register_quality_handlers(socketio)
+        register_live_info_handlers(socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
@@ -81,15 +83,25 @@ def create_app(test_config=None):
         revoke_broadcast(token_hash)
 
     app.extensions["auth_revoked_callback"] = revoke_live_connections
+    # 首頁直播卡片的「已直播時間」在 JavaScript 載入前先由伺服器排好格式。
+    app.jinja_env.filters["elapsed"] = format_elapsed
+
+    def live_snapshot():
+        # 直播卡片的公開資料：狀態、標題、主播名稱、觀看人數、已直播時間；不含帳號 id 或連線資訊。
+        live_room = app.extensions["webrtc_room"]
+        with live_room.lock:
+            return public_live_info(live_room)
 
     @app.get("/")
     def index():
-        # 只讀取載入當下是否有主播與直播標題，不帶出主播帳號或連線資訊；重新整理才會更新。
-        live_room = app.extensions["webrtc_room"]
-        with live_room.lock:
-            is_live = live_room.broadcaster_id is not None
-            stream_title = live_room.title if is_live else ""
-        return render_template("index.html", is_live=is_live, stream_title=stream_title)
+        # 先以載入當下的狀態顯示（不需要 JavaScript）；home.js 之後定期向 /api/live 更新。
+        return render_template("index.html", live=live_snapshot())
+
+    @app.get("/api/live")
+    def live_status():
+        response = jsonify(live_snapshot())
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/chat")
     @login_required

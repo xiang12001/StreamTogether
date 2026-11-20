@@ -6,12 +6,19 @@
   <ol id="messages" role="log" aria-label="即時訊息" aria-live="polite" aria-relevant="additions"></ol>
 </section>
 {% if current_user %}
-<form id="chat-form">
+{# data-username 是帳號名稱（不是帳號 id），chat.js 用來標示「有人 @ 你」並把自己排除在 @ 候選名單外。 #}
+<form id="chat-form" data-username="{{ current_user.username }}">
   <p class="chat-account">發言帳號：<strong>{{ current_user.username }}</strong></p>
   <label for="content">訊息</label>
-  <textarea id="content" name="content" rows="3" required placeholder="想說些什麼？" aria-describedby="message-help character-count"></textarea>
+  {# 表情選單與 @提及選單都疊在輸入框上方；內容由 chat-compose.js 以 textContent 產生。 #}
+  <div class="composer-input">
+    <ul id="mention-menu" class="mention-menu" role="listbox" aria-label="提及最近發言的人" hidden></ul>
+    <div id="emoji-picker" class="emoji-picker" role="group" aria-label="表情符號，點一下插入訊息" hidden></div>
+    <textarea id="content" name="content" rows="3" required placeholder="想說些什麼？輸入 @ 可以提及最近發言的人" aria-describedby="message-help character-count"></textarea>
+    <button id="emoji-toggle" class="secondary-button emoji-toggle" type="button" aria-controls="emoji-picker" aria-expanded="false" aria-label="插入表情符號" title="插入表情符號"><span aria-hidden="true">😊</span></button>
+  </div>
   <div class="composer-footer">
-    <p id="message-help">Enter 送出，Shift + Enter 換行</p>
+    <p id="message-help">Enter 送出，Shift + Enter 換行；@ 選名稱時按 Enter 或 Tab 確認</p>
     <output id="character-count" for="content">0 / 200 字</output>
   </div>
   <p id="chat-error" class="chat-error" role="alert"></p>

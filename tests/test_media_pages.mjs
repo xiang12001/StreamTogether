@@ -20,6 +20,8 @@ const qualitySource = await readFile(new URL("../static/js/viewer-quality.js", i
 const qualityUrl = `data:text/javascript;base64,${Buffer.from(qualitySource).toString("base64")}`;
 const theaterSource = await readFile(new URL("../static/js/theater.js", import.meta.url), "utf8");
 const theaterUrl = `data:text/javascript;base64,${Buffer.from(theaterSource).toString("base64")}`;
+const liveInfoSource = await readFile(new URL("../static/js/live-info.js", import.meta.url), "utf8");
+const liveInfoUrl = `data:text/javascript;base64,${Buffer.from(liveInfoSource).toString("base64")}`;
 let moduleNumber = 0;
 
 // 觀眾端讀標記用的假 canvas：getImageData 依 currentCode() 產生標記區的像素（上排位元、下排反相；null 為中灰）。
@@ -221,7 +223,8 @@ async function withPage(page, options, body) {
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
     "broadcast-status", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
-    "danmaku-layer", "danmaku-toggle", "stream-title", "stream-title-count", ...giftIds,
+    "danmaku-layer", "danmaku-toggle", "stream-title", "stream-title-count", "update-title", "stream-title-status",
+    ...giftIds,
     "filter-canvas", "filter-bar", "effects-error", "music-file", "music-name", "music-toggle",
     "music-volume", "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note",
     "filter-note", "screen-video", "toggle-screen", "screen-pip", "screen-audio", "screen-note",
@@ -235,6 +238,7 @@ async function withPage(page, options, body) {
     "gift-message", "gift-message-count", "daily-claim",
     "latency-status", "latency-summary", "latency-results", "latency-error",
     "quality-select", "quality-note", "watch-page", "theater-toggle",
+    "stream-host", "stream-uptime", "host-avatar",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -438,6 +442,7 @@ async function withPage(page, options, body) {
       assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
     } else {
       assert.ok(pageSource.includes('from "./theater.js";'), "必須使用實際 theater module，不能略過 import");
+      assert.ok(pageSource.includes('from "./live-info.js";'), "必須使用實際 live-info module，不能略過 import");
     }
     const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
       .replace('from "./gifts.js";', `from "${giftsUrl}";`)
@@ -446,6 +451,7 @@ async function withPage(page, options, body) {
       .replace('from "./latency-test.js";', `from "${latencyUrl}";`)
       .replace('from "./viewer-quality.js";', `from "${qualityUrl}";`)
       .replace('from "./theater.js";', `from "${theaterUrl}";`)
+      .replace('from "./live-info.js";', `from "${liveInfoUrl}";`)
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
@@ -1461,7 +1467,62 @@ test("觀眾頁顯示觀看人數與直播標題（textContent），停播回到
   });
 });
 
-test("主播標題以伺服器規則計數，超過 40 字停用開始；開播送出正規化標題並鎖定輸入框", async () => {
+test("直播資訊列：主播名稱與頭像只當文字；已直播時間依伺服器時差校正、每秒更新只有一個計時器；停播與斷線重設", async () => {
+  let clock = 50_000;
+  const startedAt = Date.now() - 65_000;
+  const live = { ...liveState(), title: "期末", host_name: "<b>alice</b>", started_at: startedAt };
+  await withPage("watch", {
+    now: () => clock,
+    state: live,
+    // 伺服器時鐘與裝置相同（時差約 0）。
+    handlers: { "viewer:join": (_payload, ack) => ack(null, { ok: true, server_time: Date.now() }) },
+  }, async ({ elements, socket, timers }) => {
+    const uptime = elements.get("stream-uptime");
+    assert.equal(elements.get("streamer-heading").textContent, "期末");
+    assert.equal(elements.get("stream-host").textContent, "<b>alice</b>", "主播名稱只當作文字");
+    assert.equal(elements.get("host-avatar").textContent, "<");
+    assert.equal(uptime.textContent, "1:05");
+    assert.equal(timers.size, 1, "只有已直播時間的計時器");
+    const [[id, timer]] = [...timers];
+    assert.ok(timer.delay > 0 && timer.delay <= 1020, "對齊到下一個整秒");
+    clock += 1000;
+    timers.delete(id);
+    timer.callback();
+    assert.equal(uptime.textContent, "1:06");
+    assert.equal(timers.size, 1);
+    // 同一場更新鏡頭狀態：重新校正，仍然只有一個計時器。
+    socket.server("stream:state", { ...live, camera_enabled: false });
+    assert.equal(timers.size, 1);
+    assert.match(uptime.textContent, /^1:0[56]$/);
+    socket.server("stream:state", waitingState);
+    assert.equal(uptime.textContent, "—");
+    assert.equal(elements.get("stream-host").textContent, "—");
+    assert.equal(elements.get("host-avatar").textContent, "ST");
+    assert.equal(timers.size, 0, "停播後沒有計時器");
+    socket.server("stream:state", { ...live, stream_id: "stream-two", host_name: "小明" });
+    assert.equal(elements.get("host-avatar").textContent, "小");
+    assert.equal(timers.size, 1);
+    socket.disconnect();
+    assert.equal(uptime.textContent, "—");
+    assert.equal(timers.size, 0, "斷線後沒有計時器");
+  });
+  // 裝置時鐘比伺服器慢 1 小時：以 viewer:join 的 server_time 校正。
+  await withPage("watch", {
+    now: () => clock,
+    state: live,
+    handlers: { "viewer:join": (_payload, ack) => ack(null, { ok: true, server_time: Date.now() + 3_600_000 }) },
+  }, async ({ elements }) => {
+    assert.equal(elements.get("stream-uptime").textContent, "1:01:05");
+  });
+  // 舊版伺服器沒有開播時間與 server_time：顯示「—」，不啟動計時器。
+  await withPage("watch", { state: liveState() }, async ({ elements, timers }) => {
+    assert.equal(elements.get("stream-uptime").textContent, "—");
+    assert.equal(elements.get("stream-host").textContent, "—");
+    assert.equal(timers.size, 0);
+  });
+});
+
+test("主播標題以伺服器規則計數，超過 40 字停用開始；開播送出正規化標題，直播中仍可編輯", async () => {
   const stream = makeStream();
   await withPage("broadcast", { capture: async () => stream }, async (context) => {
     const { elements, outgoing } = context;
@@ -1482,14 +1543,103 @@ test("主播標題以伺服器規則計數，超過 40 字停用開始；開播�
     assert.ok(!counter.classes.has("over-limit"));
     assert.equal(start.disabled, false);
     assert.equal(elements.get("broadcast-error").textContent, "");
+    assert.equal(elements.get("update-title").disabled, true, "開播前標題跟著「開始直播」送出，不用更新按鈕");
     await startHost(context, stream);
     const sent = outgoing.find((item) => item.event === "broadcast:start");
     assert.deepEqual({ ...sent.payload }, { camera_enabled: true, mic_enabled: true, title: "期末 Demo" });
-    assert.equal(input.disabled, true, "直播中不能修改標題");
+    assert.equal(input.disabled, false, "直播中可以修改標題");
     elements.get("stop-broadcast").click();
     await settle();
     assert.equal(input.disabled, false);
     assert.equal(input.value, "  期末\n Demo  ", "停播後保留本頁草稿，方便再次開播");
+  });
+});
+
+// 開播時伺服器回傳的狀態帶著目前標題；直播中改標題的測試用。
+async function startHostWithTitle(context, stream, title) {
+  context.handlers.set("broadcast:start", (_payload, ack, socket) => {
+    const state = { ...liveState(socket.id), title };
+    socket.server("stream:state", state);
+    ack(null, { ok: true, state });
+  });
+  context.elements.get("start-broadcast").click();
+  await settle();
+  assert.equal(context.elements.get("local-video").srcObject, stream);
+}
+
+test("直播中改標題：內容與伺服器不同才能按「更新標題」，送出 stream_id 與正規化標題，成功後顯示結果", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, outgoing, handlers, socket } = context;
+    const input = elements.get("stream-title");
+    const button = elements.get("update-title");
+    const note = elements.get("stream-title-status");
+    input.type("第一個標題");
+    await startHostWithTitle(context, stream, "第一個標題");
+    assert.equal(button.disabled, true, "和伺服器目前的標題相同時停用");
+    assert.equal(button.textContent, "更新標題");
+    let titleAck;
+    handlers.set("broadcast:title", (_payload, ack) => { titleAck = ack; });
+    input.type("  <b>新</b>\n標題  ");
+    assert.equal(button.disabled, false);
+    button.click();
+    await settle();
+    const request = outgoing.filter((item) => item.event === "broadcast:title");
+    assert.equal(request.length, 1);
+    assert.deepEqual({ ...request[0].payload }, { stream_id: "stream-one", title: "<b>新</b> 標題" });
+    assert.equal(button.disabled, true, "送出中停用，避免重複送出");
+    assert.equal(button.textContent, "更新中…");
+    assert.equal(input.disabled, true);
+    // 伺服器先廣播新狀態，再回 ACK。
+    socket.server("stream:state", { ...liveState(socket.id), title: "<b>新</b> 標題" });
+    titleAck(null, { ok: true, title: "<b>新</b> 標題", changed: true });
+    await settle();
+    assert.equal(note.textContent, "標題已更新為「<b>新</b> 標題」。", "標題只當作文字顯示");
+    assert.equal(button.disabled, true, "已和伺服器一致");
+    assert.equal(input.disabled, false);
+    // 清空標題：觀眾頁改顯示預設名稱。
+    handlers.set("broadcast:title", (_payload, ack) => ack(null, { ok: true, title: "", changed: true }));
+    input.type("   ");
+    assert.equal(button.disabled, false);
+    button.click();
+    await settle();
+    assert.equal(note.textContent, "已清除標題，觀眾頁顯示預設名稱。");
+    // 停播：結果說明清除，按鈕停用。
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(note.textContent, "");
+    input.type("停播後");
+    assert.equal(button.disabled, true, "停播後只能跟著下一次開播送出");
+  });
+});
+
+test("直播中改標題被限流或拒絕時保留輸入並顯示原因；Enter 只在直播中送出，超過 40 字不能送", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, outgoing, handlers } = context;
+    const input = elements.get("stream-title");
+    const button = elements.get("update-title");
+    const note = elements.get("stream-title-status");
+    const enter = () => (input.listeners.get("keydown") || []).forEach((listener) => listener({ key: "Enter", preventDefault() {} }));
+    input.type("開播前");
+    enter();
+    assert.equal(outgoing.some((item) => item.event === "broadcast:title"), false, "開播前按 Enter 不送出");
+    await startHostWithTitle(context, stream, "開播前");
+    handlers.set("broadcast:title", (_payload, ack) => ack(null, {
+      ok: false, code: "RATE_LIMITED", error: "標題更新太頻繁，請稍候再試（每 30 秒最多 5 次）。",
+    }));
+    input.type("太快的標題");
+    enter();
+    await settle();
+    assert.equal(outgoing.filter((item) => item.event === "broadcast:title").length, 1);
+    assert.match(note.textContent, /太頻繁/);
+    assert.equal(input.value, "太快的標題", "保留輸入，稍後可再送");
+    assert.equal(button.disabled, false);
+    input.type("😀".repeat(41));
+    assert.equal(button.disabled, true, "超過 40 字不能送");
+    enter();
+    await settle();
+    assert.equal(outgoing.filter((item) => item.event === "broadcast:title").length, 1);
   });
 });
 
@@ -1532,6 +1682,7 @@ test("聊天室與首頁程式使用的 DOM id、class 都存在於實際 templa
   for (const [script, templates] of [
     ["static/js/chat.js", ["templates/_chat_panel.html", "templates/broadcast.html"]],
     ["static/js/app.js", ["templates/index.html"]],
+    ["static/js/home.js", ["templates/index.html"]],
   ]) {
     const source = await read(script);
     const markup = (await Promise.all(templates.map(read))).join("\n");
