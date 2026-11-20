@@ -12,14 +12,36 @@ function effectError(code, message) {
 export const ORIGINAL_FILTER = "original";
 // filter 是 canvas 2D 的 ctx.filter（與 CSS filter 相同語法）；tint 以 soft-light 疊在畫面上，
 // 用來做 CSS 濾鏡函式做不到的冷暖色調。原始不經過 canvas，直接送鏡頭軌。
+// compat 是瀏覽器沒有 ctx.filter 時的近似做法（相容模式）。iPhone／iPad 上的所有瀏覽器（含 Chrome）
+// 都是 WebKit，canvas 濾鏡預設關閉；混合模式（globalCompositeOperation）則早已支援。
+// 每一步依序執行：fill 是以該混合模式疊一層顏色；self 是把同一格畫面以該不透明度、該混合模式再畫一次。
+//   黑白：saturation 疊灰色，飽和度歸零、保留亮度。
+//   復古：color 疊 55% 棕褐色（取 CSS sepia 對中灰的色相與彩度）、再疊 5% 黑（等於亮度 0.95）。
+//   高對比：畫面以 overlay 自疊 45%，中間調的對比斜率為 1＋0.45＝1.45，與 contrast(1.45) 相同。
+//   暖色／冷色：只有 tint，少了 ctx.filter 的小幅飽和度提升。
 export const FILTERS = Object.freeze([
-  { code: ORIGINAL_FILTER, label: "原始", filter: null, tint: null },
-  { code: "grayscale", label: "黑白", filter: "grayscale(1)", tint: null },
-  { code: "vintage", label: "復古", filter: "sepia(0.55) contrast(1.05) brightness(0.95) saturate(0.9)", tint: null },
-  { code: "warm", label: "暖色", filter: "saturate(1.15)", tint: "rgba(255, 140, 40, 0.32)" },
-  { code: "cool", label: "冷色", filter: "saturate(1.05)", tint: "rgba(40, 130, 255, 0.32)" },
-  { code: "contrast", label: "高對比", filter: "contrast(1.45) saturate(1.15)", tint: null },
-].map((item) => Object.freeze(item)));
+  { code: ORIGINAL_FILTER, label: "原始", filter: null, tint: null, compat: [] },
+  { code: "grayscale", label: "黑白", filter: "grayscale(1)", tint: null,
+    compat: [{ operation: "saturation", fill: "#808080" }] },
+  { code: "vintage", label: "復古", filter: "sepia(0.55) contrast(1.05) brightness(0.95) saturate(0.9)", tint: null,
+    compat: [{ operation: "color", fill: "rgba(172, 153, 119, 0.55)" }, { operation: "source-over", fill: "rgba(0, 0, 0, 0.05)" }] },
+  { code: "warm", label: "暖色", filter: "saturate(1.15)", tint: "rgba(255, 140, 40, 0.32)", compat: [] },
+  { code: "cool", label: "冷色", filter: "saturate(1.05)", tint: "rgba(40, 130, 255, 0.32)", compat: [] },
+  { code: "contrast", label: "高對比", filter: "contrast(1.45) saturate(1.15)", tint: null,
+    compat: [{ operation: "overlay", self: 0.45 }] },
+].map((item) => Object.freeze({ ...item, compat: Object.freeze(item.compat.map((step) => Object.freeze(step))) })));
+
+// 有 ctx.filter 才用 CSS 濾鏡語法；否則改用上面的 compat 步驟。
+export function supportsContextFilter(context) {
+  return !!context && "filter" in context;
+}
+
+// iOS 會把捲出畫面的靜音 <video> 自動設成暫停，canvas 就會一直畫同一格；最多每秒請它繼續播放一次。
+export const RESUME_RETRY_MS = 1000;
+
+function defaultNow() {
+  return globalThis.performance?.now?.() ?? Date.now();
+}
 
 // 以 === 比對代號，未知字串（含 __proto__ 等原型鍵）一律回傳 null。
 export function findFilter(code) {
@@ -154,6 +176,7 @@ export class FrameTicker {
 export class FilterPipeline {
   constructor(source, canvas, {
     frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, ringColor = DEFAULT_PIP_RING_COLOR,
+    now = defaultNow,
   } = {}) {
     this.source = source;
     this.canvas = canvas;
@@ -163,8 +186,13 @@ export class FilterPipeline {
     this.frameRate = Math.round(1000 / this.intervalMs);
     this.createWorker = createWorker;
     this.onResize = onResize;
+    this.now = now;
+    // 每個來源 <video> 上次請它繼續播放的時間。
+    this.resumedAt = new WeakMap();
     this.current = null;
     this.context = null;
+    // start() 時偵測；false 代表用 compat 混合模式（相容模式）。
+    this.contextFilter = false;
     this.stream = null;
     this.track = null;
     this.ticker = null;
@@ -191,6 +219,8 @@ export class FilterPipeline {
 
   get width() { return this.canvas?.width || 0; }
   get height() { return this.canvas?.height || 0; }
+  // 瀏覽器沒有 ctx.filter，濾鏡以混合模式近似（主播「連線數據」會標示）。
+  get compatibilityMode() { return !!this.context && !this.contextFilter; }
 
   // 回傳輸出影像軌；第一格畫好才 resolve，避免觀眾換到空白畫面。
   start(code, { firstFrameTimeoutMs = 3000 } = {}) {
@@ -203,8 +233,9 @@ export class FilterPipeline {
         throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
       }
       this.context = this.canvas.getContext("2d");
-      // 不支援 ctx.filter 的瀏覽器設定後不會有效果，視同不支援，交給頁面退回原始畫面。
-      if (!this.context || !("filter" in this.context)) throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
+      if (!this.context) throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
+      // 沒有 ctx.filter（例如 iPhone）不再視為不支援：canvas 與 captureStream 照常可用，濾鏡改用混合模式近似。
+      this.contextFilter = supportsContextFilter(this.context);
       this.stream = this.canvas.captureStream(this.frameRate);
       this.track = this.stream?.getVideoTracks?.()[0] || null;
       if (!this.track) throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
@@ -242,6 +273,8 @@ export class FilterPipeline {
   draw() {
     const { source, canvas, context, current } = this;
     if (this.stopped || !context || !current) return false;
+    this.resumePaused(source);
+    this.resumePaused(this.overlay);
     const sourceWidth = source?.videoWidth || 0;
     const sourceHeight = source?.videoHeight || 0;
     if (!(sourceWidth > 0 && sourceHeight > 0)) return false;
@@ -255,10 +288,14 @@ export class FilterPipeline {
     }
     try {
       context.globalCompositeOperation = "source-over";
-      context.filter = current.filter || "none";
+      // 上一格若在相容步驟中失敗，不透明度可能沒還原；每格開始時重設。
+      context.globalAlpha = 1;
+      // 相容模式不碰 filter 屬性，避免在沒有這個屬性的 context 上留下無效的設定。
+      if (this.contextFilter) context.filter = current.filter || "none";
       context.drawImage(source, 0, 0, width, height);
+      if (!this.contextFilter) this.drawCompat(source, current.compat, width, height);
       if (current.tint) {
-        context.filter = "none";
+        if (this.contextFilter) context.filter = "none";
         context.globalCompositeOperation = "soft-light";
         context.fillStyle = current.tint;
         context.fillRect(0, 0, width, height);
@@ -273,6 +310,44 @@ export class FilterPipeline {
     return true;
   }
 
+  // 相容模式：依序以混合模式疊色或自疊畫面；結束時回到一般合成。
+  drawCompat(source, steps, width, height) {
+    const { context } = this;
+    try {
+      for (const step of steps || []) {
+        context.globalCompositeOperation = step.operation;
+        // 瀏覽器會忽略不支援的混合模式設定；這時跳過這一步，避免整個畫面被一般疊色蓋住。
+        if (context.globalCompositeOperation !== step.operation) continue;
+        if (step.fill) {
+          context.fillStyle = step.fill;
+          context.fillRect(0, 0, width, height);
+        } else {
+          context.globalAlpha = step.self;
+          context.drawImage(source, 0, 0, width, height);
+          context.globalAlpha = 1;
+        }
+      }
+    } finally {
+      context.globalAlpha = 1;
+      context.globalCompositeOperation = "source-over";
+    }
+  }
+
+  // 來源 <video> 被暫停（iOS 捲出畫面時）就請它繼續播放；同一個元素最多每秒一次，失敗留到下一次。
+  resumePaused(element) {
+    if (!element || element.paused !== true || typeof element.play !== "function") return false;
+    const now = this.now();
+    const last = this.resumedAt.get(element);
+    if (last !== undefined && now - last < RESUME_RETRY_MS) return false;
+    this.resumedAt.set(element, now);
+    try {
+      element.play()?.catch?.(() => {});
+    } catch {
+      // 例如瀏覽器暫時不允許播放；下一次再試。
+    }
+    return true;
+  }
+
   // 取鏡頭中央的正方形，裁成圓形畫在右下角，外圈描邊；鏡頭還沒有畫面時不畫。
   drawOverlay(width, height) {
     const { overlay, context } = this;
@@ -283,7 +358,7 @@ export class FilterPipeline {
     const side = Math.min(overlayWidth, overlayHeight);
     context.save();
     try {
-      context.filter = "none";
+      if (this.contextFilter) context.filter = "none";
       context.globalCompositeOperation = "source-over";
       context.beginPath();
       context.arc(x, y, radius, 0, Math.PI * 2);

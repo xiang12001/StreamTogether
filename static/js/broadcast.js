@@ -305,7 +305,11 @@ function videoSummary() {
     if (canvasActive()) parts.push("含鏡頭小視窗");
     return `；螢幕分享（${parts.join("，")}）`;
   }
-  if (canvasActive()) return `；濾鏡 ${findFilter(filterCode)?.label}（輸出 ${pipeline.width}×${pipeline.height}）`;
+  if (canvasActive()) {
+    // 相容模式：瀏覽器沒有 canvas 濾鏡（例如 iPhone），以混合模式近似，色調與電腦版略有不同。
+    const compat = pipeline.compatibilityMode ? "，相容模式" : "";
+    return `；濾鏡 ${findFilter(filterCode)?.label}（輸出 ${pipeline.width}×${pipeline.height}${compat}）`;
+  }
   return "";
 }
 

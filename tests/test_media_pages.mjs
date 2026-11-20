@@ -1584,24 +1584,54 @@ test("濾鏡中關閉攝影機時鏡頭與 canvas 軌一起停用；靜音不影
   });
 });
 
-test("瀏覽器不支援 canvas 濾鏡時維持原始畫面並說明，觀眾不受影響", async () => {
-  for (const canvasOptions of [{ captureStream: false }, { filter: false }]) {
-    const stream = hdStream();
-    await withPage("broadcast", { capture: async () => stream, canvas: canvasOptions }, async (context) => {
-      const { elements, connections, timers } = context;
-      await startWithViewers(context, stream, ["viewer-one"]);
-      filterButton(elements, "grayscale").click();
-      await settle();
-      assert.equal(elements.get("effects-error").textContent, "這個瀏覽器不支援濾鏡，已改用原始畫面。");
-      assert.deepEqual(pressedFilters(elements), ["original"]);
-      assert.equal(videoSender(connections[0]).track, stream.getVideoTracks()[0]);
-      assert.equal(videoSender(connections[0]).replaced.length, 0);
-      assert.equal(elements.get("filter-canvas").hidden, true);
-      assert.equal(frameTimers(timers).length, 0);
-      assert.equal(connections[0].closeCount, 0);
-      assert.doesNotMatch(elements.get("broadcast-quality").textContent, /濾鏡/);
-    });
-  }
+test("瀏覽器不支援 canvas 輸出（captureStream）時維持原始畫面並說明，觀眾不受影響", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, canvas: { captureStream: false } }, async (context) => {
+    const { elements, connections, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    await settle();
+    assert.equal(elements.get("effects-error").textContent, "這個瀏覽器不支援濾鏡，已改用原始畫面。");
+    assert.deepEqual(pressedFilters(elements), ["original"]);
+    assert.equal(videoSender(connections[0]).track, stream.getVideoTracks()[0]);
+    assert.equal(videoSender(connections[0]).replaced.length, 0);
+    assert.equal(elements.get("filter-canvas").hidden, true);
+    assert.equal(frameTimers(timers).length, 0);
+    assert.equal(connections[0].closeCount, 0);
+    assert.doesNotMatch(elements.get("broadcast-quality").textContent, /濾鏡/);
+  });
+});
+
+test("沒有 ctx.filter（iPhone）時濾鏡改用相容模式：照常換成 canvas 軌、不重新連線，連線數據標示相容模式", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, canvas: { filter: false } }, async (context) => {
+    const { elements, connections, outgoing, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    const offers = countEvents(outgoing, "webrtc:offer");
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    const filtered = canvas.captures[0].track;
+    for (const connection of connections) assert.deepEqual(videoSender(connection).replaced, [filtered]);
+    assert.equal(connections.length, 2, "沒有建立新的 RTCPeerConnection");
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers, "沒有重新送 offer");
+    assert.deepEqual(canvas.context.fills.map((fill) => fill.operation), ["saturation"], "以混合模式做黑白");
+    assert.equal("filter" in canvas.context, false);
+    assert.equal(elements.get("effects-error").textContent, "");
+    assert.deepEqual(pressedFilters(elements), ["grayscale"]);
+    assert.equal(elements.get("broadcast-quality").textContent,
+      "擷取：1280×720・30 fps・回音消除 開・降噪 開；濾鏡 黑白（輸出 1280×720，相容模式）；每位觀眾影像上限 2.50 Mbps");
+    filterButton(elements, "contrast").click();
+    await settle();
+    nextFrame(timers);
+    assert.equal(canvas.context.draws.at(-1).source, elements.get("local-video"), "高對比把同一格鏡頭畫面再疊一次");
+    assert.equal(canvas.captures.length, 1, "濾鏡之間切換沿用同一條軌道");
+    filterButton(elements, "original").click();
+    await settle();
+    for (const connection of connections) assert.equal(videoSender(connection).track, stream.getVideoTracks()[0]);
+    assert.equal(filtered.stopCount, 1);
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+  });
 });
 
 test("有觀眾的 replaceTrack 失敗時全部改回原始畫面，且不中斷任何觀眾", async () => {
