@@ -45,7 +45,7 @@ $env:STREAMTOGETHER_TEST_MYSQL = '0'
 若已安裝 Node.js，另執行前端測試：
 
 ```powershell
-node --test tests/test_chat_client.mjs tests/test_media_pages.mjs tests/test_webrtc_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs
+node --test tests/test_chat_client.mjs tests/test_media_pages.mjs tests/test_webrtc_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs
 ```
 
 檢查待提交清單與忽略規則；不要把完整真實設定或帶有秘密的差異貼進聊天：

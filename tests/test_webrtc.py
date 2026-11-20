@@ -88,6 +88,8 @@ class WebRTCTests(unittest.TestCase):
             self.assertEqual(len(joined), 1)
             self.assertEqual(prepared[0]["connection_id"], joined[0]["connection_id"])
             self.assertEqual(prepared[0]["peer_id"], state["broadcaster_id"])
+            # viewer:joined 另附觀眾自選畫質（quality.py）；沒選過時為「自動」。其餘欄位就是配對的世代識別。
+            self.assertEqual(joined[0].pop("quality"), "auto")
             viewers.append(viewer)
             pairs.append(joined[0])
         return host, state, viewers, pairs

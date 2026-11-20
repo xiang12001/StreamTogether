@@ -16,6 +16,8 @@ const speechSource = await readFile(new URL("../static/js/speech.js", import.met
 const speechUrl = `data:text/javascript;base64,${Buffer.from(speechSource).toString("base64")}`;
 const latencySource = await readFile(new URL("../static/js/latency-test.js", import.meta.url), "utf8");
 const latencyUrl = `data:text/javascript;base64,${Buffer.from(latencySource).toString("base64")}`;
+const qualitySource = await readFile(new URL("../static/js/viewer-quality.js", import.meta.url), "utf8");
+const qualityUrl = `data:text/javascript;base64,${Buffer.from(qualitySource).toString("base64")}`;
 let moduleNumber = 0;
 
 // 觀眾端讀標記用的假 canvas：getImageData 依 currentCode() 產生標記區的像素（上排位元、下排反相；null 為中灰）。
@@ -230,6 +232,7 @@ async function withPage(page, options, body) {
     "danmaku-layer", "danmaku-toggle", "screen-badge", ...giftIds,
     "gift-message", "gift-message-count", "daily-claim",
     "latency-status", "latency-summary", "latency-results", "latency-error",
+    "quality-select", "quality-note",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -428,6 +431,7 @@ async function withPage(page, options, body) {
     assert.ok(pageSource.includes('from "./danmaku.js";'), "必須使用實際 danmaku module，不能略過 import");
     assert.ok(pageSource.includes('from "./speech.js";'), "必須使用實際 speech module，不能略過 import");
     assert.ok(pageSource.includes('from "./latency-test.js";'), "必須使用實際 latency-test module，不能略過 import");
+    assert.ok(pageSource.includes('from "./viewer-quality.js";'), "必須使用實際 viewer-quality module，不能略過 import");
     if (page === "broadcast") {
       assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
     }
@@ -436,6 +440,7 @@ async function withPage(page, options, body) {
       .replace('from "./danmaku.js";', `from "${danmakuUrl}";`)
       .replace('from "./speech.js";', `from "${speechUrl}";`)
       .replace('from "./latency-test.js";', `from "${latencyUrl}";`)
+      .replace('from "./viewer-quality.js";', `from "${qualityUrl}";`)
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
@@ -2697,5 +2702,300 @@ test("觀眾頁收到延遲測試：校正時鐘、逐格偵測標記，顯示�
     socket.server("stream:state", waitingState);
     assert.equal(status.textContent, "直播已結束或重新開播，延遲測試中斷（已量到 0／3 次）。");
     assert.equal(frames.size, 0);
+  });
+});
+
+// ===== 觀眾自選畫質 =====
+const QUALITY_KEY = "streamtogether.quality";
+const qualityReports = (outgoing) => outgoing.filter((item) => item.event === "quality:report").map((item) => item.payload);
+const qualitySets = (outgoing) => outgoing.filter((item) => item.event === "quality:set").map((item) => item.payload);
+const joinedWith = (viewer, quality, stream = "stream-one") => ({
+  viewer_id: viewer, stream_id: stream, connection_id: `${viewer}-connection`, ...(quality ? { quality } : {}),
+});
+const qualityChange = (viewer, quality, overrides = {}) => ({
+  viewer_id: viewer, stream_id: "stream-one", connection_id: `${viewer}-connection`, quality, ...overrides,
+});
+const latestEncoding = (connection) => videoSender(connection).applied.at(-1).encodings[0];
+
+test("觀眾自選畫質：主播只調整那位觀眾的 sender、其他觀眾不變；套用後回報給該觀眾，改回自動時還原", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, connections, outgoing } = context;
+    const text = () => elements.get("broadcast-quality").textContent;
+    await startHost(context, stream);
+    socket.server("viewer:joined", joinedWith("viewer-low", "low"));
+    socket.server("viewer:joined", joinedWith("viewer-auto", "auto"));
+    await settle();
+    const [low, auto] = connections;
+    assert.equal(latestEncoding(low).maxBitrate, 400_000);
+    assert.equal(latestEncoding(low).scaleResolutionDownBy, 2, "720p 縮到 360p");
+    assert.equal(latestEncoding(auto).maxBitrate, 2_500_000, "其他觀眾維持平分的上限");
+    assert.equal("scaleResolutionDownBy" in latestEncoding(auto), false, "沒選過的觀眾完全不寫縮小倍率，與原本相同");
+    assert.deepEqual(qualityReports(outgoing), [{
+      target_id: "viewer-low", stream_id: "stream-one", connection_id: "viewer-low-connection", quality: "low", applied: true,
+    }]);
+    assert.match(text(), /每位觀眾影像上限 2\.50 Mbps（其中 1 位觀眾自選較低畫質）$/);
+
+    // 觀眾數變動重新平分：自選的觀眾仍取較小值，不重複回報；舊版伺服器沒附 quality 時視為自動。
+    socket.server("viewer:joined", joinedWith("viewer-three"));
+    await settle();
+    assert.equal(latestEncoding(low).maxBitrate, 400_000);
+    assert.equal(latestEncoding(auto).maxBitrate, 2_000_000);
+    assert.equal(latestEncoding(connections[2]).maxBitrate, 2_000_000);
+    assert.equal(qualityReports(outgoing).length, 1);
+
+    // 改選中：只重新設定這位觀眾。
+    const untouched = videoSender(auto).applied.length;
+    socket.server("viewer:quality", qualityChange("viewer-low", "medium"));
+    await settle();
+    assert.equal(latestEncoding(low).maxBitrate, 800_000);
+    assert.equal(latestEncoding(low).scaleResolutionDownBy, 1.5, "720p 縮到 480p");
+    assert.equal(videoSender(auto).applied.length, untouched, "其他觀眾的 sender 完全不動");
+    assert.equal(qualityReports(outgoing).at(-1).quality, "medium");
+
+    // 過期的配對、別場直播或未知代號都不處理。
+    const applied = videoSender(low).applied.length;
+    socket.server("viewer:quality", qualityChange("viewer-low", "low", { connection_id: "old-connection" }));
+    socket.server("viewer:quality", qualityChange("viewer-low", "ultra"));
+    socket.server("viewer:quality", qualityChange("viewer-auto", "low", { stream_id: "stream-two" }));
+    socket.server("viewer:quality", null);
+    await settle();
+    assert.equal(videoSender(low).applied.length, applied);
+    assert.equal(videoSender(auto).applied.length, untouched);
+
+    // 改回自動：倍率還原成 1、回到平分的上限；「自動」不需要回報。
+    const reports = qualityReports(outgoing).length;
+    socket.server("viewer:quality", qualityChange("viewer-low", "auto"));
+    await settle();
+    assert.equal(latestEncoding(low).scaleResolutionDownBy, 1);
+    assert.equal(latestEncoding(low).maxBitrate, 2_000_000);
+    assert.equal(qualityReports(outgoing).length, reports);
+    assert.match(text(), /每位觀眾影像上限 2\.00 Mbps$/);
+
+    // 再選一次低：重新回報。
+    socket.server("viewer:quality", qualityChange("viewer-low", "low"));
+    await settle();
+    assert.equal(qualityReports(outgoing).at(-1).quality, "low");
+    assert.equal(qualityReports(outgoing).length, reports + 1);
+  });
+});
+
+test("主播的瀏覽器不支援縮小解析度：那位觀眾改回自動並回報失敗，其他觀眾與主播頁不受影響", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream }, async (context) => {
+    const { elements, socket, connections, outgoing } = context;
+    await startHost(context, stream);
+    socket.server("viewer:joined", joinedWith("viewer-low", "low"));
+    socket.server("viewer:joined", joinedWith("viewer-auto", "auto"));
+    // 在佇列中的 setParameters 執行前，讓第一位觀眾的 sender 拒絕縮小倍率（像不支援的瀏覽器）。
+    const sender = videoSender(connections[0]);
+    const original = sender.setParameters.bind(sender);
+    sender.setParameters = async (parameters) => {
+      if (parameters.encodings.some((encoding) => encoding.scaleResolutionDownBy > 1)) throw new Error("test-only unsupported");
+      return original(parameters);
+    };
+    await settle();
+    assert.deepEqual(qualityReports(outgoing), [{
+      target_id: "viewer-low", stream_id: "stream-one", connection_id: "viewer-low-connection", quality: "low", applied: false,
+    }]);
+    assert.equal(latestEncoding(connections[0]).maxBitrate, 2_500_000, "改用自動的上限");
+    assert.equal("scaleResolutionDownBy" in latestEncoding(connections[0]), false);
+    assert.equal(latestEncoding(connections[1]).maxBitrate, 2_500_000);
+    assert.doesNotMatch(elements.get("broadcast-quality").textContent, /自選較低畫質|未套用/);
+    assert.equal(elements.get("broadcast-error").textContent, "");
+    assert.equal(outgoing.filter((item) => item.event === "webrtc:offer").length, 2, "連線照常建立");
+  });
+});
+
+test("開播 ACK 前抵達的觀眾改選畫質，建立連線時直接套用；過期的配對不採用", async () => {
+  const stream = hdStream();
+  let startAck;
+  await withPage("broadcast", {
+    capture: async () => stream,
+    handlers: { "broadcast:start": (_payload, ack) => { startAck = ack; } },
+  }, async ({ elements, socket, connections, outgoing }) => {
+    elements.get("start-broadcast").click();
+    await settle();
+    const state = liveState(socket.id);
+    socket.server("stream:state", state);
+    socket.server("viewer:joined", joinedWith("viewer-one", "auto"));
+    socket.server("viewer:quality", qualityChange("viewer-one", "medium"));
+    socket.server("viewer:quality", qualityChange("viewer-one", "low", { connection_id: "stale-connection" }));
+    assert.equal(connections.length, 0);
+    startAck(null, { ok: true, state });
+    await settle();
+    assert.equal(latestEncoding(connections[0]).scaleResolutionDownBy, 1.5);
+    assert.equal(latestEncoding(connections[0]).maxBitrate, 800_000);
+    assert.equal(qualityReports(outgoing).at(-1).quality, "medium");
+  });
+});
+
+test("分享螢幕或切回鏡頭時，自選中畫質的觀眾依送出影像的短邊重算縮小倍率", async () => {
+  const stream = hdStream();
+  const display = makeDisplayStream();
+  const { display: getDisplayMedia } = displayMedia(display);
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia }, async (context) => {
+    const { elements, socket, connections } = context;
+    await startHost(context, stream);
+    socket.server("viewer:joined", joinedWith("viewer-medium", "medium"));
+    socket.server("viewer:joined", joinedWith("viewer-auto", "auto"));
+    await settle();
+    const [medium, auto] = connections;
+    assert.equal(latestEncoding(medium).scaleResolutionDownBy, 1.5);
+    elements.get("screen-pip").checked = false;
+    elements.get("toggle-screen").click();
+    await settle();
+    assert.equal(videoSender(medium).track, display.getVideoTracks()[0]);
+    assert.equal(latestEncoding(medium).scaleResolutionDownBy, 2.25, "1080p 螢幕也縮到 480p");
+    assert.equal(videoSender(medium).applied.at(-1).degradationPreference, "maintain-resolution");
+    assert.equal("scaleResolutionDownBy" in latestEncoding(auto), false, "自動的觀眾不受影響");
+    elements.get("toggle-screen").click();
+    await settle();
+    assert.equal(videoSender(medium).track, stream.getVideoTracks()[0]);
+    assert.equal(latestEncoding(medium).scaleResolutionDownBy, 1.5, "切回 720p 鏡頭");
+  });
+});
+
+test("觀眾頁畫質選單：預設自動不送事件；改選後送出並等待主播回報，只採用目前連線與目前選擇的回報", async () => {
+  const storage = fakeStorage();
+  await withPage("watch", { state: liveState(), localStorage: storage }, async ({ elements, socket, outgoing }) => {
+    const select = elements.get("quality-select");
+    const note = () => elements.get("quality-note").textContent;
+    const choose = async (value) => { select.value = value; select.fire("change"); await settle(); };
+    const status = (quality, applied, connection = "connection-one") => {
+      socket.server("quality:status", { stream_id: "stream-one", connection_id: connection, quality, applied });
+    };
+    assert.deepEqual(select.children.map((option) => option.value), ["auto", "high", "medium", "low"]);
+    assert.deepEqual(select.children.map((option) => option.textContent), [
+      "自動（預設）", "高：原解析度，最高 1.5 Mbps", "中：約 480p，最高 800 kbps", "低：約 360p，最高 400 kbps",
+    ]);
+    assert.equal(select.value, "auto");
+    assert.deepEqual(qualitySets(outgoing), [], "預設自動，與原本相同不送任何事件");
+    assert.match(note(), /^自動：與其他觀眾相同/);
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+
+    await choose("low");
+    assert.deepEqual(qualitySets(outgoing), [{ quality: "low" }]);
+    assert.equal(storage.values.get(QUALITY_KEY), "low", "選擇記在這個瀏覽器");
+    assert.equal(note(), "等待主播端套用「低」…");
+    status("low", true, "other-connection");
+    status("medium", true);
+    status("auto", true);
+    socket.server("quality:status", null);
+    await settle();
+    assert.equal(note(), "等待主播端套用「低」…", "其他連線或不是目前選擇的回報不採用");
+    status("low", true);
+    await settle();
+    assert.match(note(), /^已套用「低」：主播只為你降低畫質，其他觀眾不受影響/);
+
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-two" });
+    assert.equal(note(), "等待主播端套用「低」…", "新的影音連線要等新的回報");
+    socket.server("stream:state", waitingState);
+    assert.equal(note(), "已記住「低」，開播後由主播端套用。");
+
+    await choose("auto");
+    assert.deepEqual(qualitySets(outgoing).at(-1), { quality: "auto" });
+    assert.equal(storage.values.get(QUALITY_KEY), "auto");
+    assert.match(note(), /^自動：/);
+    await choose("__proto__");
+    assert.equal(select.value, "auto", "未知代號當作自動");
+    assert.equal(qualitySets(outgoing).length, 2, "沒有改變時不送");
+  });
+});
+
+test("觀眾頁記住的畫質在加入觀眾後才送出；送出中再改選只送最新的；重新連線後再送一次", async () => {
+  const storage = fakeStorage({ [QUALITY_KEY]: "medium" });
+  const joins = [];
+  const sets = [];
+  await withPage("watch", {
+    state: liveState(), localStorage: storage,
+    handlers: {
+      "viewer:join": (_payload, ack) => joins.push(ack),
+      "quality:set": (payload, ack) => sets.push({ payload, ack }),
+    },
+  }, async ({ elements, socket }) => {
+    const select = elements.get("quality-select");
+    const note = () => elements.get("quality-note").textContent;
+    assert.equal(select.value, "medium");
+    assert.equal(sets.length, 0, "伺服器只接受已加入的觀眾");
+    assert.equal(note(), "連線後套用「中」。");
+    joins[0](null, { ok: true });
+    await settle();
+    assert.deepEqual(sets.map((item) => item.payload), [{ quality: "medium" }]);
+    assert.equal(note(), "正在送出「中」…");
+    select.value = "high";
+    select.fire("change");
+    select.value = "low";
+    select.fire("change");
+    await settle();
+    assert.equal(sets.length, 1, "等上一次 ACK");
+    sets[0].ack(null, { ok: true, quality: "medium", forwarded: true });
+    await settle();
+    assert.deepEqual(sets.map((item) => item.payload), [{ quality: "medium" }, { quality: "low" }], "只送最新的選擇");
+
+    // 「低」還沒收到 ACK 就斷線：重新連線並加入後，在新連線再送一次。
+    socket.disconnect();
+    assert.equal(note(), "連線後套用「低」。");
+    socket.connect();
+    await settle();
+    assert.equal(sets.length, 2, "加入前不送");
+    // 等待加入 ACK 期間主播重新開播（換場）：這條連線仍已加入，照樣送出。
+    socket.server("stream:state", liveState("host", "stream-two"));
+    joins[1](null, { ok: true });
+    await settle();
+    assert.equal(sets.length, 3);
+    assert.deepEqual(sets[2].payload, { quality: "low" }, "新連線在伺服器端從自動開始，重新送出");
+    // 舊連線遲到的失敗 ACK 不影響新連線。
+    sets[1].ack(new Error("test-only late ack"));
+    await settle();
+    assert.equal(select.value, "low");
+    assert.equal(note(), "正在送出「低」…");
+    sets[2].ack(null, { ok: true, quality: "low", forwarded: true });
+    await settle();
+    assert.equal(sets.length, 3);
+    assert.equal(note(), "等待主播端套用「低」…");
+  });
+});
+
+test("觀眾頁被限流時選單改回伺服器記住的值；主播端不支援時改回自動、記住並提示", async () => {
+  const storage = fakeStorage();
+  let reply = (payload, ack) => ack(null, { ok: true, quality: payload.quality, forwarded: true });
+  await withPage("watch", {
+    state: liveState(), localStorage: storage,
+    handlers: { "quality:set": (payload, ack) => reply(payload, ack) },
+  }, async ({ elements, socket, outgoing }) => {
+    const select = elements.get("quality-select");
+    const note = () => elements.get("quality-note").textContent;
+    const choose = async (value) => { select.value = value; select.fire("change"); await settle(); };
+    const status = (quality, applied) => {
+      socket.server("quality:status", { stream_id: "stream-one", connection_id: "connection-one", quality, applied });
+    };
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+    await choose("medium");
+    status("medium", true);
+    await settle();
+    assert.match(note(), /^已套用「中」/);
+
+    reply = (_payload, ack) => ack(null, { ok: false, code: "RATE_LIMITED", error: "畫質切換太頻繁，請稍候再試。" });
+    await choose("low");
+    assert.equal(select.value, "medium", "改回伺服器記住的值");
+    assert.equal(storage.values.get(QUALITY_KEY), "medium");
+    assert.match(note(), /^畫質切換太頻繁，請稍候再試。已套用「中」/);
+
+    reply = (payload, ack) => ack(null, { ok: true, quality: payload.quality, forwarded: true });
+    await choose("low");
+    assert.equal(note(), "等待主播端套用「低」…", "成功後清除限流提示");
+    status("low", false);
+    await settle();
+    assert.equal(select.value, "auto");
+    assert.equal(storage.values.get(QUALITY_KEY), "auto", "下次開頁面不再嘗試");
+    assert.match(note(), /^主播端的瀏覽器不支援調整畫質，已改回「自動」。自動：/);
+    assert.equal(qualitySets(outgoing).length, 3, "伺服器已改回自動，不必再送");
+    status("low", true);
+    await settle();
+    assert.match(note(), /^主播端的瀏覽器不支援/, "改回後遲到的回報不採用");
+
+    await choose("high");
+    assert.equal(note(), "等待主播端套用「高」…", "重新選擇時清除提示");
   });
 });

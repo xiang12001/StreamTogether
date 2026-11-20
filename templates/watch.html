@@ -66,6 +66,14 @@
                 <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
               </div>
             </div>
+            {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。 #}
+            <div class="quality-field">
+              <label for="quality-select">畫質</label>
+              <select id="quality-select" aria-describedby="quality-note">
+                <option value="auto">自動（預設）</option>
+              </select>
+              <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
+            </div>
             <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
             <p id="watch-error" class="media-error" role="alert"></p>
           </section>
