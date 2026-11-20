@@ -20,7 +20,9 @@
   // 墓碑保留至離開頁面，避免遲到的歷史紀錄或送出確認把原文蓋回來。
   const deletedMessages = new Set();
   const moderationPanel = document.getElementById("host-chat");
-  let canModerate = false;
+  // 主播權限由 interactions.js（/webrtc 連線）以 host:permissions 通知。/chat 單獨斷線時只在斷線期間
+  // 隱藏刪除按鈕，重新連上後依原本權限恢復；停播或管理連線中斷時，host:permissions 會立即撤銷。
+  let moderationGranted = false;
   // 本場留言起點：只有 id 大於它的留言（本場直播期間的留言）才顯示刪除按鈕；伺服器也會檢查。
   let moderationAfterId = null;
   // 禮物行（含斗內留言）只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
@@ -37,6 +39,10 @@
   }
 
   const socket = io("/chat", { autoConnect: false });
+
+  function canModerate() {
+    return moderationGranted && socket.connected;
+  }
 
   function updateForm() {
     if (readOnly) return;
@@ -103,7 +109,7 @@
         const item = messageItem(row.message.nickname, row.message.created_at, row.message.content);
         item.dataset.messageId = String(row.message.id);
         if (row.message.deleted) item.classList.toggle("message-deleted", true);
-        if (canModerate && Number.isInteger(moderationAfterId) && row.message.id > moderationAfterId
+        if (canModerate() && Number.isInteger(moderationAfterId) && row.message.id > moderationAfterId
             && !row.message.deleted && row.message.nickname !== moderationPanel?.dataset.username) {
           const button = document.createElement("button");
           button.type = "button";
@@ -178,9 +184,9 @@
     renderMessages();
   });
   document.addEventListener?.("host:permissions", (event) => {
-    canModerate = !!moderationPanel && event.detail?.allowed === true;
+    moderationGranted = !!moderationPanel && event.detail?.allowed === true;
     const after = event.detail?.afterMessageId;
-    moderationAfterId = canModerate && Number.isInteger(after) ? after : null;
+    moderationAfterId = moderationGranted && Number.isInteger(after) ? after : null;
     renderMessages();
   });
   socket.on("chat:gift", (gift) => {
@@ -188,7 +194,7 @@
     if (addGift(gift)) renderMessages();
   });
   socket.on("disconnect", () => {
-    canModerate = false;
+    // 斷線時 socket.connected 已是 false，重繪即隱藏刪除按鈕；權限本身保留到重新連上。
     renderMessages();
     if (authRequired) return;
     historyReady = false;

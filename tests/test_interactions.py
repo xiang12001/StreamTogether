@@ -12,11 +12,11 @@ import unittest
 from unittest.mock import patch, MagicMock
 
 from app import create_app, socketio
-from database import StorageError, MySQLStore
-from deploy.migrate_interactions import inspect_sqlite, main as migrate
+from database import StorageError, MySQLStore, SQLiteStore
+from deploy.migrate_interactions import INTERACTION_TABLES, SQLITE_SCHEMA, inspect_mysql, inspect_sqlite, main as migrate
 import interactions as interaction_module
 from interaction_store import InteractionError, REMOVED_MESSAGE
-from tests.helpers import login_user, csrf_from, create_gift_era_database, gift_era_rows
+from tests.helpers import login_user, csrf_from, create_gift_era_database, create_step04_database, gift_era_rows
 
 
 NS = "/webrtc"
@@ -28,9 +28,10 @@ class InteractionTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "test.sqlite3"
         # POLL_CHANGE_DELAY=None：不啟動背景計時器，合併廣播由測試以 flush() 送出，結果可預期。
+        # STALE_POLL_RETRY_DELAY=None：換場失敗時不在背景重試；需要的測試自行設定。
         self.config = {"TESTING": True, "SECRET_KEY": "interactions-test-only-key",
                        "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(self.path),
-                       "POLL_CHANGE_DELAY": None}
+                       "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
         self.app = create_app(self.config)
         self.clients = []
         self.addCleanup(self.cleanup)
@@ -92,25 +93,29 @@ class InteractionTests(unittest.TestCase):
         limiter.clock = lambda: now[0]
         return now
 
-    def assert_room_lock_free_during(self, method, action):
-        """在資料庫方法執行的當下，從另一條執行緒試著取得 room.lock；取得得到才代表沒有持鎖做 I/O。"""
+    def room_lock_free(self):
+        """從另一條執行緒試著取得 room.lock；取得得到才代表目前沒有人持鎖。"""
         room = self.app.extensions["webrtc_room"]
+        acquired = []
+
+        def other_thread():
+            got = room.lock.acquire(timeout=1)
+            if got:
+                room.lock.release()
+            acquired.append(got)
+
+        thread = threading.Thread(target=other_thread)
+        thread.start()
+        thread.join(3)
+        return bool(acquired and acquired[0])
+
+    def assert_room_lock_free_during(self, method, action):
+        """在資料庫方法執行的當下確認 room.lock 沒被占用，代表沒有持鎖做 I/O。"""
         original = getattr(self.store, method)
         observed = []
 
         def probe(*args, **kwargs):
-            acquired = []
-
-            def other_thread():
-                got = room.lock.acquire(timeout=1)
-                if got:
-                    room.lock.release()
-                acquired.append(got)
-
-            thread = threading.Thread(target=other_thread)
-            thread.start()
-            thread.join(3)
-            observed.append(bool(acquired and acquired[0]))
+            observed.append(self.room_lock_free())
             return original(*args, **kwargs)
 
         with patch.object(self.store, method, side_effect=probe):
@@ -539,6 +544,134 @@ class InteractionTests(unittest.TestCase):
         self.assertFalse(viewer_view["is_host_account"])
         self.assertTrue(viewer_view["can_vote"])
 
+    # ---- 停播時結束投票失敗 ----
+
+    def test_stale_poll_closes_automatically_after_stop_cleanup_fails(self):
+        """停播當下資料庫錯誤，舊題目不應一直停在進行中，要等下一次換場或重啟才結束。"""
+        self.app.config["STALE_POLL_RETRY_DELAY"] = 0.05
+        poll_id = self.create_poll()
+        self.assertTrue(self.emit(self.viewer, "poll:vote", {"poll_id": poll_id, "option_id": 1})["ok"])
+        self.flush()
+        self.drain()
+        original = self.store.close_stale_polls
+        failures = []
+        retry_lock_free = []
+
+        def flaky(*args, **kwargs):
+            # 停播那一次與第一次重試都失敗，之後資料庫恢復。
+            if len(failures) < 2:
+                failures.append(args)
+                raise StorageError("private")
+            # 背景重試不在 room.lock 內，不阻擋 signaling。
+            retry_lock_free.append(self.room_lock_free())
+            return original(*args, **kwargs)
+
+        state = self.app.extensions["interactions"]
+        notifier = self.app.extensions["poll_change_notifier"]
+        with patch.object(self.store, "close_stale_polls", side_effect=flaky):
+            self.emit(self.host, "broadcast:stop", {"stream_id": self.stream})
+            self.assertIsNone(self.store.poll_snapshot()["closed_at"], "停播當下沒能結束")
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not (
+                    self.store.poll_snapshot()["closed_at"] and notifier.pending):
+                time.sleep(0.02)
+        snapshot = self.store.poll_snapshot()
+        self.assertIsNotNone(snapshot["closed_at"], "資料庫恢復後應自動結束停播前的投票")
+        self.assertEqual(snapshot["total"], 1, "結束不影響已投的票")
+        self.assertEqual(len(failures), 2)
+        self.assertEqual(retry_lock_free, [True])
+        self.assertFalse(state.stale_polls_pending)
+        # 結束後各頁收到最後結果。
+        self.assertTrue(self.flush())
+        self.assertIsNotNone(self.poll_changes(self.guest)[-1]["poll"]["closed_at"])
+        # 下一場可以正常發起新題。
+        self.emit(self.host, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})
+        self.assertGreater(self.create_poll(), poll_id)
+
+
+def sqlite_structure(path):
+    """讀出暫存測試庫的表、索引與欄位，用來比對 initialize() 實際做了哪些結構變更。"""
+    with closing(sqlite3.connect(path)) as connection:
+        rows = connection.execute("SELECT type, name, tbl_name FROM sqlite_master "
+                                  "WHERE type IN ('table', 'index')").fetchall()
+        tables = {name for kind, name, _ in rows if kind == "table" and not name.startswith("sqlite_")}
+        indexes = {(table, name) for kind, name, table in rows if kind == "index"}
+        columns = {table: {row[1] for row in connection.execute(f"PRAGMA table_info({table})")} for table in tables}
+    return tables, indexes, columns
+
+
+def structure_changes(before, after):
+    (old_tables, old_indexes, old_columns), (new_tables, new_indexes, new_columns) = before, after
+    changes = {table: {"create_table"} for table in new_tables - old_tables}
+    for table in old_tables:
+        for column in new_columns[table] - old_columns[table]:
+            changes.setdefault(table, set()).add(f"add_column:{column}")
+    for table, name in new_indexes - old_indexes:
+        if table in old_tables:
+            changes.setdefault(table, set()).add(f"add_index:{name}")
+    return changes
+
+
+def interaction_era_database(path):
+    """領點／斗內留言已上線、還沒有互動表的資料庫（只建立在暫存目錄）。"""
+    create_gift_era_database(path)
+    SQLiteStore(path).initialize(SQLITE_SCHEMA)
+    with closing(sqlite3.connect(path)) as connection:
+        for table in ("poll_votes", "poll_options", "polls", "message_moderations"):
+            connection.execute(f"DROP TABLE {table}")
+        connection.commit()
+
+
+class FakeMySQLCursor:
+    """只回應 INFORMATION_SCHEMA 與 COUNT 查詢，並記下所有執行過的 SQL。"""
+
+    def __init__(self, columns, unique, counts):
+        self.columns, self.unique, self.counts = columns, unique, counts
+        self.statements = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, parameters=None):
+        self.statements.append(sql)
+
+    def fetchall(self):
+        if "INFORMATION_SCHEMA.COLUMNS" in self.statements[-1]:
+            return [{"table_name": table, "column_name": column}
+                    for table, names in self.columns.items() for column in names]
+        return [{"table_name": table, "index_name": index, "column_name": column}
+                for table, index, column in self.unique]
+
+    def fetchone(self):
+        return {"total": self.counts[self.statements[-1].rsplit(" ", 1)[-1]]}
+
+
+class FakeMySQLConnection:
+    def __init__(self, cursor):
+        self._cursor = cursor
+        self.closed = False
+
+    def cursor(self):
+        return self._cursor
+
+    def close(self):
+        self.closed = True
+
+
+# 尚未升級禮物／領點／互動的 MySQL（對應目前正式庫的階段）；只用於替身測試。
+STEP05_MYSQL_COLUMNS = {
+    "users": {"id", "username", "username_key", "password_hash", "created_at"},
+    "auth_sessions": {"token_hash", "user_id", "expires_at", "revoked_at", "created_at"},
+    "messages": {"id", "user_id", "nickname", "content", "created_at"},
+}
+STEP05_MYSQL_UNIQUE = [("users", "PRIMARY", "id"), ("users", "idx_users_username_key", "username_key"),
+                       ("auth_sessions", "PRIMARY", "token_hash"), ("messages", "PRIMARY", "id")]
+TEST_MYSQL_SETTINGS = {"MYSQL_USER": "test-only-user", "MYSQL_PASSWORD": "test-only-password",
+                       "MYSQL_DATABASE": "streamtogether_test"}
+
 
 class InteractionMigrationTests(unittest.TestCase):
     def test_incompatible_existing_interaction_table_is_not_rebuilt(self):
@@ -551,23 +684,113 @@ class InteractionMigrationTests(unittest.TestCase):
             before = path.read_bytes()
             self.assertEqual(inspect_sqlite(path)["status"], "incompatible")
             self.assertEqual(migrate(["--sqlite", str(path), "--apply"]), 1)
+            self.assertEqual(migrate(["--sqlite", str(path), "--apply", "--confirm-tables",
+                                      "daily_point_claims,gift_transactions,message_moderations,"
+                                      "poll_options,poll_votes"]), 1)
             self.assertEqual(path.read_bytes(), before)
 
-    def test_additive_migration_preserves_old_data_and_readonly_check(self):
+    def test_apply_lists_gift_and_points_tables_and_refuses_without_confirmation(self):
+        """尚未升級領點／斗內留言的資料庫：檢查必須列出這些表，未逐一確認就不得變更。"""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "old.sqlite3"
             create_gift_era_database(path)
             original = gift_era_rows(path)
             before = path.read_bytes()
-            self.assertEqual(inspect_sqlite(path)["status"], "migration_needed")
-            self.assertEqual(path.read_bytes(), before)
-            self.assertEqual(migrate(["--sqlite", str(path), "--apply"]), 0)
+            plan = inspect_sqlite(path)
+            self.assertEqual(path.read_bytes(), before, "檢查不得寫入資料庫")
+            self.assertEqual(plan["status"], "migration_needed")
+            # 完整清單由 test_check_lists_exactly_what_initialize_changes 與 initialize() 實際比對。
+            self.assertLessEqual({"daily_point_claims", "gift_transactions", *INTERACTION_TABLES},
+                                 set(plan["tables_to_change"]))
+            self.assertLessEqual({"daily_point_claims", "gift_transactions"}, set(plan["other_tables_to_change"]))
+            self.assertFalse(set(INTERACTION_TABLES) & set(plan["other_tables_to_change"]))
+            self.assertEqual(plan["changes"]["daily_point_claims"], ["create_table"])
+            self.assertIn("add_column:message", plan["changes"]["gift_transactions"])
+            self.assertEqual(plan["counts"]["gift_transactions"], 2)
+            only_interactions = ",".join(INTERACTION_TABLES)
+            for extra in ([], ["--confirm-tables", only_interactions],
+                          ["--confirm-tables", ",".join(plan["tables_to_change"]) + ",not_in_plan"]):
+                with self.subTest(extra=extra):
+                    self.assertEqual(migrate(["--sqlite", str(path), "--apply", *extra]), 1)
+                    self.assertEqual(path.read_bytes(), before, "確認清單不符時不得變更任何表")
+            # 順序與空白不影響；內容必須與檢查列出的表完全相同。
+            confirm = " , ".join(reversed(plan["tables_to_change"]))
+            self.assertEqual(migrate(["--sqlite", str(path), "--apply", "--confirm-tables", confirm]), 0)
             self.assertEqual(inspect_sqlite(path)["status"], "ready")
             self.assertEqual(gift_era_rows(path), original)
+            # 已經不需要變更：不帶確認清單也能安全重跑，不會再動結構。
             self.assertEqual(migrate(["--sqlite", str(path), "--apply"]), 0)
             with closing(sqlite3.connect(path)) as connection:
                 self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_check_lists_exactly_what_initialize_changes(self):
+        """實際執行 App 啟動用的 initialize()，比對檢查列出的變更沒有遺漏或多列。"""
+        fixtures = {"step04": create_step04_database, "gift_era": create_gift_era_database,
+                    "interaction_era": interaction_era_database,
+                    "ready": lambda path: SQLiteStore(path).initialize(SQLITE_SCHEMA)}
+        for name, build in fixtures.items():
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / f"{name}.sqlite3"
+                build(path)
+                plan = inspect_sqlite(path)
+                before = sqlite_structure(path)
+                SQLiteStore(path).initialize(SQLITE_SCHEMA)
+                actual = structure_changes(before, sqlite_structure(path))
+                self.assertEqual({table: set(items) for table, items in plan["changes"].items()}, actual)
+                self.assertEqual(plan["tables_to_change"], sorted(actual))
+                self.assertEqual(inspect_sqlite(path)["status"], "ready")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "interaction_era.sqlite3"
+            interaction_era_database(path)
+            plan = inspect_sqlite(path)
+            self.assertEqual(plan["tables_to_change"], sorted(INTERACTION_TABLES))
+            self.assertEqual(plan["other_tables_to_change"], [])
+
+    def test_mysql_check_lists_every_table_and_runs_only_select(self):
+        cursor = FakeMySQLCursor(STEP05_MYSQL_COLUMNS, STEP05_MYSQL_UNIQUE,
+                                 {"users": 2, "auth_sessions": 1, "messages": 5})
+        connection = FakeMySQLConnection(cursor)
+        store = MagicMock(options={"database": "streamtogether_test"})
+        store.connect.return_value = connection
+        plan = inspect_mysql(store)
+        self.assertTrue(connection.closed)
+        self.assertTrue(all(sql.startswith("SELECT") for sql in cursor.statements), cursor.statements)
+        self.assertEqual(plan["changes"], {
+            "daily_point_claims": ["create_table"], "gift_transactions": ["create_table"],
+            "message_moderations": ["create_table"], "poll_options": ["create_table"],
+            "poll_votes": ["create_table"], "polls": ["create_table"], "users": ["add_column:points"],
+        })
+        self.assertEqual(plan["other_tables_to_change"], ["daily_point_claims", "gift_transactions", "users"])
+        self.assertEqual(plan["counts"], {"users": 2, "auth_sessions": 1, "messages": 5})
+        # 缺少 username_key 單欄唯一索引時，initialize() 會補上，也要列出。
+        without_unique = [row for row in STEP05_MYSQL_UNIQUE if row[1] != "idx_users_username_key"]
+        store.connect.return_value = FakeMySQLConnection(FakeMySQLCursor(STEP05_MYSQL_COLUMNS, without_unique, {
+            "users": 2, "auth_sessions": 1, "messages": 5}))
+        self.assertEqual(inspect_mysql(store)["changes"]["users"],
+                         ["add_column:points", "add_unique_index:username_key"])
+
+    def test_mysql_apply_without_matching_confirmation_never_runs_ddl(self):
+        def connect():
+            cursor = FakeMySQLCursor(STEP05_MYSQL_COLUMNS, STEP05_MYSQL_UNIQUE,
+                                     {"users": 2, "auth_sessions": 1, "messages": 5})
+            return FakeMySQLConnection(cursor)
+
+        with patch("deploy.migrate_interactions.load_mysql_settings", return_value=TEST_MYSQL_SETTINGS), \
+                patch.object(MySQLStore, "connect", side_effect=connect), \
+                patch.object(MySQLStore, "initialize") as initialize:
+            for extra in ([], ["--confirm-tables", ",".join(INTERACTION_TABLES)]):
+                with self.subTest(extra=extra):
+                    self.assertEqual(migrate(["--env-file", "unused-test.env", "--apply", *extra]), 1)
+            self.assertEqual(migrate(["--env-file", "unused-test.env"]), 0)
+        initialize.assert_not_called()
+
+    def test_confirm_tables_only_with_apply(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "old.sqlite3"
+            create_gift_era_database(path)
+            with self.assertRaises(SystemExit):
+                migrate(["--sqlite", str(path), "--confirm-tables", "polls"])
 
     def test_missing_database_not_created(self):
         with tempfile.TemporaryDirectory() as folder:

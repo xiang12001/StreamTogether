@@ -253,6 +253,49 @@ test("投票成功由 ACK 標記自己的選擇，不回頭查詢", async () => 
   assert.match(f.nodes.get("poll-status").textContent, /你已投票/);
 });
 
+test("停播時伺服器未能結束的舊題目顯示為已結束，不卡在「投票進行中」", async () => {
+  // 換場時資料庫錯誤：沒開播（stream_id 為 null），題目的 closed_at 卻仍是 null。
+  const f = fixture({ poll: poll(), stream_id: null, can_vote: false });
+  await f.controller.sync();
+  assert.match(f.nodes.get("poll-status").textContent, /投票已結束/);
+  assert.equal(f.nodes.get("poll-options").children[0].children.length, 2, "不顯示投票按鈕");
+  assert.equal(f.nodes.get("poll-close").hidden, true);
+
+  // 沒開播時收到同一題的公開廣播，同樣顯示為已結束。
+  const g = fixture({ poll: null, stream_id: null, can_vote: false });
+  await g.controller.sync();
+  g.socket.server("poll:changed", { poll: publicPoll() });
+  assert.equal(g.controller.snapshot.id, 1);
+  assert.match(g.nodes.get("poll-status").textContent, /投票已結束/);
+
+  // 直播中、屬於本場且尚未結束的題目仍是進行中。
+  const live = fixture();
+  await live.controller.sync();
+  assert.match(live.nodes.get("poll-status").textContent, /投票進行中/);
+});
+
+test("主播在同一瀏覽器開觀眾頁只看結果，不顯示發起／結束投票", async () => {
+  // 同一瀏覽器共用登入，伺服器回 can_manage: true；觀眾頁沒有聊天室管理區。
+  const f = fixture({ can_manage: true, can_vote: false, is_host_account: true, poll: null }, { hostChat: false });
+  await f.controller.sync();
+  assert.equal(f.nodes.get("poll-create").hidden, true, "觀眾頁不顯示發起投票");
+  assert.match(f.nodes.get("poll-status").textContent, /主播後台/);
+  f.update({ poll: poll() });
+  await f.controller.syncPoll();
+  assert.equal(f.nodes.get("poll-create").hidden, true);
+  assert.equal(f.nodes.get("poll-close").hidden, true, "觀眾頁不顯示結束投票");
+  assert.equal(f.nodes.get("poll-options").children[0].children.length, 2, "主播帳號不能投票");
+  assert.match(f.nodes.get("poll-status").textContent, /主播後台/);
+  f.socket.server("poll:changed", { poll: publicPoll({ id: 2, version: 0, total: 0 }) });
+  assert.equal(f.nodes.get("poll-close").hidden, true);
+  assert.equal(f.sent.filter((item) => item.event === "moderation:sync").length, 0);
+
+  // 主播後台照常管理。
+  const host = fixture({ can_manage: true, can_vote: false, is_host_account: true });
+  await host.controller.sync();
+  assert.equal(host.nodes.get("poll-close").hidden, false);
+});
+
 test("被限流時保留目前畫面，稍後重試一次", async () => {
   const f = fixture({ can_manage: true });
   await f.controller.sync();
