@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   FILTERS, ORIGINAL_FILTER, findFilter, frameIntervalMs, FrameTicker, FilterPipeline,
+  supportsContextFilter, RESUME_RETRY_MS,
   AudioMixer, audioMixingSupported, clampVolume, DEFAULT_MUSIC_VOLUME,
   fitOutputSize, pipLayout, setContentHint, DEFAULT_PIP_RING_COLOR,
   screenShareSupported, screenCaptureOptions, captureScreen, screenShareErrorMessage, SCREEN_UNSUPPORTED_MESSAGE,
@@ -90,6 +91,9 @@ test("FILTERS 依序提供六種濾鏡，未知代號（含原型鍵）一律拒
   assert.ok(findFilter("warm").tint && findFilter("cool").tint, "冷暖色調以疊色處理");
   for (const invalid of ["sepia", "__proto__", "constructor", "", null, undefined, 1]) assert.equal(findFilter(invalid), null);
   assert.ok(Object.isFrozen(FILTERS) && FILTERS.every(Object.isFrozen), "定義不可被頁面修改");
+  // 相容模式（沒有 ctx.filter）的步驟也不可被修改；原始、暖色、冷色沒有額外步驟。
+  assert.ok(FILTERS.every((item) => Object.isFrozen(item.compat) && item.compat.every(Object.isFrozen)));
+  assert.deepEqual(FILTERS.filter((item) => !item.compat.length).map((item) => item.code), ["original", "warm", "cool"]);
 });
 
 test("frameIntervalMs 依鏡頭影格率計算，缺值或不合理時用 30 fps，最高 60 fps", () => {
@@ -221,10 +225,10 @@ test("FilterPipeline 等鏡頭出現畫面再交出軌道；等太久或被停�
   });
 });
 
-test("FilterPipeline 在不支援 captureStream、2D context 或 ctx.filter 時回報 UNSUPPORTED", async () => {
+test("FilterPipeline 在不支援 captureStream 或 2D context 時回報 UNSUPPORTED（沒有 ctx.filter 不算）", async () => {
   await withFakeTimers(async ({ timers }) => {
     const source = { videoWidth: 1280, videoHeight: 720 };
-    for (const options of [{ captureStream: false }, { context: false }, { filter: false }]) {
+    for (const options of [{ captureStream: false }, { context: false }]) {
       const canvas = makeCanvas(options);
       const pipeline = new FilterPipeline(source, canvas, { createWorker: noWorker });
       await assert.rejects(pipeline.start("grayscale"), (failure) => failure.code === "UNSUPPORTED", JSON.stringify(options));
@@ -237,6 +241,151 @@ test("FilterPipeline 在不支援 captureStream、2D context 或 ctx.filter 時�
     await assert.rejects(new FilterPipeline(source, makeCanvas(), { createWorker: noWorker }).start("unknown"),
       (failure) => failure.code === "INVALID_FILTER");
     assert.equal(timers.size, 0);
+  });
+});
+
+test("沒有 ctx.filter（iPhone 的 WebKit）時改用混合模式近似，不設定 filter 屬性，同一條輸出軌", async () => {
+  await withFakeTimers(async ({ tick }) => {
+    const source = { videoWidth: 1280, videoHeight: 720 };
+    const canvas = makeCanvas({ filter: false });
+    assert.equal(supportsContextFilter(canvas.ctx), false);
+    assert.equal(supportsContextFilter(makeCanvas().ctx), true);
+    assert.equal(supportsContextFilter(null), false);
+    const pipeline = new FilterPipeline(source, canvas, { createWorker: noWorker });
+    const track = await pipeline.start("grayscale");
+    assert.equal(track, canvas.captures[0].track, "照常交出 canvas 輸出軌");
+    assert.equal(pipeline.compatibilityMode, true);
+    const recent = () => {
+      const result = { draws: canvas.ctx.draws.map((item) => item.operation), fills: canvas.ctx.fills.map((item) => [item.operation, item.style]) };
+      canvas.ctx.draws = [];
+      canvas.ctx.fills = [];
+      return result;
+    };
+    // 黑白：先畫原圖，再以 saturation 疊灰色。
+    assert.deepEqual(recent(), { draws: ["source-over"], fills: [["saturation", "#808080"]] });
+    pipeline.setFilter("vintage");
+    tick();
+    assert.deepEqual(recent(), {
+      draws: ["source-over"], fills: [["color", "rgba(172, 153, 119, 0.55)"], ["source-over", "rgba(0, 0, 0, 0.05)"]],
+    });
+    // 高對比：同一格畫面以 overlay、45% 不透明度再畫一次。
+    pipeline.setFilter("contrast");
+    const alphas = [];
+    const drawImage = canvas.ctx.drawImage;
+    canvas.ctx.drawImage = function recordAlpha(...args) { alphas.push(this.globalAlpha); return drawImage.apply(this, args); };
+    tick();
+    assert.deepEqual(recent(), { draws: ["source-over", "overlay"], fills: [] });
+    assert.deepEqual(alphas, [1, 0.45]);
+    canvas.ctx.drawImage = drawImage;
+    // 暖色、冷色只有 soft-light 色調。
+    pipeline.setFilter("warm");
+    tick();
+    assert.deepEqual(recent(), { draws: ["source-over"], fills: [["soft-light", findFilter("warm").tint]] });
+    pipeline.setFilter(ORIGINAL_FILTER);
+    tick();
+    assert.deepEqual(recent(), { draws: ["source-over"], fills: [] });
+    assert.equal(canvas.ctx.globalCompositeOperation, "source-over", "每格結束回到一般合成");
+    assert.equal(canvas.ctx.globalAlpha, 1);
+    assert.equal("filter" in canvas.ctx, false, "相容模式不在 context 上留下 filter 屬性");
+    assert.equal(canvas.captures.length, 1, "切換濾鏡沿用同一條輸出軌");
+    pipeline.stop();
+
+    // 有 ctx.filter 時維持原本做法，不另外疊相容步驟。
+    const native = makeCanvas();
+    const nativePipeline = new FilterPipeline(source, native, { createWorker: noWorker });
+    await nativePipeline.start("grayscale");
+    assert.equal(nativePipeline.compatibilityMode, false);
+    assert.deepEqual(native.ctx.draws.map((item) => item.filter), ["grayscale(1)"]);
+    assert.equal(native.ctx.fills.length, 0);
+    nativePipeline.stop();
+  });
+});
+
+test("相容模式遇到不支援的混合模式時跳過該步驟，不會把整個畫面蓋成灰色", async () => {
+  await withFakeTimers(async () => {
+    const canvas = makeCanvas({ filter: false });
+    // 模擬瀏覽器忽略不支援的 globalCompositeOperation 設定（保留原值）。
+    let operation = "source-over";
+    Object.defineProperty(canvas.ctx, "globalCompositeOperation", {
+      get: () => operation,
+      set: (value) => { if (value !== "saturation") operation = value; },
+    });
+    const pipeline = new FilterPipeline({ videoWidth: 1280, videoHeight: 720 }, canvas, { createWorker: noWorker });
+    await pipeline.start("grayscale");
+    assert.equal(canvas.ctx.draws.length, 1, "原圖照常畫出");
+    assert.equal(canvas.ctx.fills.length, 0, "不支援 saturation 時不疊灰色");
+    assert.equal(operation, "source-over");
+    pipeline.stop();
+  });
+});
+
+test("來源影片被暫停（iOS 捲出畫面）時請它繼續播放，同一元素最多每秒一次，失敗不影響繪製", async () => {
+  await withFakeTimers(async ({ tick }) => {
+    let now = 0;
+    const makeVideo = (paused) => ({
+      videoWidth: 1280, videoHeight: 720, paused, plays: 0,
+      play() { this.plays += 1; return Promise.reject(new Error("test-only play rejected")); },
+    });
+    const source = makeVideo(true);
+    const overlay = makeVideo(true);
+    const canvas = makeCanvas();
+    const pipeline = new FilterPipeline(source, canvas, { createWorker: noWorker, overlay, now: () => now });
+    await pipeline.start("grayscale");
+    assert.equal(source.plays, 1, "第一格就請暫停的鏡頭繼續播放");
+    assert.equal(overlay.plays, 1, "小視窗來源也一樣");
+    assert.equal(canvas.ctx.draws.length, 1, "play 被拒絕仍照常畫出這一格");
+    now = RESUME_RETRY_MS - 1;
+    tick();
+    assert.equal(source.plays, 1, "一秒內不重複呼叫");
+    now = RESUME_RETRY_MS;
+    tick();
+    assert.equal(source.plays, 2);
+    source.paused = false;
+    now = RESUME_RETRY_MS * 3;
+    tick();
+    assert.equal(source.plays, 2, "正在播放時不呼叫");
+    // 沒有 paused 屬性（例如測試替身或非影片來源）或 play 直接丟錯時不影響繪製。
+    pipeline.setSource({ videoWidth: 1280, videoHeight: 720, paused: true, play() { throw new Error("test-only sync failure"); } });
+    tick();
+    pipeline.setSource({ videoWidth: 1280, videoHeight: 720 });
+    tick();
+    assert.equal(canvas.ctx.draws.length, 6, "每一格都照常畫出");
+    pipeline.stop();
+  });
+});
+
+test("FilterPipeline.setMarker：延遲測試標記畫在濾鏡、色調與小視窗之後，不受濾鏡影響；失敗只略過標記", async () => {
+  await withFakeTimers(async ({ tick }) => {
+    for (const filter of [true, false]) {
+      const canvas = makeCanvas({ filter });
+      const camera = { videoWidth: 640, videoHeight: 480 };
+      const pipeline = new FilterPipeline({ videoWidth: 1280, videoHeight: 720 }, canvas, { createWorker: noWorker, overlay: camera });
+      const calls = [];
+      pipeline.setMarker((context, width, height) => {
+        calls.push({
+          width, height, filter: context.filter, operation: context.globalCompositeOperation, alpha: context.globalAlpha,
+          after: [...context.ops], fills: context.fills.length,
+        });
+        context.ops.push("marker");
+      });
+      await pipeline.start("warm");
+      assert.equal(calls.length, 1, "第一格就畫標記");
+      assert.deepEqual(calls[0].after, ["main", "overlay", "ring"], "畫在主畫面與小視窗之後");
+      assert.equal(calls[0].fills, 1, "在暖色色調之後");
+      assert.equal(calls[0].operation, "source-over");
+      assert.equal(calls[0].alpha, 1);
+      assert.equal(calls[0].filter, filter ? "none" : undefined, "標記不套濾鏡；相容模式不設定 filter");
+      assert.deepEqual([calls[0].width, calls[0].height], [1280, 720]);
+      pipeline.setMarker(() => { throw new Error("test-only marker failure"); });
+      assert.equal(pipeline.draw(), true, "標記失敗時這一格照常送出");
+      pipeline.setMarker("not a function");
+      tick();
+      pipeline.setMarker(null);
+      tick();
+      assert.equal(calls.length, 1, "移除後不再呼叫");
+      assert.equal(canvas.captures.length, 1, "加上或移除標記都沿用同一條輸出軌");
+      pipeline.stop();
+    }
   });
 });
 

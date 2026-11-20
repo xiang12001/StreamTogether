@@ -1,5 +1,18 @@
 # StreamTogether
 
+## 新增：一鍵延遲測試與 iPhone 濾鏡相容模式（本機開發）
+
+分支 `feature/latency-test` 分兩部分：
+
+- **iPhone 濾鏡相容模式**：iOS 上的瀏覽器（含 Google Chrome）都是 WebKit，canvas `ctx.filter` 預設關閉，舊版因此在 iPhone 上無法切換濾鏡。現在改用混合模式近似，見第 4 節「濾鏡」。
+- **一鍵延遲測試**：
+  - 主播按預覽下方的「延遲測試」，約 13 秒內在送出的畫面左上角加上黑白方塊標記。
+  - 觀眾頁偵測標記的顯示時間，經伺服器校正兩端時鐘後，顯示 10 次「畫面送出到觀眾顯示」的實測延遲與平均。實測包含編碼、網路、緩衝、解碼與顯示，**不含鏡頭感光**。
+  - 實測與原本的「估計延遲（RTT/2＋緩衝）」分開顯示。
+  - 只有目前開播的主播能啟動；同時一場；每位主播 60 秒最多 3 次。不改資料庫。
+
+原理、誤差（以 720p、15 fps 計算）、事件與逐步驗收見 [LATENCY-TEST.md](LATENCY-TEST.md)。**iPhone 尚未實機驗收**（需 HTTPS 部署）；沒有部署或升級 Azure，也沒有動正式 MySQL。
+
 ## 新增：主播刪留言與即時投票（本機開發）
 
 分支 `feature/host-moderation-polls` 新增主播後台聊天室管理與單題即時投票。
@@ -33,6 +46,8 @@
 | 虛擬禮物斗內（`feature/gifts`） | 自動測試通過，MySQL 只以替身驗證。使用者回報本機通過（2026/11/11）：送火箭後剩 800 點，動畫、聊天室通知、排行榜正常；送皇冠後剩 300 點、按鈕變灰；停播後排行榜清空。第 5 節第 11 步其餘項目**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 14 節）**尚未執行** |
 | 訪客唯讀聊天室、彈幕、觀看人數、直播標題、聊天限流（`feature/danmaku`） | 自動測試通過；不改資料庫結構。使用者回報本機通過（2026/11/11）：直播標題、觀看人數、訪客唯讀聊天室、彈幕（含開關）、聊天限流、停播清除。手機寬度、同時 30 則上限、減少動態效果、跨網路**尚未人工驗收** |
 | 主播濾鏡、背景音樂、預覽彈幕開關（`feature/studio-effects`） | 自動測試通過；只改前端，不改後端與資料庫。使用者回報本機通過（2026/11/11）：濾鏡切換不斷線、濾鏡中表情／禮物／彈幕仍在上層、背景分頁 30 秒畫面持續、音樂混音與靜音、停播重設。延遲比較、不支援時退回、本機監聽、手機寬度、跨網路**尚未人工驗收**；第 5 節第 13 步其餘小步（主播預覽彈幕開關、濾鏡中關鏡頭、直播中換曲、新觀眾一進來就是濾鏡畫面）未在本次回報中，不推定通過 |
+| 一鍵延遲測試（`feature/latency-test` 第二部分） | 自動測試通過；不改資料庫，測試狀態只在伺服器記憶體。使用者回報電腦本機手動測試（2026/11/20）：成功 10／10 次，實測平均 84 ms，估計延遲 40 ms。濾鏡／螢幕分享中測試、取消與中斷、限流提示、背景分頁、碼表對照、手機寬度、跨網路、**iPhone 實機尚未人工驗收**（步驟見 [LATENCY-TEST.md](LATENCY-TEST.md)） |
+| iPhone 濾鏡相容模式（`feature/latency-test` 第一部分） | 自動測試通過；只改前端。沒有 `ctx.filter` 的瀏覽器（iOS 的 WebKit）改用混合模式近似，預覽被暫停時自動恢復播放。**iPhone 尚未實機驗收**（需 HTTPS 部署） |
 | 主播螢幕分享（`feature/screen-share`） | 自動測試通過；後端只在 `stream:state` 多一個 `screen_sharing` 欄位，不改資料庫。使用者回報本機通過（2026/11/11）：分享分頁時觀眾看得到且小字清楚、鏡頭小視窗與「螢幕分享中」標籤正常、按瀏覽器「停止共用」自動切回鏡頭且直播持續、分頁聲音混音正常、停播後重新開播回到鏡頭。第 5 節第 14 步其餘小步、手機、Firefox／Safari、跨網路**尚未人工驗收** |
 | 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位；本機 SQLite 已備份並遷移。使用者回報本機通過（2026/11/11）：領點加 500 後顯示「明天再來」、留言送禮的大卡片與語音、聊天室顯示留言、未點擊頁面時提示啟用語音、XSS 留言只顯示原文。第 5 節第 15 步其餘小步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
 
@@ -139,7 +154,9 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
   - **處理方式**：選了濾鏡後，主播瀏覽器依鏡頭影格率把畫面畫到 canvas（`ctx.filter`；暖色、冷色另以 soft-light 疊色），再以 `canvas.captureStream()` 輸出，並用 `RTCRtpSender.replaceTrack()` 換掉每位觀眾的影像軌。不重新交換 SDP，觀眾不會斷線或重新連線。
   - **切換**：濾鏡之間只改繪製參數，沿用同一條軌道；回到原始時換回鏡頭軌並停止 canvas。新觀眾加入時直接收到目前的畫面。主播預覽在開濾鏡時改顯示 canvas，看到的就是觀眾收到的畫面。
   - **解析度與延遲**：canvas 尺寸跟著鏡頭，觀眾收到的解析度與沒開濾鏡時相同；主播「連線數據」另外顯示「濾鏡 黑白（輸出 1280×720）」。繪製計時器在 Web Worker 中執行，分頁切到背景時不會像 requestAnimationFrame 一樣停止。最多增加一個影格的延遲（30 fps 約 33 ms）。
-  - **退回原始**：瀏覽器不支援 `captureStream`、`ctx.filter` 或 `replaceTrack`，或替換失敗時，自動改回原始畫面並在「直播效果」下方說明原因。
+  - **iPhone／iPad 相容模式**：iOS 上的所有瀏覽器（含 Google Chrome）底層都是 WebKit，canvas 的 `ctx.filter` 預設關閉（只是實驗功能），舊版因此一律顯示「不支援濾鏡」。現在沒有 `ctx.filter` 時改用混合模式（`globalCompositeOperation`）近似：黑白以 `saturation` 疊灰色；復古以 `color` 疊 55% 棕褐色再暗 5%；高對比以 `overlay` 自疊 45%（中間調對比斜率同為 1.45）；暖色／冷色只有原本的 soft-light 色調，少了小幅飽和度提升。色調與電腦版略有不同，主播「連線數據」顯示「濾鏡 黑白（輸出 …，相容模式）」。瀏覽器忽略某個混合模式時只跳過那一步，不會把畫面蓋成灰色。Chrome／Edge／Firefox 照舊使用 `ctx.filter`。
+  - **iOS 預覽暫停**：WebKit 會把捲出畫面的靜音 `<video>` 自動暫停，canvas 就會一直畫同一格。繪製時發現來源影片暫停，最多每秒呼叫一次 `play()` 請它繼續；實際效果須以 iPhone 實機確認，開播時預覽盡量留在畫面內。
+  - **退回原始**：瀏覽器不支援 `captureStream`、2D canvas 或 `replaceTrack`，或替換失敗時，自動改回原始畫面並在「直播效果」下方說明原因。
   - **與既有功能**：關閉攝影機時 canvas 軌一起停用，觀眾看到黑畫面；靜音不影響畫面。停播後回到原始。
 - 背景音樂（主播後台「直播效果」）：
   - **混音**：主播選擇本機音樂檔（只以 object URL 在這台電腦讀取，不上傳），直播中按播放後，以 Web Audio 把麥克風與音樂混成一條聲音軌，同樣以 `replaceTrack` 換給所有觀眾。混音器在直播中第一次按播放或調整麥克風音量時才建立；沒用到背景音樂的直播，送出的仍是原本的麥克風軌。
@@ -209,6 +226,9 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/webrtc` | `gift:show` | 交易 commit 後廣播 `{id, stream_id, sender, gift, message, created_at}` 給所有連線；`message` 沒有留言時為 `null` |
 | `/webrtc` | `gift:leaderboard` | 本場前 5 名 `{stream_id, version, entries}`；前端只套用本場且 `version` 不比目前舊的資料 |
 | `/chat` | `chat:gift` | 廣播禮物通知 `{id, nickname, gift_name, emoji, price, message, created_at}`，只即時顯示 |
+| `/webrtc` | `latency:clock` | 任何連線（含訪客）校正時鐘，ACK `{server_time}`（伺服器毫秒）；每連線 10 秒 16 次，不碰資料庫 |
+| `/webrtc` | `latency:start/mark/stop` | 只有目前開播的主播（同一連線、同一次登入、同一場）；同時一場、每位主播 60 秒最多啟動 3 次；`mark` 每場最多 10 個且編號遞增。詳見 [LATENCY-TEST.md](LATENCY-TEST.md) |
+| `/webrtc` | `latency:test`／`latency:mark` | 廣播測試開始／結束，以及每個編號的送出時間（伺服器時間）；`stream:state` 欄位不變 |
 
 同一 Chrome 一般視窗的分頁共用 Cookie，登入／登出會影響同一瀏覽器工作階段。測試不同帳號或訪客，請使用一般視窗加無痕視窗，或兩個不同 Chrome 設定檔。登出另一個獨立登入工作階段不會停止本次登入的直播。
 
@@ -288,8 +308,13 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
        - 停播後音樂停止；重新開播不會自動播放，檔名仍在。
     7. **主播彈幕開關**：B 發言，A 的預覽有彈幕。A 按「彈幕：關」，殘留彈幕立即消失，之後的訊息不再飄過預覽；重新整理後仍是關閉。B 頁面的彈幕與開關不受影響；A 在同一瀏覽器另開 `/watch`，觀眾頁的開關也不受影響。
     8. 以 DevTools 手機寬度（約 375px）檢查：濾鏡按鈕每列 3 個，音樂控制與滑桿正常換行。
+    9. **iPhone 相容模式**（需 HTTPS 部署；iPhone 連不到本機 127.0.0.1）：iPhone（Safari 或 Google Chrome）以帳號 A 開 `/broadcast` 開播，電腦以帳號 B 開 `/watch`。
+       - 依序點六種濾鏡：不再出現「這個瀏覽器不支援濾鏡」，A 的預覽與 B 的畫面一起變化；B 不黑屏、不重新連線。
+       - A 的「連線數據」顯示「濾鏡 ○○（輸出 …，相容模式）」。黑白沒有殘留色彩；復古偏棕；高對比明暗更分明；暖色／冷色有色調。
+       - 開「黑白」後把 A 的頁面往下捲到預覽完全離開畫面約 10 秒，B 的畫面持續更新、不定格；捲回後預覽正常。
+       - 切回「原始」、停播再開播，畫面恢復正常。
 
-    已知限制：濾鏡最多增加一個影格的延遲，畫在主執行緒上，舊電腦開濾鏡時 CPU 用量會增加。分頁在背景時能否持續送出畫面依瀏覽器而定，須依第 3 小步實測。WebRTC 的聲音編碼以人聲為主，音樂音質有限。播放器原生全螢幕只放大 `<video>`，看不到彈幕與效果圖層（觀眾端畫面本身已套用濾鏡，不受影響）。
+    已知限制：濾鏡最多增加一個影格的延遲，畫在主執行緒上，舊電腦開濾鏡時 CPU 用量會增加。iPhone 的相容模式只是近似，色調與電腦版不同；預覽捲出畫面時的自動恢復播放是否有效，依 iOS 版本而定，須實機確認。分頁在背景時能否持續送出畫面依瀏覽器而定，須依第 3 小步實測。WebRTC 的聲音編碼以人聲為主，音樂音質有限。播放器原生全螢幕只放大 `<video>`，看不到彈幕與效果圖層（觀眾端畫面本身已套用濾鏡，不受影響）。
 14. 主播螢幕分享（`feature/screen-share`）。一般視窗帳號 A 開 `/broadcast`；無痕視窗帳號 B 開 `/watch`。另開一個有小字的分頁（例如文件或投影片）和一個有聲音的分頁（例如影片）。**全程戴耳機**。
     1. **開播前後**：開播前「分享螢幕」是灰色，「右下角顯示鏡頭小視窗」已勾選，「一併分享分頁聲音」沒有勾。開播後可以按「分享螢幕」。
     2. **分享（含小視窗）**：按「分享螢幕」，選有小字的分頁。
@@ -368,7 +393,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 
 本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
 
-本機使用 `127.0.0.1` 或 `localhost`，不要直接將本機 HTTP 改成區域網路 IP 進行跨裝置驗收；跨裝置測試須使用可用的 HTTPS 部署。Azure HTTPS 已完成基本驗收，但 VM 目前已停止；TURN 尚未部署，STUN 無法保證所有網路可直連。觀眾頁「連線數據」的估計延遲＝RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示，因此低於真實的鏡頭到螢幕延遲；報告引用時須與實體碼表同框量測並列，兩者不能互相取代。主播對每位觀眾的影像 sender 以 6 Mbps 總預算平分位元率上限（500 kbps～2.5 Mbps）並偏好維持影格率，用來避免觀眾多時上傳排隊；觀眾端在瀏覽器支援時把 `jitterBufferTarget` 設為 0，Chrome 視為最小緩衝提示，實際緩衝仍依網路抖動調整。
+本機使用 `127.0.0.1` 或 `localhost`，不要直接將本機 HTTP 改成區域網路 IP 進行跨裝置驗收；跨裝置測試須使用可用的 HTTPS 部署。Azure HTTPS 已完成基本驗收，但 VM 目前已停止；TURN 尚未部署，STUN 無法保證所有網路可直連。觀眾頁「連線數據」的估計延遲＝RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示，因此低於真實的鏡頭到螢幕延遲。主播按「延遲測試」時，觀眾頁另外顯示實測的「畫面送出到觀眾顯示」（含編碼、網路、緩衝、解碼與顯示，不含鏡頭感光，見 [LATENCY-TEST.md](LATENCY-TEST.md)）。報告引用時須與實體碼表同框量測並列，三者不能互相取代。主播對每位觀眾的影像 sender 以 6 Mbps 總預算平分位元率上限（500 kbps～2.5 Mbps）並偏好維持影格率，用來避免觀眾多時上傳排隊；觀眾端在瀏覽器支援時把 `jitterBufferTarget` 設為 0，Chrome 視為最小緩衝提示，實際緩衝仍依網路抖動調整。
 
 ## 6. SQLite／MySQL 資料庫測試
 
@@ -390,10 +415,52 @@ Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷�
 若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
 
 ```powershell
-node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs
 ```
 
 前端測試使用假的 Socket／RTCPeerConnection／裝置／螢幕擷取／canvas／Web Audio／語音合成，不會要求真實鏡頭、麥克風或螢幕，也不會發出聲音。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過；濾鏡、背景音樂與螢幕分享的模擬測試也只能證明軌道替換與清理流程，不能代替實際畫面、文字清晰度、延遲與音質驗收；語音測試只能證明念出的文字、排隊與被擋時的提示流程，不能代替實際聽到的聲音。
+
+`feature/latency-test` 第二部分「一鍵延遲測試」本機驗證（2026/11/20）：
+
+- Python unittest：共 **285 項，280 通過、0 失敗／錯誤、5 跳過**（跳過項目同前）。新增 `tests/test_latency.py` 10 項：
+  - **時鐘校正**：訪客也能校正，回傳高解析度的伺服器毫秒；不查資料庫；每連線 10 秒 16 次（假時鐘驗證邊界），其他連線不受影響，斷線清除紀錄。
+  - **權限**：沒開播、觀眾、其他帳號、同帳號另一個分頁、錯誤場次都回 `HOST_REQUIRED`；格式錯誤（含 bool、負數、超過上限、無限大）回 `INVALID_INPUT`；被拒絕時不廣播。成功時觀眾與訪客都收到開始通知。
+  - **限流**：同時只能一場（`TEST_RUNNING` 不計數）；非主播請求不計數；60 秒內第 4 次回 `RATE_LIMITED`，60 秒後恢復。
+  - **標記**：轉發內容、同一編號只轉發一次、可跳號不可倒退、編號與時間格式、時間超出範圍、錯誤的測試編號（`TEST_ENDED`）、觀眾偽造標記都拒絕且不轉發。
+  - **結束與清除**：`stop` 只通知一次、重複結束視為成功；停播、主播斷線、登出都清除測試；逾時（12 秒＋5 秒寬限）後下一次事件通知 `timeout`；`stream:state` 欄位不變；資料庫錯誤回 `STORAGE_ERROR` 不洩漏細節；正式封裝清單包含新檔。
+- JavaScript node:test：**177 通過、0 失敗**，新增 17 項：
+  - `test_latency_client.mjs`（11 項）：
+    - 標記版面與位元；解碼 0～15 全部編號；低對比、上下同色與不完整資料拒絕。
+    - 主播 1280×720／1920×1080／直立 720×1280 畫出的標記，觀眾以 1280～480 寬（含 ±40 雜訊）都讀回同一編號；一般畫面讀不到。
+    - 偵測器連續 2 格才確認、時間取第一格、讀不到的格子重新計算、影格數跳號時標示；沒有 rVFC 時退回 rAF。
+    - 排程（準備、換號、跳號、結束）；時鐘校正取最小 RTT、不對稱時仍在誤差上限內、失敗與限流處理。
+    - 結果換算、統計與各狀態；結果與誤差文字（15 fps 時「一格約 67 ms」）。
+  - `test_media_pages.mjs`（5 項）：
+    - 主播原始畫面：校正 8 次、送出 `latency:start`；兩位觀眾換成帶標記的 canvas 軌，沒有新的連線、offer 或重新連線；每個編號送一次換算後的時間；時間到自動送 `stop`、換回鏡頭軌、停止 canvas 與全部計時器。
+    - 開著濾鏡時沿用同一條軌道且濾鏡照常、測完保留；測試中關鏡頭時取消並通知；測試中停播不殘留計時器。
+    - 螢幕分享不開小視窗：測試中送螢幕＋標記、不畫鏡頭，關鏡頭不影響，測完換回螢幕軌。
+    - 伺服器限流或無法校正時鐘時顯示原因、不改畫面。
+    - 觀眾頁：不理會別場或格式錯誤的測試；校正時鐘、只讀左上角標記區；顯示每次結果、平均與誤差；舊編號不覆蓋；估計延遲不受影響；結束後不再讀畫面；換場時中斷。
+  - `test_studio_effects_client.mjs`（1 項）：標記畫在濾鏡、色調與小視窗之後，不受濾鏡影響，失敗只略過標記，加上或移除都沿用同一條輸出軌。
+- `pip check` 通過。
+- 不改資料庫結構、不需要遷移；沒有對 Azure 或正式 MySQL 做任何操作，也沒有使用 `instance/` 的資料庫。
+- 使用者本機人工驗收（2026/11/20）：在電腦本機執行延遲測試，成功 **10／10 次，實測平均 84 ms**；當時「連線數據」的估計延遲為 40 ms。實測比估計多約 44 ms，符合實測另外包含編碼、解碼與顯示的預期。
+- **尚未人工驗收**：數值與碼表對照、跨網路與 Azure、**iPhone 實機**（iPhone 開播與 iPhone 濾鏡相容模式）。步驟見 [LATENCY-TEST.md](LATENCY-TEST.md)「Windows 人工驗收」。
+- 下列小步未在本次回報中，不推定通過：
+  - 第 1～4 步除了上述結果以外的細節（開播前按鈕停用、觀眾不黑屏不重新連線、「影音連線」數字不變、時鐘校正誤差數值）
+  - 濾鏡中測試（第 5 步）、螢幕分享中測試（第 6 步）
+  - 取消與中斷（第 7 步）、限流提示（第 8 步）、背景分頁（第 9 步）、Console 繞過（第 10 步）
+  - 碼表對照（第 11 步）、手機寬度（第 12 步）、iPhone 主播（第 13 步）
+
+`feature/latency-test` 第一部分「iPhone 濾鏡相容模式」本機驗證（2026/11/20）：
+
+- 原因：iOS 上的瀏覽器都是 WebKit，canvas `ctx.filter` 預設關閉（MDN 標為需開啟「Canvas Filters」偏好設定；caniuse 列 iOS 18～27.2 皆為預設關閉）。舊版 `FilterPipeline.start()` 一看到沒有 `filter` 屬性就回報不支援，頁面改回原始畫面。`captureStream`（Safari 11 起）、混合模式與 `replaceTrack` 在 iOS 都可用。
+- Python unittest：共 **275 項，270 通過、0 失敗／錯誤、5 跳過**（跳過項目同前）。只改前端，後端與資料庫不變。
+- JavaScript node:test：**160 通過、0 失敗**，淨增 4 項：
+  - `test_studio_effects_client.mjs`（新增 3 項）：沒有 `ctx.filter` 時各濾鏡的混合模式步驟與順序、高對比自疊的不透明度、每格結束還原合成與不透明度、不在 context 留下 `filter` 屬性、沿用同一條輸出軌、有 `ctx.filter` 時行為不變；瀏覽器忽略混合模式時跳過該步驟；來源影片暫停時每秒最多呼叫一次 `play()`，被拒絕或丟錯都不影響繪製。原「沒有 ctx.filter 回報不支援」改為只檢查 `captureStream`／2D context，相容步驟也必須凍結。
+  - `test_media_pages.mjs`（拆成 2 項）：沒有 `captureStream` 仍改回原始並說明；沒有 `ctx.filter` 時兩位觀眾都換成 canvas 軌、沒有新的連線或 offer、連線數據標示「相容模式」，切回原始時換回鏡頭軌。
+- `pip check` 通過。
+- **iPhone 尚未實機驗收**：需 HTTPS 部署後依第 5 節第 13 步第 9 小步確認；相容模式的實際色調、預覽捲出畫面後是否定格都只有模擬測試。
 
 `feature/points-superchat` 本機驗證（2026/11/11）：
 
@@ -625,11 +692,12 @@ streamtogether/
 ├── chat.py                      聊天室（訪客唯讀）、輸入驗證、每帳號限流、即時事件與彈幕廣播
 ├── webrtc.py                    主播權限、逐觀眾 signaling、直播標題、觀看人數、登出清理
 ├── gifts.py                     禮物目錄（伺服器價格）、送禮交易（含斗內留言）、每日領點與廣播
+├── latency.py                   一鍵延遲測試：時鐘校正、主播權限、限流與標記轉發（見 LATENCY-TEST.md）
 ├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions／daily_point_claims
 ├── schema.mysql.sql             MySQL 對應結構
 ├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
 ├── static/css/                  style、chat、media、auth
-├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（含主播斗內大卡片）、danmaku、studio-effects（濾鏡、背景音樂與螢幕分享）、speech（斗內語音）
+├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（含主播斗內大卡片）、danmaku、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）
 ├── static/vendor/               Socket.IO 固定版本、授權及來源
 ├── tests/                       帳號、資料、聊天、影音、禮物、領點、首頁與 JS 模擬測試
 ├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級、第 15 節領點與斗內留言升級

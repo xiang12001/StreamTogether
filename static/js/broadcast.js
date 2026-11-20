@@ -12,6 +12,7 @@ import {
   CAMERA_CONTENT_HINT, SCREEN_CONTENT_HINT, setContentHint, DEFAULT_PIP_RING_COLOR,
   SCREEN_UNSUPPORTED_MESSAGE, screenShareSupported, captureScreen, screenShareErrorMessage,
 } from "./studio-effects.js";
+import { LatencySchedule, drawMarker, syncClock } from "./latency-test.js";
 
 const video = document.getElementById("local-video");
 const quality = document.getElementById("broadcast-quality");
@@ -111,6 +112,15 @@ const mixingSupported = audioMixingSupported();
 let mixer = null;
 let musicUrl = null;
 let musicBusy = false;
+// 延遲測試：按鈕在預覽下方（手機不用捲動、測試期間預覽仍在畫面內），結果由各觀眾頁計算，這裡只顯示進度。
+const latencyButton = document.getElementById("latency-test");
+const latencyStatus = document.getElementById("latency-test-status");
+// 進行中的測試：{ phase: "syncing" | "starting" | "running", token, streamId, testId, clock, schedule, sent, timer, finishing }
+let latency = null;
+// 上一次測試的結果說明；空字串時顯示預設說明。
+let latencyInfo = "";
+// 畫面沒有持續更新時的保險：預定長度再加 5 秒仍未結束就停止測試。
+const LATENCY_SAFETY_MS = 5000;
 
 // 濾鏡按鈕依 FILTERS 產生；文字以 textContent 設定。
 const filterButtons = FILTERS.map((item) => {
@@ -233,6 +243,7 @@ function updateControls() {
   mic.setAttribute("aria-pressed", String(!micEnabled));
   viewerCount.textContent = String(peers.size);
   renderEffects();
+  renderLatency();
 }
 
 function renderDanmakuToggle() {
@@ -305,7 +316,11 @@ function videoSummary() {
     if (canvasActive()) parts.push("含鏡頭小視窗");
     return `；螢幕分享（${parts.join("，")}）`;
   }
-  if (canvasActive()) return `；濾鏡 ${findFilter(filterCode)?.label}（輸出 ${pipeline.width}×${pipeline.height}）`;
+  if (canvasActive()) {
+    // 相容模式：瀏覽器沒有 canvas 濾鏡（例如 iPhone），以混合模式近似，色調與電腦版略有不同。
+    const compat = pipeline.compatibilityMode ? "，相容模式" : "";
+    return `；濾鏡 ${findFilter(filterCode)?.label}（輸出 ${pipeline.width}×${pipeline.height}${compat}）`;
+  }
   return "";
 }
 
@@ -396,7 +411,8 @@ async function syncVideo() {
   const sharing = screen;
   const cameraTrack = localStream.getVideoTracks()[0] || null;
   setVideoPreference(sharing ? SCREEN_DEGRADATION_PREFERENCE : DEGRADATION_PREFERENCE);
-  const useCanvas = sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER;
+  // 延遲測試期間一律經 canvas，才能把標記畫進送出的畫面；測完換回原本的軌道。
+  const useCanvas = (sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER) || latencyMarking();
 
   if (!useCanvas) {
     const target = sharing ? sharing.track : cameraTrack;
@@ -421,8 +437,8 @@ async function syncVideo() {
 
   const source = sharing ? screenVideo : video;
   const filter = sharing ? ORIGINAL_FILTER : filterCode;
-  // 分享螢幕時關閉攝影機只隱藏小視窗，螢幕照常送出。
-  const overlay = sharing && cameraEnabled() ? video : null;
+  // 分享螢幕時關閉攝影機只隱藏小視窗，螢幕照常送出；沒勾小視窗（只因延遲測試經 canvas）時不畫。
+  const overlay = sharing && screenPip.checked && cameraEnabled() ? video : null;
   try {
     if (!pipeline) {
       pipeline = new FilterPipeline(source, filterCanvas, {
@@ -431,12 +447,15 @@ async function syncVideo() {
         ringColor: pipRingColor,
         onResize: () => renderQuality(),
       });
+      // 第一格就帶標記：排程從第一次畫上標記起算。
+      pipeline.setMarker(latencyMarker());
       pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
       pipeline.setSource(source);
       pipeline.setFilter(filter);
       pipeline.setOverlay(overlay);
+      pipeline.setMarker(latencyMarker());
     }
     const current = pipeline;
     const track = await pipelineReady;
@@ -456,11 +475,15 @@ async function syncVideo() {
     updateControls();
   } catch (failure) {
     if (stale()) return;
+    // 延遲測試需要 canvas：畫不出來時先結束測試，再依原本的規則退回，不會一直重試 canvas。
+    if (latency) endLatency(latency, latencyFailureMessage(failure), "cancelled");
     if (sharing) {
       // 小視窗合成不了就只送螢幕；仍不行時由上面的螢幕軌流程切回鏡頭。
-      screenPip.checked = false;
-      effectsError.textContent = pipFailureMessage(failure);
-    } else {
+      if (screenPip.checked) {
+        screenPip.checked = false;
+        effectsError.textContent = pipFailureMessage(failure);
+      }
+    } else if (filterCode !== ORIGINAL_FILTER) {
       filterCode = ORIGINAL_FILTER;
       effectsError.textContent = filterFailureMessage(failure);
     }
@@ -476,6 +499,154 @@ async function selectFilter(code) {
   updateControls();
   await syncVideo();
 }
+
+// ===== 延遲測試 =====
+// 校正時鐘 → latency:start → 送出的畫面改經 canvas，左上角畫編號標記（latency-test.js）→
+// 每個編號第一次畫上時送 latency:mark（換算成伺服器時間的送出時間）→ 約 12 秒後自動移除標記、
+// 換回原本的軌道並送 latency:stop。全程只用 replaceTrack，觀眾不會斷線；濾鏡與螢幕分享照常。
+function latencyNow() {
+  return globalThis.performance.now();
+}
+
+// 標記畫在送出的畫面上：關閉攝影機（又沒在分享螢幕）時觀眾只看到黑畫面，無法測試。
+function latencyCameraReady() {
+  return !!screen || cameraEnabled();
+}
+
+function canStartLatency() {
+  return canUseEffects() && socket.connected && !latency && !screenPending && latencyCameraReady();
+}
+
+function latencyMarking() {
+  return latency?.phase === "running";
+}
+
+function latencyStatusText() {
+  if (latency?.phase === "syncing") return "延遲測試：正在與伺服器校正時鐘…";
+  if (latency?.phase === "starting") return "延遲測試：正在通知觀眾…";
+  if (latency) {
+    return `延遲測試進行中：已送出 ${latency.sent}／${latency.schedule.samples} 個標記（畫面左上角的黑白方塊）。`;
+  }
+  if (latencyInfo) return latencyInfo;
+  if (!canUseEffects()) return "開播後可測量「畫面送出到觀眾顯示」的實際延遲；約 13 秒，結果顯示在各觀眾頁。";
+  if (!latencyCameraReady()) return "攝影機關閉時無法測試延遲，請先開啟攝影機。";
+  return "按下後約 13 秒，畫面左上角會出現黑白方塊標記，結果顯示在各觀眾頁；濾鏡與直播照常。";
+}
+
+function renderLatency() {
+  latencyButton.disabled = !canStartLatency();
+  latencyButton.textContent = latency ? "延遲測試中…" : "延遲測試";
+  latencyButton.setAttribute("aria-busy", String(!!latency));
+  // aria-live 區域：內容有變才寫入，避免每次更新畫面都重複朗讀。
+  const text = latencyStatusText();
+  if (latencyStatus.textContent !== text) latencyStatus.textContent = text;
+}
+
+function latencyFailureMessage(failure) {
+  if (failure?.code === "UNSUPPORTED") return "這個瀏覽器無法在畫面加入延遲測試標記（不支援 canvas 輸出），測試已取消。";
+  if (failure?.code === "NO_FRAME") return "鏡頭沒有提供畫面，延遲測試已取消。";
+  return "延遲測試無法切換畫面，已取消；觀眾的畫面維持原樣。";
+}
+
+function sendLatencyStop(run, reason) {
+  // 停播或重新開播後伺服器已清除測試，不必再送。
+  if (!run.testId || !socket.connected || generation !== run.token || streamId !== run.streamId) return;
+  void request(socket, "latency:stop", { test_id: run.testId, reason }).catch(() => {});
+}
+
+// 同步結束測試：移除標記、記下說明並通知伺服器；不換軌道（呼叫端視需要再 syncVideo）。
+function endLatency(run, message, reason) {
+  if (!run || latency !== run) return false;
+  latency = null;
+  clearTimeout(run.timer);
+  pipeline?.setMarker(null);
+  latencyInfo = message;
+  sendLatencyStop(run, reason);
+  updateControls();
+  return true;
+}
+
+// 結束測試並換回原本送出的影像：沒開濾鏡時回到鏡頭（或螢幕）軌，開著濾鏡或小視窗時照舊。
+async function finishLatency(run, message, reason) {
+  if (!endLatency(run, message, reason)) return;
+  if (localStream && generation === run.token) await syncVideo();
+}
+
+function latencyDoneMessage(run) {
+  const { samples } = run.schedule;
+  return run.sent >= samples
+    ? `延遲測試完成：已送出 ${samples} 個標記，結果顯示在各觀眾頁。`
+    : `延遲測試結束：只送出 ${run.sent}／${samples} 個標記（畫面沒有持續更新），結果顯示在各觀眾頁。`;
+}
+
+// FilterPipeline 每畫一格呼叫：依排程畫編號，第一次畫上新編號時送出時間；時間到了排到這格畫完後結束。
+function latencyMarker() {
+  const run = latency;
+  if (!latencyMarking()) return null;
+  return (context, width, height) => {
+    if (latency !== run) return;
+    const step = run.schedule.frame(latencyNow());
+    drawMarker(context, width, height, step.code);
+    if (step.transition) {
+      run.sent = step.code;
+      const sentAt = latencyNow() + run.clock.offset;
+      void request(socket, "latency:mark", { test_id: run.testId, seq: step.code, sent_at: sentAt }).catch(() => {});
+      renderLatency();
+    }
+    if (step.done && !run.finishing) {
+      run.finishing = true;
+      void Promise.resolve().then(() => finishLatency(run, latencyDoneMessage(run), "done"));
+    }
+  };
+}
+
+async function startLatencyTest() {
+  if (!canStartLatency()) return;
+  const run = {
+    phase: "syncing", token: generation, streamId, testId: null, clock: null, schedule: null,
+    sent: 0, timer: null, finishing: false,
+  };
+  latency = run;
+  latencyInfo = "";
+  updateControls();
+  const active = () => latency === run && generation === run.token && streamId === run.streamId;
+  try {
+    run.clock = await syncClock(async () => (await request(socket, "latency:clock", {})).server_time);
+    if (!active()) return;
+    run.phase = "starting";
+    updateControls();
+    const result = await request(socket, "latency:start", {
+      stream_id: run.streamId, clock_error_ms: Math.round(run.clock.errorMs * 10) / 10,
+    });
+    if (typeof result.test_id === "string") run.testId = result.test_id;
+    if (!active()) {
+      // 等待期間已取消（例如關閉攝影機）：請伺服器結束這次測試。
+      sendLatencyStop(run, "cancelled");
+      return;
+    }
+    if (!run.testId) throw new Error("伺服器沒有回傳測試編號。");
+    run.schedule = new LatencySchedule(result);
+    run.phase = "running";
+    run.timer = setTimeout(() => {
+      void finishLatency(run, latencyDoneMessage(run), "done");
+    }, run.schedule.durationMs + LATENCY_SAFETY_MS);
+    updateControls();
+    await syncVideo();
+    if (latency === run && !canvasActive()) await finishLatency(run, "無法在畫面加入標記，延遲測試已取消。", "cancelled");
+  } catch (failure) {
+    if (latency !== run) return;
+    const message = failure?.code === "CLOCK_FAILED"
+      ? "無法與伺服器校正時鐘，延遲測試未開始；請稍後再試。"
+      : `延遲測試未開始：${mediaErrorMessage(failure)}`;
+    // 還沒開始畫標記時不必換軌道。
+    if (run.phase === "running") await finishLatency(run, message, "cancelled");
+    else endLatency(run, message, "cancelled");
+  }
+}
+
+latencyButton.addEventListener("click", () => {
+  if (!latencyButton.disabled) void startLatencyTest();
+});
 
 // ===== 螢幕分享 =====
 function releaseScreen(entry) {
@@ -565,6 +736,8 @@ async function endScreenShare(message = "") {
   screen = null;
   screenInfo = message;
   mixer?.clearTabAudio();
+  // 切回的鏡頭已關閉時，觀眾只看到黑畫面，延遲測試無法繼續。
+  if (latency && !latencyCameraReady()) endLatency(latency, "切回鏡頭時攝影機是關閉的，延遲測試已取消。", "cancelled");
   updateControls();
   try {
     await syncVideo();
@@ -703,6 +876,9 @@ musicMonitor.addEventListener("change", () => {
 function releaseMedia() {
   for (const viewerId of [...peers.keys()]) closePeer(viewerId, { rebalance: false });
   waitingViewers.clear();
+  // 延遲測試跟著直播結束（伺服器停播時也會清除）；沒有測試時清掉上一場的說明。
+  if (latency) endLatency(latency, "直播已結束，延遲測試已取消。", "cancelled");
+  else latencyInfo = "";
   // 濾鏡、螢幕分享與混音器跟著直播結束；下次開播從鏡頭原始畫面、麥克風原音開始，
   // 已選的音樂檔與螢幕分享的勾選保留。
   videoRequest += 1;
@@ -867,6 +1043,8 @@ start.addEventListener("click", async () => {
     streamId = result.state.stream_id;
     // 新的一場從空白排行榜開始；之後由 gift:leaderboard 推播更新。
     leaderboard.reset(streamId);
+    // 上一場延遲測試的說明不帶到新的一場。
+    latencyInfo = "";
     status.textContent = fallback
       ? "直播中（鏡頭不支援 720p／30fps，已改用瀏覽器預設）。觀眾可從觀看頁面連線。"
       : "直播中。觀眾可從觀看頁面連線。";
@@ -911,8 +1089,10 @@ function toggleTracks(kind) {
   for (const track of tracks) track.enabled = enabled;
   if (kind === "video") {
     // 分享螢幕時關閉攝影機只隱藏右下角小視窗，螢幕照常送出；濾鏡輸出軌則跟著攝影機開關。
-    if (screen) pipeline?.setOverlay(enabled ? video : null);
+    if (screen) pipeline?.setOverlay(enabled && screenPip.checked ? video : null);
     else if (canvasActive()) outgoingVideo.enabled = enabled;
+    // 標記畫在送出的畫面上，關閉攝影機後觀眾看不到：結束這次測試並換回原本的軌道。
+    if (latency && !latencyCameraReady()) void finishLatency(latency, "測試期間關閉了攝影機，延遲測試已取消。", "cancelled");
   }
   // 麥克風靜音只關原始麥克風，混音軌保持啟用，背景音樂與分頁聲音照常送出。
   updateControls();

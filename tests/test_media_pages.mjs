@@ -14,7 +14,31 @@ const effectsSource = await readFile(new URL("../static/js/studio-effects.js", i
 const effectsUrl = `data:text/javascript;base64,${Buffer.from(effectsSource).toString("base64")}`;
 const speechSource = await readFile(new URL("../static/js/speech.js", import.meta.url), "utf8");
 const speechUrl = `data:text/javascript;base64,${Buffer.from(speechSource).toString("base64")}`;
+const latencySource = await readFile(new URL("../static/js/latency-test.js", import.meta.url), "utf8");
+const latencyUrl = `data:text/javascript;base64,${Buffer.from(latencySource).toString("base64")}`;
 let moduleNumber = 0;
+
+// 觀眾端讀標記用的假 canvas：getImageData 依 currentCode() 產生標記區的像素（上排位元、下排反相；null 為中灰）。
+function makeMarkerCanvas(currentCode) {
+  const context = {
+    reads: [],
+    drawImage(source, ...args) { this.reads.push({ source, args }); },
+    getImageData(x, y, width, height) {
+      const code = currentCode();
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let row = 0; row < height; row += 1) {
+        for (let column = 0; column < width; column += 1) {
+          const bit = code === null ? null : (code >> (3 - Math.floor((column * 4) / width))) & 1;
+          const top = row < height / 2;
+          const value = bit === null ? 128 : (bit ^ (top ? 0 : 1)) * 255;
+          data.set([value, value, value, 255], (row * width + column) * 4);
+        }
+      }
+      return { width, height, data };
+    },
+  };
+  return { width: 0, height: 0, context, getContext: (type) => (type === "2d" ? context : null) };
+}
 
 function makeTrack(kind, label = kind) {
   return {
@@ -197,7 +221,7 @@ async function withPage(page, options, body) {
     "filter-canvas", "filter-bar", "effects-error", "music-file", "music-name", "music-toggle",
     "music-volume", "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note",
     "filter-note", "screen-video", "toggle-screen", "screen-pip", "screen-audio", "screen-note",
-    "superchat-stage", "superchat-empty", "superchat-queue",
+    "superchat-stage", "superchat-empty", "superchat-queue", "latency-test", "latency-test-status",
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
@@ -205,6 +229,7 @@ async function withPage(page, options, body) {
     "gift-bar", "gift-balance", "gift-hint", "gift-error", "streamer-heading", "viewer-count",
     "danmaku-layer", "danmaku-toggle", "screen-badge", ...giftIds,
     "gift-message", "gift-message-count", "daily-claim",
+    "latency-status", "latency-summary", "latency-results", "latency-error",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -242,15 +267,25 @@ async function withPage(page, options, body) {
       return (this.listeners.get("click") || []).map((listener) => listener({ type: "click" }));
     },
   };
-  const createElement = (tag) => ({
-    tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null,
-    dataset: {}, disabled: false, hidden: false, attributes: new Map(), listeners: new Map(), ...nodeMethods,
-  });
+  const markerCanvases = [];
+  const createElement = (tag) => {
+    const element = {
+      tagName: tag.toUpperCase(), className: "", textContent: "", style: {}, children: [], parent: null,
+      dataset: {}, disabled: false, hidden: false, attributes: new Map(), listeners: new Map(), ...nodeMethods,
+    };
+    // 觀眾頁延遲測試讀標記用的小 canvas；沒指定 markerCode 時沒有 2D context（讀不到標記）。
+    if (tag === "canvas" && options.markerCode) {
+      Object.assign(element, makeMarkerCanvas(options.markerCode));
+      markerCanvases.push(element);
+    }
+    return element;
+  };
   // 與 template 相同的初始值：滑桿預設音樂 50%、麥克風 100%；鏡頭小視窗預設勾選；標籤與預覽預設隱藏。
   const initialValues = { "music-volume": "50", "mic-volume": "100" };
   const initiallyChecked = new Set(["screen-pip"]);
   const initiallyHidden = new Set([
     "screen-video", "filter-note", "screen-badge", "filter-canvas", "tts-unlock", "superchat-queue", "daily-claim",
+    "latency-error",
   ]);
   for (const id of elementIds) {
     const classes = new Set();
@@ -385,11 +420,14 @@ async function withPage(page, options, body) {
     // 預設沒有語音合成（Node 本來就沒有）；指定 speech 的測試才提供假的 speechSynthesis。
     install("speechSynthesis", options.speech?.synth);
     install("SpeechSynthesisUtterance", options.speech?.Utterance);
+    // 延遲測試的時間：指定 now 的測試以假的 performance.now() 控制，其餘沿用 Node 內建。
+    if (options.now) install("performance", { now: options.now });
     const pageSource = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
     assert.ok(pageSource.includes('from "./webrtc-common.js";'), "必須使用實際 common module，不能略過 import");
     assert.ok(pageSource.includes('from "./gifts.js";'), "必須使用實際 gifts module，不能略過 import");
     assert.ok(pageSource.includes('from "./danmaku.js";'), "必須使用實際 danmaku module，不能略過 import");
     assert.ok(pageSource.includes('from "./speech.js";'), "必須使用實際 speech module，不能略過 import");
+    assert.ok(pageSource.includes('from "./latency-test.js";'), "必須使用實際 latency-test module，不能略過 import");
     if (page === "broadcast") {
       assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
     }
@@ -397,10 +435,11 @@ async function withPage(page, options, body) {
       .replace('from "./gifts.js";', `from "${giftsUrl}";`)
       .replace('from "./danmaku.js";', `from "${danmakuUrl}";`)
       .replace('from "./speech.js";', `from "${speechUrl}";`)
+      .replace('from "./latency-test.js";', `from "${latencyUrl}";`)
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
-    await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners, audio });
+    await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners, audio, markerCanvases });
   } finally {
     socket.disconnect();
     await settle();
@@ -1584,24 +1623,54 @@ test("濾鏡中關閉攝影機時鏡頭與 canvas 軌一起停用；靜音不影
   });
 });
 
-test("瀏覽器不支援 canvas 濾鏡時維持原始畫面並說明，觀眾不受影響", async () => {
-  for (const canvasOptions of [{ captureStream: false }, { filter: false }]) {
-    const stream = hdStream();
-    await withPage("broadcast", { capture: async () => stream, canvas: canvasOptions }, async (context) => {
-      const { elements, connections, timers } = context;
-      await startWithViewers(context, stream, ["viewer-one"]);
-      filterButton(elements, "grayscale").click();
-      await settle();
-      assert.equal(elements.get("effects-error").textContent, "這個瀏覽器不支援濾鏡，已改用原始畫面。");
-      assert.deepEqual(pressedFilters(elements), ["original"]);
-      assert.equal(videoSender(connections[0]).track, stream.getVideoTracks()[0]);
-      assert.equal(videoSender(connections[0]).replaced.length, 0);
-      assert.equal(elements.get("filter-canvas").hidden, true);
-      assert.equal(frameTimers(timers).length, 0);
-      assert.equal(connections[0].closeCount, 0);
-      assert.doesNotMatch(elements.get("broadcast-quality").textContent, /濾鏡/);
-    });
-  }
+test("瀏覽器不支援 canvas 輸出（captureStream）時維持原始畫面並說明，觀眾不受影響", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, canvas: { captureStream: false } }, async (context) => {
+    const { elements, connections, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    await settle();
+    assert.equal(elements.get("effects-error").textContent, "這個瀏覽器不支援濾鏡，已改用原始畫面。");
+    assert.deepEqual(pressedFilters(elements), ["original"]);
+    assert.equal(videoSender(connections[0]).track, stream.getVideoTracks()[0]);
+    assert.equal(videoSender(connections[0]).replaced.length, 0);
+    assert.equal(elements.get("filter-canvas").hidden, true);
+    assert.equal(frameTimers(timers).length, 0);
+    assert.equal(connections[0].closeCount, 0);
+    assert.doesNotMatch(elements.get("broadcast-quality").textContent, /濾鏡/);
+  });
+});
+
+test("沒有 ctx.filter（iPhone）時濾鏡改用相容模式：照常換成 canvas 軌、不重新連線，連線數據標示相容模式", async () => {
+  const stream = hdStream();
+  await withPage("broadcast", { capture: async () => stream, canvas: { filter: false } }, async (context) => {
+    const { elements, connections, outgoing, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    const offers = countEvents(outgoing, "webrtc:offer");
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    const filtered = canvas.captures[0].track;
+    for (const connection of connections) assert.deepEqual(videoSender(connection).replaced, [filtered]);
+    assert.equal(connections.length, 2, "沒有建立新的 RTCPeerConnection");
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers, "沒有重新送 offer");
+    assert.deepEqual(canvas.context.fills.map((fill) => fill.operation), ["saturation"], "以混合模式做黑白");
+    assert.equal("filter" in canvas.context, false);
+    assert.equal(elements.get("effects-error").textContent, "");
+    assert.deepEqual(pressedFilters(elements), ["grayscale"]);
+    assert.equal(elements.get("broadcast-quality").textContent,
+      "擷取：1280×720・30 fps・回音消除 開・降噪 開；濾鏡 黑白（輸出 1280×720，相容模式）；每位觀眾影像上限 2.50 Mbps");
+    filterButton(elements, "contrast").click();
+    await settle();
+    nextFrame(timers);
+    assert.equal(canvas.context.draws.at(-1).source, elements.get("local-video"), "高對比把同一格鏡頭畫面再疊一次");
+    assert.equal(canvas.captures.length, 1, "濾鏡之間切換沿用同一條軌道");
+    filterButton(elements, "original").click();
+    await settle();
+    for (const connection of connections) assert.equal(videoSender(connection).track, stream.getVideoTracks()[0]);
+    assert.equal(filtered.stopCount, 1);
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+  });
 });
 
 test("有觀眾的 replaceTrack 失敗時全部改回原始畫面，且不中斷任何觀眾", async () => {
@@ -2337,5 +2406,296 @@ test("觀眾頁依 stream:state 顯示「螢幕分享中」標籤，切換時不
     assert.equal(badge.hidden, false);
     socket.disconnect();
     assert.equal(badge.hidden, true, "斷線時隱藏");
+  });
+});
+
+// ===== 延遲測試 =====
+const LATENCY_START = {
+  ok: true, test_id: "test-one", stream_id: "stream-one", samples: 10, interval_ms: 1000, lead_in_ms: 1000, tail_ms: 1000,
+};
+// 延遲測試的時鐘校正是 8 次依序的 ACK，比一般操作多幾輪 microtask。
+async function settleLong() {
+  for (let round = 0; round < 6; round += 1) await settle();
+}
+const markerFills = (canvas) => canvas.context.fills.filter((fill) => fill.style === "#000000" || fill.style === "#ffffff");
+// 主播頁的假伺服器：伺服器時間比主播的 performance.now() 快 5000 ms。
+function latencyHost(clock, { start = (_payload, ack) => ack(null, LATENCY_START), ping } = {}) {
+  return {
+    now: () => clock.now,
+    handlers: {
+      "latency:clock": ping || ((_payload, ack) => ack(null, { ok: true, server_time: clock.now + 5000 })),
+      "latency:start": start,
+    },
+  };
+}
+
+test("延遲測試：直播中才能按；校正時鐘並通知伺服器，原始畫面暫時改送帶標記的 canvas 軌，每個編號送一次時間，約 12 秒後自動換回鏡頭軌", async () => {
+  const stream = hdStream();
+  const clock = { now: 50_000 };
+  await withPage("broadcast", { capture: async () => stream, ...latencyHost(clock) }, async (context) => {
+    const { elements, socket, connections, outgoing, timers } = context;
+    const button = elements.get("latency-test");
+    const status = elements.get("latency-test-status");
+    assert.equal(button.disabled, true, "開播前停用");
+    assert.match(status.textContent, /^開播後可測量「畫面送出到觀眾顯示」/);
+    await startWithViewers(context, stream, ["viewer-one", "viewer-two"]);
+    assert.equal(button.disabled, false);
+    const offers = countEvents(outgoing, "webrtc:offer");
+    const connectCount = socket.connectCount;
+    button.click();
+    await settleLong();
+    assert.equal(countEvents(outgoing, "latency:clock"), 8, "依序校正時鐘 8 次");
+    assert.deepEqual({ ...outgoing.find((item) => item.event === "latency:start").payload },
+      { stream_id: "stream-one", clock_error_ms: 0 });
+    const canvas = elements.get("filter-canvas");
+    const marked = canvas.captures[0].track;
+    for (const connection of connections) {
+      assert.deepEqual(videoSender(connection).replaced, [marked], "每位觀眾換成帶標記的 canvas 軌");
+      assert.equal(audioSender(connection).replaced.length, 0, "聲音不動");
+    }
+    assert.equal(connections.length, 2, "沒有建立新的 RTCPeerConnection");
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+    assert.equal(countEvents(outgoing, "webrtc:offer"), offers, "沒有重新送 offer");
+    assert.equal(socket.connectCount, connectCount, "signaling 沒有重新連線");
+    assert.equal(canvas.context.draws.at(-1).filter, "none", "原始畫面不套濾鏡");
+    assert.deepEqual(markerFills(canvas).map((fill) => fill.style), Array(4).fill(["#000000", "#ffffff"]).flat(), "第一格就畫準備標記（編號 0）");
+    assert.equal(button.disabled, true, "測試中不能重複按");
+    assert.equal(button.textContent, "延遲測試中…");
+    assert.equal(status.textContent, "延遲測試進行中：已送出 0／10 個標記（畫面左上角的黑白方塊）。");
+    assert.equal(countEvents(outgoing, "latency:mark"), 0, "準備標記不送時間");
+    assert.deepEqual(pressedFilters(elements), ["original"], "濾鏡選擇不變");
+
+    for (let seq = 1; seq <= 10; seq += 1) {
+      clock.now = 50_000 + seq * 1000;
+      nextFrame(timers);
+      clock.now += 67;
+      nextFrame(timers);
+    }
+    const marks = outgoing.filter((item) => item.event === "latency:mark").map((item) => ({ ...item.payload }));
+    assert.deepEqual(marks.map((mark) => mark.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "每個編號只送一次");
+    assert.deepEqual(marks[0], { test_id: "test-one", seq: 1, sent_at: 56_000 }, "送出時間換算成伺服器時間");
+    assert.equal(status.textContent, "延遲測試進行中：已送出 10／10 個標記（畫面左上角的黑白方塊）。");
+    assert.equal(countEvents(outgoing, "latency:stop"), 0);
+
+    clock.now = 62_000;
+    nextFrame(timers);
+    await settleLong();
+    assert.deepEqual({ ...outgoing.find((item) => item.event === "latency:stop").payload }, { test_id: "test-one", reason: "done" });
+    const cameraTrack = stream.getVideoTracks()[0];
+    for (const connection of connections) assert.equal(videoSender(connection).track, cameraTrack, "測完換回鏡頭軌");
+    assert.equal(marked.stopCount, 1, "canvas 軌已停止");
+    assert.equal(cameraTrack.stopCount, 0);
+    assert.equal(frameTimers(timers).length, 0, "停止繪製");
+    assert.ok(![...timers.values()].some((timer) => timer.delay === 17_000), "保險計時器已清除");
+    assert.equal(canvas.hidden, true);
+    assert.equal(status.textContent, "延遲測試完成：已送出 10 個標記，結果顯示在各觀眾頁。");
+    assert.equal(button.disabled, false, "可以再測一次");
+    assert.equal(button.textContent, "延遲測試");
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+  });
+});
+
+test("延遲測試中開著濾鏡沿用同一條 canvas 軌且濾鏡照常，測完保留濾鏡；中途關閉攝影機時取消並通知伺服器；停播時取消且不殘留計時器", async () => {
+  const stream = hdStream();
+  const clock = { now: 10_000 };
+  await withPage("broadcast", { capture: async () => stream, ...latencyHost(clock) }, async (context) => {
+    const { elements, connections, outgoing, timers } = context;
+    const button = elements.get("latency-test");
+    const status = elements.get("latency-test-status");
+    await startWithViewers(context, stream, ["viewer-one"]);
+    filterButton(elements, "grayscale").click();
+    await settle();
+    const canvas = elements.get("filter-canvas");
+    const filtered = canvas.captures[0].track;
+    button.click();
+    await settleLong();
+    assert.equal(canvas.captures.length, 1, "沿用濾鏡的 canvas 軌");
+    assert.deepEqual(videoSender(connections[0]).replaced, [filtered], "不再 replaceTrack");
+    const fillsBefore = markerFills(canvas).length;
+    nextFrame(timers);
+    assert.equal(canvas.context.draws.at(-1).filter, "grayscale(1)", "濾鏡照常");
+    assert.equal(markerFills(canvas).length, fillsBefore + 8, "每格都畫標記");
+    clock.now += 12_000;
+    nextFrame(timers);
+    await settleLong();
+    assert.equal(countEvents(outgoing, "latency:stop"), 1);
+    assert.equal(videoSender(connections[0]).track, filtered, "測完仍送濾鏡畫面");
+    assert.equal(filtered.stopCount, 0);
+    assert.deepEqual(pressedFilters(elements), ["grayscale"]);
+    const fillsAfter = canvas.context.fills.length;
+    nextFrame(timers);
+    assert.equal(canvas.context.fills.length, fillsAfter, "測完不再畫標記");
+
+    // 測試中關閉攝影機：觀眾看不到標記，直接取消並通知伺服器。
+    button.click();
+    await settleLong();
+    elements.get("toggle-camera").click();
+    await settleLong();
+    assert.deepEqual({ ...outgoing.filter((item) => item.event === "latency:stop").at(-1).payload },
+      { test_id: "test-one", reason: "cancelled" });
+    assert.equal(status.textContent, "測試期間關閉了攝影機，延遲測試已取消。");
+    assert.equal(button.disabled, true, "攝影機關閉時不能測");
+    assert.equal(videoSender(connections[0]).track, filtered, "濾鏡畫面照舊（黑畫面）");
+    elements.get("toggle-camera").click();
+    await settle();
+    assert.equal(button.disabled, false);
+
+    // 測試中停播：伺服器停播時已清除測試，不另外送 stop；所有計時器（含保險計時器）清除。
+    button.click();
+    await settleLong();
+    const stops = countEvents(outgoing, "latency:stop");
+    elements.get("stop-broadcast").click();
+    await settleLong();
+    assert.equal(countEvents(outgoing, "latency:stop"), stops);
+    assert.equal(timers.size, 0);
+    assert.equal(status.textContent, "直播已結束，延遲測試已取消。");
+    assert.equal(button.disabled, true);
+  });
+});
+
+test("螢幕分享（不開小視窗）時延遲測試改送 canvas：只有螢幕畫面加標記、不畫鏡頭小視窗，關鏡頭不影響；測完換回螢幕軌", async () => {
+  const stream = hdStream();
+  const display = makeDisplayStream();
+  const { display: getDisplayMedia } = displayMedia(display);
+  const clock = { now: 0 };
+  await withPage("broadcast", { capture: async () => stream, display: getDisplayMedia, ...latencyHost(clock) }, async (context) => {
+    const { elements, connections, outgoing, timers } = context;
+    await startWithViewers(context, stream, ["viewer-one"]);
+    elements.get("screen-pip").checked = false;
+    elements.get("screen-pip").fire("change");
+    elements.get("toggle-screen").click();
+    await settle();
+    const [screenTrack] = display.getVideoTracks();
+    assert.equal(videoSender(connections[0]).track, screenTrack);
+    elements.get("latency-test").click();
+    await settleLong();
+    const canvas = elements.get("filter-canvas");
+    const marked = canvas.captures[0].track;
+    assert.equal(videoSender(connections[0]).track, marked, "改送帶標記的 canvas 軌");
+    assert.equal(canvas.context.draws.at(-1).source, elements.get("screen-video"), "畫的是分享的螢幕");
+    assert.equal(canvas.context.overlays.length, 0, "沒勾小視窗就不畫鏡頭");
+    assert.equal(markerFills(canvas).length, 8);
+    elements.get("toggle-camera").click();
+    await settle();
+    nextFrame(timers);
+    assert.equal(canvas.context.overlays.length, 0);
+    assert.equal(countEvents(outgoing, "latency:stop"), 0, "分享螢幕時關鏡頭不影響測試");
+    clock.now = 12_000;
+    nextFrame(timers);
+    await settleLong();
+    assert.equal(videoSender(connections[0]).track, screenTrack, "測完換回螢幕軌");
+    assert.equal(marked.stopCount, 1);
+    assert.equal(screenTrack.stopCount, 0, "螢幕分享持續");
+    assert.equal(lastMedia(outgoing).screen_sharing, true);
+    assert.ok(connections.every((connection) => connection.closeCount === 0));
+  });
+});
+
+test("伺服器拒絕延遲測試（例如限流）或無法校正時鐘時顯示原因，畫面與觀眾不受影響", async () => {
+  const limited = (_payload, ack) => ack(null, {
+    ok: false, code: "RATE_LIMITED", error: "延遲測試太頻繁，請稍候再試（每 60 秒最多 3 次）。",
+  });
+  for (const [options, expected] of [
+    [{ start: limited }, "延遲測試未開始：延遲測試太頻繁，請稍候再試（每 60 秒最多 3 次）。"],
+    [{ ping: limited }, "無法與伺服器校正時鐘，延遲測試未開始；請稍後再試。"],
+  ]) {
+    const stream = hdStream();
+    await withPage("broadcast", { capture: async () => stream, ...latencyHost({ now: 0 }, options) }, async (context) => {
+      const { elements, connections, outgoing } = context;
+      await startWithViewers(context, stream, ["viewer-one"]);
+      elements.get("latency-test").click();
+      await settleLong();
+      assert.equal(elements.get("latency-test-status").textContent, expected);
+      assert.equal(elements.get("filter-canvas").captures.length, 0, "沒有改用 canvas");
+      assert.equal(videoSender(connections[0]).replaced.length, 0);
+      assert.equal(countEvents(outgoing, "latency:stop"), 0, "沒有開始就不用通知結束");
+      assert.equal(elements.get("latency-test").disabled, false, "可以稍後再試");
+    });
+  }
+});
+
+test("觀眾頁收到延遲測試：校正時鐘、逐格偵測標記，顯示每次結果與平均，和估計延遲分開；結束後停止讀畫面，換場時中斷", async () => {
+  const clock = { now: 20_000 };
+  let screenCode = null;
+  const startEvent = (overrides = {}) => ({
+    phase: "start", test_id: "test-one", stream_id: "stream-one", samples: 3,
+    interval_ms: 1000, lead_in_ms: 1000, tail_ms: 1000, host_clock_error_ms: 1.5, ...overrides,
+  });
+  await withPage("watch", {
+    state: liveState(), now: () => clock.now, markerCode: () => screenCode,
+    // 伺服器時間比觀眾的 performance.now() 慢 2000 ms。
+    handlers: { "latency:clock": (_payload, ack) => ack(null, { ok: true, server_time: clock.now - 2000 }) },
+  }, async ({ elements, socket, outgoing, timers, markerCanvases }) => {
+    const video = elements.get("remote-video");
+    const frames = new Map();
+    const cancelled = [];
+    let handle = 0;
+    let presented = 0;
+    video.requestVideoFrameCallback = (callback) => { frames.set(++handle, callback); return handle; };
+    video.cancelVideoFrameCallback = (id) => { cancelled.push(id); frames.delete(id); };
+    // 模擬顯示一格：畫面上的標記為 code，預計顯示時間為 displayTime（觀眾本機時間）。
+    const present = (code, displayTime) => {
+      screenCode = code;
+      const pending = [...frames.values()];
+      frames.clear();
+      presented += 1;
+      for (const callback of pending) {
+        callback(displayTime - 5, { expectedDisplayTime: displayTime, width: 1280, height: 720, presentedFrames: presented });
+      }
+    };
+    const status = elements.get("latency-status");
+    socket.server("latency:test", startEvent({ test_id: "other", stream_id: "stream-two" }));
+    socket.server("latency:test", startEvent({ test_id: "bad", samples: 99 }));
+    socket.server("latency:test", startEvent({ test_id: "bad", host_clock_error_ms: -1 }));
+    assert.equal(frames.size, 0, "別場或格式不正確的測試不理會");
+    socket.server("latency:test", startEvent());
+    await settleLong();
+    assert.equal(countEvents(outgoing, "latency:clock"), 8, "觀眾也校正時鐘");
+    assert.equal(frames.size, 1, "開始逐格偵測");
+    assert.equal(status.textContent, "延遲測試中：已量到 0／3 次…");
+
+    present(0, 20_100);
+    present(0, 20_167);
+    present(1, 21_180);
+    present(1, 21_247);
+    // 送出時間（伺服器時間）19000；觀眾顯示 21180 − 2000 ＝ 19180，延遲 180 ms。
+    socket.server("latency:mark", { test_id: "test-one", stream_id: "stream-one", seq: 1, sent_at: 19_000 });
+    // 標記的送出時間也可能比畫面晚到。
+    present(2, 22_200);
+    present(2, 22_267);
+    socket.server("latency:mark", { test_id: "test-one", stream_id: "stream-one", seq: 2, sent_at: 20_000 });
+    socket.server("latency:mark", { test_id: "test-one", stream_id: "stream-one", seq: 3, sent_at: 21_000 });
+    socket.server("latency:mark", { test_id: "other", stream_id: "stream-one", seq: 3, sent_at: 0 });
+    // 舊編號再次出現不覆蓋已量到的結果。
+    present(1, 22_400);
+    present(1, 22_467);
+    assert.equal(status.textContent, "延遲測試中：已量到 2／3 次…");
+    const [reader] = markerCanvases;
+    assert.equal(reader.context.reads[0].source, video, "從播放中的影片讀標記");
+    assert.deepEqual(reader.context.reads[0].args, [22, 22, 144, 72, 0, 0, 32, 16], "只讀左上角的標記區");
+
+    socket.server("latency:test", { phase: "end", test_id: "test-one", stream_id: "stream-one", reason: "done" });
+    assert.equal(status.textContent, "延遲測試完成：成功 2／3 次。");
+    assert.equal(elements.get("latency-summary").textContent, "平均 190 ms（最小 180、最大 200；成功 2／3 次）");
+    assert.deepEqual(elements.get("latency-results").children.map((item) => item.textContent),
+      ["#1　180 ms", "#2　200 ms", "#3　未偵測到標記"]);
+    assert.equal(elements.get("latency-error").hidden, false);
+    assert.equal(elements.get("latency-error").textContent,
+      "時鐘校正誤差上限 ±2 ms（主播 ±2、本機 ±0）；每個樣本另有 0～1 格的影格時間差。");
+    assert.equal(elements.get("stat-latency").textContent, "—", "估計延遲另外顯示，不受影響");
+    assert.equal(cancelled.length, 1, "結束時停止偵測");
+    assert.equal(frames.size, 0);
+    assert.ok(![...timers.values()].some((timer) => timer.delay === 10_000), "本機結束計時器已清除");
+    const reads = reader.context.reads.length;
+    present(3, 23_000);
+    assert.equal(reader.context.reads.length, reads, "測試結束後不再讀畫面");
+
+    // 下一次測試進行中換場：中斷並停止偵測，已量到的次數保留在說明中。
+    socket.server("latency:test", startEvent({ test_id: "test-two" }));
+    await settleLong();
+    assert.equal(frames.size, 1);
+    socket.server("stream:state", waitingState);
+    assert.equal(status.textContent, "直播已結束或重新開播，延遲測試中斷（已量到 0／3 次）。");
+    assert.equal(frames.size, 0);
   });
 });

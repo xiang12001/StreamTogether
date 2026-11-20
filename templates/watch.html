@@ -117,17 +117,27 @@
             </section>
           </div>
 
+          {# 實測延遲與下方的估計延遲分開：只有主播按「延遲測試」時才量，結果由 watch.js 以 textContent 顯示。 #}
+          <section id="latency-card" class="latency-card card" aria-labelledby="latency-heading">
+            <h3 id="latency-heading" class="card-title">實測延遲：畫面送出到觀眾顯示<span class="muted">主播按「延遲測試」時量測</span></h3>
+            <p id="latency-status" class="media-status" role="status">主播尚未進行延遲測試。</p>
+            <p id="latency-summary" class="latency-summary">—</p>
+            <ol id="latency-results" class="latency-results" aria-label="每次量測結果"></ol>
+            <p id="latency-error" class="stats-note" hidden></p>
+            <p class="stats-note">從主播的畫面送進編碼器，到這個分頁實際顯示為止：含編碼、網路、緩衝、解碼與顯示，<strong>不含鏡頭感光</strong>到瀏覽器取得畫面的時間，所以仍比碼表同框量到的短。測試約 13 秒，期間畫面左上角會出現黑白方塊；請讓這個分頁保持在前景並正在播放。</p>
+          </section>
+
           <details id="watch-stats" class="media-stats card" open>
             <summary>連線數據<span class="muted">每秒更新</span></summary>
             <dl class="stats-grid">
-              <div><dt>估計延遲</dt><dd id="stat-latency">—</dd></div>
+              <div><dt>估計延遲（RTT/2＋緩衝）</dt><dd id="stat-latency">—</dd></div>
               <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>
               <div><dt>影格率</dt><dd id="stat-fps">—</dd></div>
               <div><dt>接收位元率</dt><dd id="stat-bitrate">—</dd></div>
               <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
             </dl>
             <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
-            <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示；完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
+            <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，每秒推算，不含主播端擷取／編碼及觀眾端解碼／顯示；實際量到的延遲見上方「實測延遲」，完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
           </details>
 
           <p class="media-note playback-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>

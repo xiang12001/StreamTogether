@@ -14,6 +14,7 @@ from chat import ChatRateLimiter, register_chat_handlers
 from database import create_store
 from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
+from latency import register_latency_handlers
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
 
 
@@ -68,6 +69,7 @@ def create_app(test_config=None):
     register_gift_handlers(socketio)
     with app.app_context():
         register_interaction_handlers(socketio)
+        register_latency_handlers(socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。

@@ -74,6 +74,11 @@
               <button id="toggle-camera" class="secondary-button" type="button" disabled>關閉攝影機</button>
               <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
             </div>
+            {# 延遲測試放在預覽正下方：手機不用捲動就按得到，測試期間預覽也留在畫面內。文字由 broadcast.js 設定。 #}
+            <div class="latency-test-row">
+              <button id="latency-test" class="secondary-button latency-test-button" type="button" aria-describedby="latency-test-status" disabled>延遲測試</button>
+              <p id="latency-test-status" class="stats-note latency-test-status" aria-live="polite">開播後可測量「畫面送出到觀眾顯示」的實際延遲；約 13 秒，結果顯示在各觀眾頁。</p>
+            </div>
             <p id="broadcast-error" class="media-error" role="alert"></p>
           </section>
 

@@ -74,6 +74,8 @@ class LiveRoom:
     pairs: dict = field(default_factory=dict)
     # 每位觀眾最近幾次已轉發表情的時間；斷線時移除。
     reaction_times: dict = field(default_factory=dict)
+    # 進行中的延遲測試（latency.py）；只屬於這一場，停播時清除。不放進 state()，避免觀眾頁誤判換場。
+    latency_test: dict | None = None
     # 測試可替換成假時鐘；monotonic 不受系統校時影響。
     clock: object = time.monotonic
     lock: RLock = field(default_factory=RLock)
@@ -227,6 +229,8 @@ def register_webrtc_handlers(socketio):
         live_room.camera_enabled = False
         live_room.mic_enabled = False
         live_room.screen_sharing = False
+        # 延遲測試跟著這一場結束；觀眾頁收到停播的 stream:state 會自行中斷測試。
+        live_room.latency_test = None
         live_room.pairs.clear()
         # 觀眾註冊保留；下次開播自動重新配對。
         emit_state(live_room)
@@ -425,10 +429,11 @@ def register_webrtc_handlers(socketio):
                 live_room.viewers.discard(request.sid)
                 remove_pair(live_room, request.sid)
                 emit_viewer_count(live_room)
-        # 互動模組的每連線限流紀錄在斷線時一併清除；不在房間鎖內呼叫。
-        closed = current_app.extensions.get("interaction_connection_closed")
-        if closed is not None:
-            closed(request.sid)
+        # 互動與延遲測試模組的每連線限流紀錄在斷線時一併清除；不在房間鎖內呼叫。
+        for name in ("interaction_connection_closed", "latency_connection_closed"):
+            closed = current_app.extensions.get(name)
+            if closed is not None:
+                closed(request.sid)
 
     def revoke_broadcast(token_hash):
         live_room = room()
