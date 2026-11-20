@@ -12,6 +12,8 @@ L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資
 
 每日免費領點與斗內留言（`feature/points-superchat`）合併後的正式升級與回復步驟見本文第 15 節，撰寫時同樣**沒有對正式環境做任何操作**。第 14 節也尚未在正式環境執行，兩者可在同一個維護時段依序完成。
 
+主播聊天室管理與即時投票的正式升級步驟見本文第 16 節，撰寫時同樣**沒有對正式環境做任何操作**。順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。第 14、15 節尚未執行時，第 16 節的工具會把它們的結構一併列出，同一個維護時段照第 16 節做一次即可。
+
 ## 0. 原始準備階段的範圍與執行界線
 
 原始 Step 05 準備階段只準備檔案、資料保護流程及本機檢查，當時**沒有實際部署**。第 3 節之後的 SSH、Ubuntu、MySQL、Caddy、systemd、DNS 與 NSG 操作，是 VM 資訊及部署範圍另經確認後才執行的作業手冊，不是準備階段已執行的紀錄。後續實際進度以本文頂端為準。不要整份貼入終端機執行。
@@ -686,3 +688,101 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
   - 回復用的 `DROP CHECK`／`DROP COLUMN` 與 `DROP TABLE`
 
   正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，設定 `STREAMTOGETHER_TEST_MYSQL=1` 執行整合測試（含 `tests/test_points_superchat.py` 的選用 MySQL 測試），並演練一次升級與回復。
+
+## 16. 主播聊天室管理與即時投票升級與回復（尚未執行）
+
+本節是主播刪留言與即時投票（功能說明見根目錄 `HOST-INTERACTIONS.md`）上線時要用的正式升級步驟。**撰寫時沒有連線 Azure、沒有啟動 VM、沒有連線正式 MySQL，也沒有對任何資料庫執行遷移。**實際執行前，須由葉典其確認 VM 狀態、維護時段與授權範圍；不得在沒有新授權時自行啟動 L12。
+
+### 16.0 順序不能調換
+
+1. 先備份
+2. 跑 `migrate_interactions --check`，核對會變更的資料表清單
+3. 確認後跑 `--apply --confirm-tables`
+4. 最後才啟動新版網站
+
+**新版網站一啟動，就會以 `initialize()` 自己補齊所有缺少的資料表、欄位與索引，不列清單、也不經確認。**所以第 16.1 節第 6 步完成前，不要以任何方式啟動新版：不執行 `systemctl start`／`restart`，也不做測試性啟動或 `python app.py`。否則等於跳過核對，默默套用全部結構。
+
+結構只新增、不修改既有資料：
+
+| 項目 | 內容 |
+| --- | --- |
+| 互動功能的表 | `message_moderations`、`polls`、`poll_options`、`poll_votes`（用途見 `HOST-INTERACTIONS.md`）。遷移不寫入任何資料列 |
+| 可能一併套用的表 | 正式 MySQL 若還沒做 §14、§15，`initialize()` 也會建立 `gift_transactions`、`daily_point_claims` 並新增 `users.points`；缺少舊版唯一索引時也會補上。工具會把這些全部列在清單裡 |
+| 權限 | §7 的 app 帳號已有 CREATE、ALTER、INDEX、REFERENCES，足夠執行；不需要 DROP |
+
+§14、§15 的 `--apply` 會直接執行完整的 `initialize()`，不列清單。三者要在同一個維護時段完成時，只用本節的 `migrate_interactions` 列出並確認一次，不另外執行 §14、§15 的 `--apply`；它們的唯讀檢查仍用來核對結果（見第 7 步）。
+
+### 16.1 升級
+
+1. 前置條件：VM 已由負責組員依授權啟動，且在約定的維護時段內。先告知組員停播，再停止網站，確認已是 `inactive`：
+
+   ```bash
+   sudo systemctl stop streamtogether
+   systemctl is-active streamtogether
+   ```
+
+2. **備份。**依 §11 建立 MySQL 私有備份（`mysqldump --single-transaction`），並依 §12 備份目前原始碼。記下兩個備份檔名。MySQL 的 DDL 會隱式 commit，無法回滾，這一步必須在第 5 步前完成。
+3. 依 §12 用 `package_release --production` 產生新 ZIP，先解到另一個目錄比較，再按允許清單更新 `/opt/streamtogether`。**只更新檔案，不要啟動網站。**
+4. **唯讀檢查**，核對會變更的資料表清單：
+
+   ```bash
+   cd /opt/streamtogether
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_interactions --env-file /etc/streamtogether/streamtogether.env --check
+   ```
+
+   逐項核對輸出：
+   - `status` 應為 `migration_needed`。既有表結構不相容或缺少帳號／聊天表時，工具會直接拒絕，不要繼續。
+   - `tables_to_change` 是 `--apply` 會變更的每一張表，`changes` 是每張表的變更內容（`create_table`、`add_column:欄位`、`add_unique_index:欄位`）。
+     - 正式 MySQL 若停在 Step 05（§14、§15 都還沒做），依 MySQL 替身測試，預期是 `daily_point_claims,gift_transactions,message_moderations,poll_options,poll_votes,polls,users`。其中 `users` 是 `add_column:points`，其餘都是 `create_table`。
+     - 實際以輸出為準；出現預期外的表或變更就停止，不要 `--apply`，先請組員確認。
+   - `other_tables_to_change` 不是空的，代表會一併套用禮物／領點結構或舊版索引。
+   - 記下 `counts`（各既有表筆數，只計數、不讀內容）。
+
+5. **確認後套用。**`--confirm-tables` 填第 4 步核對過的 `tables_to_change`，以逗號連接，順序不拘：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_interactions --env-file /etc/streamtogether/streamtogether.env --apply --confirm-tables <第 4 步的 tables_to_change>
+   ```
+
+   - 清單和這次實際會變更的表不同時，工具輸出 `"mode": "refused"` 與完整清單、回傳 1，資料庫不變。重新做第 4 步核對後再執行；不要照抄沒核對過的清單。
+   - 成功時 `mode` 為 `apply`，預期結果：
+     - `after.status` 為 `ready`，`after.tables_to_change` 為空
+     - `after.counts` 中，既有表的筆數與 `before.counts` 相同；新建的表為 0
+
+     工具會自行比對，不一致時回傳失敗。若失敗，**不要啟動網站**，保留備份並人工確認。
+
+6. 再做一次唯讀檢查，`status` 應為 `ready`、`tables_to_change` 為空：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_interactions --env-file /etc/streamtogether/streamtogether.env --check
+   ```
+
+7. 執行其他既有的唯讀檢查：
+
+   ```bash
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_points_superchat --env-file /etc/streamtogether/streamtogether.env
+   sudo -u streamtogether .venv/bin/python -m deploy.migrate_gifts --env-file /etc/streamtogether/streamtogether.env
+   sudo -u streamtogether .venv/bin/python -m deploy.init_mysql --env-file /etc/streamtogether/streamtogether.env --check
+   ```
+
+   這次若一併建立了 `daily_point_claims`，也依 §15.1 第 7 步確認 VM 時鐘已同步。
+8. **最後才啟動新版網站：**
+
+   ```bash
+   sudo systemctl start streamtogether
+   curl --fail http://127.0.0.1:5000/health
+   sudo journalctl -u streamtogether -n 50 --no-pager
+   ```
+
+   接著依 `HOST-INTERACTIONS.md`「Windows 人工驗收」的項目，在 HTTPS 網址上驗收刪留言與投票；若一併升級了禮物／領點，也依 §14.1 第 7 步、§15.1 第 8 步驗收。`/health` 不能代替這些驗收。
+
+### 16.2 回復
+
+**只回復程式。**舊版程式不讀寫四張互動表，新增的表與欄位保留即可相容。依 §12 換回上一份 release 並重啟。換回舊版後，主播刪除過的留言會重新顯示原文，因為舊版不讀 `message_moderations`；資料仍保留，再升級後會恢復隱藏。
+
+目前沒有刪除互動表的回復工具。不要手動 DROP 表，也不要用舊 dump 覆蓋新資料。若這次一併套用了禮物／領點結構，而組員明確決定刪除那些資料，才依 §15.2、§14.2 處理。
+
+### 16.3 本次驗證範圍
+
+- 自動測試只在 Windows 用暫存 SQLite 和 MySQL 替身執行。替身只接受 `SELECT`，用來確認檢查模式不執行 DDL、確認清單不符時不改資料庫。沒有對 L12、正式 MySQL 或本機 `instance/` 的資料庫執行升級。
+- MySQL 的變更清單只用替身驗證過；在真實 MySQL 8 引擎上，`information_schema` 查詢與 `initialize()` 的 DDL 尚未實測。正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，以 Step 05 的結構演練一次 check → apply → check。

@@ -36,8 +36,9 @@ export function createInteractions(doc, socket, {
   const element = (id) => doc.getElementById(id);
   const panel = element("poll-panel");
   if (!panel) return null;
-  // 只有主播後台有聊天室管理區；觀眾頁不查詢刪留言權限。
-  const managesChat = !!element("host-chat");
+  // 只有主播後台有聊天室管理區：觀眾頁不查詢刪留言權限，也不顯示發起／結束投票。
+  // 主播在同一瀏覽器開觀眾頁時共用登入，伺服器仍會回 can_manage，這裡只看結果。
+  const hostPage = !!element("host-chat");
   const error = element("interaction-error");
   const status = element("poll-status");
   const createForm = element("poll-create");
@@ -79,26 +80,37 @@ export function createInteractions(doc, socket, {
     return poll ? { ...poll, voted_option: poll.voted_option ?? null } : null;
   }
 
+  // 只有屬於目前直播場次、尚未結束的題目才算進行中。停播時伺服器若沒能結束舊題目（資料庫暫時錯誤），
+  // 這裡仍顯示為已結束，不會停在「投票進行中」；伺服器會在背景重試結束它。
+  function pollActive() {
+    return !!snapshot && snapshot.closed_at === null && state.stream_id !== null
+      && snapshot.stream_id === state.stream_id;
+  }
+
   // 與伺服器 poll:sync 的 can_vote 規則相同；收到新題的公開廣播時，不必回頭查詢就能判斷。
   function canVote() {
-    return !!snapshot && snapshot.closed_at === null && state.logged_in && !state.is_host_account
-      && !state.can_manage && state.stream_id !== null && snapshot.stream_id === state.stream_id
+    return pollActive() && state.logged_in && !state.is_host_account && !state.can_manage
       && snapshot.voted_option === null;
   }
 
   function render() {
-    const active = !!snapshot && snapshot.closed_at === null;
+    const active = pollActive();
     const votable = canVote();
+    // 主播帳號在觀眾頁（或其他瀏覽器）只能看結果，管理請到主播後台。
+    const hostViewer = state.is_host_account && !state.can_manage;
     element("poll-result").hidden = !snapshot;
     createForm.hidden = !state.can_manage || active;
     closeButton.hidden = !state.can_manage || !active;
     closeButton.disabled = busy || !socket.connected;
     element("poll-start").disabled = busy || !socket.connected;
     if (!socket.connected) status.textContent = "投票連線中斷，正在等待恢復…";
-    else if (!snapshot) status.textContent = state.can_manage ? "你可以發起本場直播的第一個投票。" : "目前沒有投票，等待主播發起。";
-    else if (!active) status.textContent = "投票已結束，以下為最後結果。";
+    else if (!snapshot) {
+      status.textContent = state.can_manage ? "你可以發起本場直播的第一個投票。"
+        : hostViewer ? "目前沒有投票；請在主播後台發起投票。" : "目前沒有投票，等待主播發起。";
+    } else if (!active) status.textContent = "投票已結束，以下為最後結果。";
     else if (snapshot.voted_option !== null) status.textContent = "你已投票，結果會即時更新。";
     else if (state.can_manage) status.textContent = "投票進行中，你可以隨時結束投票。";
+    else if (hostViewer) status.textContent = "投票進行中；主播帳號在這裡只看結果，請在主播後台管理投票。";
     else if (!state.logged_in) status.textContent = "投票進行中，請先登入再投票。";
     else status.textContent = "投票進行中，每個帳號一票，請選擇一個選項。";
     if (!snapshot) return;
@@ -173,7 +185,7 @@ export function createInteractions(doc, socket, {
       const result = await call("poll:sync");
       if (version !== pollSyncVersion || sid !== socket.id || !socket.connected) return;
       state = {
-        can_manage: result.can_manage === true, logged_in: result.logged_in === true,
+        can_manage: hostPage && result.can_manage === true, logged_in: result.logged_in === true,
         is_host_account: result.is_host_account === true,
         stream_id: typeof result.stream_id === "string" ? result.stream_id : null,
       };
@@ -192,7 +204,7 @@ export function createInteractions(doc, socket, {
   }
 
   async function syncModeration() {
-    if (!managesChat) return;
+    if (!hostPage) return;
     const version = ++moderationSyncVersion;
     const sid = socket.id;
     try {

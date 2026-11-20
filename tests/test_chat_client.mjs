@@ -278,6 +278,32 @@ test("只有主播管理頁收到有效權限才顯示刪除按鈕，停播立�
   assert.equal(elements.get("messages").children[0].children.length, 2);
 });
 
+test("/chat 單獨斷線再連上後，依原本的主播權限恢復刪除按鈕", () => {
+  const { socket, elements, documentEvents } = withChat({ host: true });
+  const rows = () => elements.get("messages").children;
+  socket.server("chat:history", { messages: [message(1, "viewer")] });
+  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 0 } });
+  assert.equal(rows()[0].children[2].textContent, "刪除留言");
+  // 只有 /chat 斷線；投票／管理連線（/webrtc）沒有斷，不會再送一次 host:permissions。
+  socket.connected = false;
+  socket.server("disconnect", "transport close");
+  assert.equal(rows()[0].children.length, 2, "聊天室斷線期間不顯示刪除按鈕");
+  socket.connected = true;
+  socket.server("connect");
+  socket.server("chat:history", { messages: [message(1, "viewer"), message(2, "after reconnect")] });
+  assert.equal(rows()[0].children[2]?.textContent, "刪除留言");
+  assert.equal(rows()[1].children[2]?.textContent, "刪除留言");
+  // 權限撤銷（停播、管理連線中斷）仍立即移除按鈕，重新連上也不會恢復。
+  documentEvents.get("host:permissions")({ detail: { allowed: false } });
+  assert.ok(rows().every((row) => row.children.length === 2));
+  socket.connected = false;
+  socket.server("disconnect", "transport close");
+  socket.connected = true;
+  socket.server("connect");
+  socket.server("chat:history", { messages: [message(1, "viewer")] });
+  assert.ok(rows().every((row) => row.children.length === 2));
+});
+
 test("刪除按鈕只出現在本場留言（id 大於起點）；不知道起點時一律不顯示", () => {
   const { socket, elements, documentEvents } = withChat({ host: true });
   socket.server("chat:history", {
