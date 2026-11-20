@@ -1,6 +1,8 @@
 """即時聊天室：訪客唯讀、登入帳號才能發言；保存工作交由 SQLite／MySQL 共用資料層。"""
 
 from collections import deque
+import hashlib
+import hmac
 from threading import RLock
 import time
 
@@ -19,6 +21,65 @@ MAX_CONTENT_LENGTH = 200
 CHAT_RATE_LIMIT = 3
 CHAT_RATE_WINDOW_SECONDS = 5.0
 RATE_LIMITED_MESSAGE = "發言太快，請稍後再試"
+# 名字顏色：依帳號 id 固定算出，不存資料庫。每個顏色在聊天區底色（--bg、--surface、--surface-2）、
+# 禮物通知行與禮物特效的深色底上，對比都至少 5:1（測試會檢查）。沒有帳號的舊匿名訊息不給顏色，前端顯示灰色。
+NAME_COLORS = (
+    "#ff7a7a", "#ff9f43", "#ffd166", "#b8e05c", "#4ade80", "#2dd4bf",
+    "#38bdf8", "#7cb4ff", "#a78bfa", "#d68cff", "#f472b6", "#fdba74",
+)
+AUTHOR_KEY_LENGTH = 16
+
+
+def name_color(user_id):
+    """同一帳號在任何環境都是同一個顏色（不依賴 SECRET_KEY）；不是帳號（None）時回傳 None。"""
+    if type(user_id) is not int:
+        return None
+    digest = hashlib.sha256(f"streamtogether-name-color:{user_id}".encode()).digest()
+    return NAME_COLORS[int.from_bytes(digest[:4], "big") % len(NAME_COLORS)]
+
+
+def author_key(user_id):
+    """徽章比對用的帳號代號：以 SECRET_KEY 做 HMAC，同一帳號固定相同，但看不出帳號 id 或帳號數。
+
+    瀏覽器只拿它和 chat:host 的主播代號比對；主播沒發言時，觀眾無法從代號得知主播是哪個帳號。
+    """
+    if type(user_id) is not int:
+        return None
+    secret = current_app.config["SECRET_KEY"].encode()
+    digest = hmac.new(secret, f"chat-author:{user_id}".encode(), hashlib.sha256).hexdigest()
+    return digest[:AUTHOR_KEY_LENGTH]
+
+
+def author_fields(user_id):
+    return {"author": author_key(user_id), "color": name_color(user_id)}
+
+
+def public_message(message):
+    """資料庫的訊息列轉成廣播格式：拿掉帳號 id，改附徽章代號與名字顏色（舊匿名訊息兩者都是 None）。"""
+    public = {key: value for key, value in message.items() if key != "user_id"}
+    public.update(author_fields(message.get("user_id")))
+    return public
+
+
+def live_host_key(live_room):
+    """呼叫端須持有 room.lock：目前開播主播的帳號代號；沒有直播時為 None。"""
+    if live_room.broadcaster_id is None:
+        return None
+    return author_key(live_room.broadcaster_user_id)
+
+
+def sync_chat_host(live_room):
+    """由 webrtc.emit_state 在 room.lock 內呼叫；主播帳號改變（開播、停播、換人）時通知聊天室重畫徽章。
+
+    同一位主播更新鏡頭／麥克風狀態不會重送。與 connect 送出的 chat:history 都在 room.lock 內送出，
+    順序固定，新連線不會先收到新主播、再被較舊的歷史紀錄蓋回去。
+    """
+    host = live_host_key(live_room)
+    extensions = current_app.extensions
+    if extensions.get("chat_host") == host:
+        return
+    extensions["chat_host"] = host
+    extensions["socketio"].emit("chat:host", {"host": host}, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
 
 
 def clean_text(value, max_length, *, label="訊息", allow_empty=False):
@@ -99,8 +160,11 @@ def register_chat_handlers(socketio):
                     connections[request.sid] = session_token_hash()
                 # 訪客也加入房間以接收即時訊息。先加入廣播再讀取歷史；前端依資料庫 id 去重，避免連線時漏訊息。
                 join_room(CHAT_ROOM)
-                messages = current_app.extensions["chat_store"].recent_messages()
-                emit("chat:history", {"messages": messages})
+                messages = [public_message(item) for item in current_app.extensions["chat_store"].recent_messages()]
+                # 資料庫讀取在 room.lock 外；只在鎖內讀主播代號並送出，與 sync_chat_host 的 chat:host 依序送達。
+                live_room = current_app.extensions["webrtc_room"]
+                with live_room.lock:
+                    emit("chat:history", {"messages": messages, "host": live_host_key(live_room)})
         except StorageError:
             with lock:
                 connections.pop(request.sid, None)
@@ -129,10 +193,11 @@ def register_chat_handlers(socketio):
             if stamp is None:
                 return {"ok": False, "code": "RATE_LIMITED", "error": RATE_LIMITED_MESSAGE}
             # SQL 同時檢查登入有效期並取得真正帳號，避免檢查與寫入間的登出競爭。
-            message = current_app.extensions["chat_store"].save_message(session_token_hash(), content)
-            if message is None:
+            saved = current_app.extensions["chat_store"].save_message(session_token_hash(), content)
+            if saved is None:
                 limiter.release(user_id, stamp)
                 return {"ok": False, "code": "AUTH_REQUIRED", "error": "請重新登入後聊天。"}
+            message = public_message(saved)
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         except StorageError:

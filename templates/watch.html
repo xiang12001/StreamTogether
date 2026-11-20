@@ -15,14 +15,16 @@
   </head>
   <body>
     {% include '_account_nav.html' %}
-    {# 桌面：影片與下方資訊在左、聊天室在右；手機：影片 → 聊天室 → 資訊上下排列。 #}
-    <main class="live-page watch-page">
+    {# 桌面：影片與下方資訊在左、聊天室在右；手機：影片 → 聊天室 → 資訊上下排列。
+       劇場模式由 theater.js 在這裡加上 theater-mode：隱藏頂部導覽、影片放大、聊天室貼在旁邊（手機改成影片在上、聊天室在下）。 #}
+    <main id="watch-page" class="live-page watch-page">
       <div class="watch-layout">
         <section class="watch-player" aria-labelledby="watch-heading">
           <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
           <div class="video-stage">
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
-            {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。 #}
+            {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。
+               禮物特效只是這一頁的 DOM 圖層，不在影片串流裡；一次播一則，由 gifts.js 的 GiftAlerts 排隊。 #}
             <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
@@ -39,6 +41,10 @@
               <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
               {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
               <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+              {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
+              <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
+              {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
+              <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
             </div>
           </div>
           {% include '_chat_panel.html' %}

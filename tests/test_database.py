@@ -99,7 +99,9 @@ class SQLiteDatabaseTests(unittest.TestCase):
         user, token = self.login()
         content = '<img src=x onerror="alert(1)">; DROP TABLE users; --😀'
         message = self.store.save_message(token, content)
-        self.assertEqual(set(message), {"id", "nickname", "content", "created_at"})
+        # user_id 只給伺服器算名字顏色與徽章；廣播前由 chat.public_message 拿掉。
+        self.assertEqual(set(message), {"id", "user_id", "nickname", "content", "created_at"})
+        self.assertEqual(message["user_id"], user["id"])
         self.assertEqual(message["nickname"], user["username"])
         self.assertEqual(message["content"], content)
         self.assertEqual(self.store.recent_messages(), [message])

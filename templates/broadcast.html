@@ -37,6 +37,8 @@
                 <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關本機預覽上的彈幕">彈幕：開</button>
                 {# 斗內語音只在這台電腦播放；偏好與觀眾頁分開記住。 #}
                 <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+                {# 只關預覽上的禮物動畫；右側大卡片、語音與排行榜照常。偏好與觀眾頁分開記住。 #}
+                <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關本機預覽上的禮物特效">禮物特效：開</button>
               </div>
             </div>
             <div class="video-stage">
@@ -53,6 +55,7 @@
                 </svg>
                 <p>按「開始直播」開啟鏡頭</p>
               </div>
+              {# 彈幕、表情與禮物特效都是疊在預覽上的 DOM 圖層；上面的 canvas 只畫鏡頭／螢幕，這些不會送給觀眾。 #}
               <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
               <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
               <div id="gift-layer" class="gift-layer" aria-live="polite"></div>

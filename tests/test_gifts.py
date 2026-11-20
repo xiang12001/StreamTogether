@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 from app import create_app, socketio
+from chat import author_fields
 from database import (
     LEADERBOARD_LIMIT, MYSQL_ADD_POINTS, SQLITE_ADD_POINTS, STARTING_POINTS,
     GiftError, MySQLStore, SQLiteStore, StorageError, create_store,
@@ -387,9 +388,14 @@ class GiftSocketTests(unittest.TestCase):
                 "stream_id": state["stream_id"], "version": show["id"],
                 "entries": [{"rank": 1, "username": "觀眾甲", "total": 200}],
             }])
+        # 送禮者的徽章代號與名字顏色和聊天訊息相同（依帳號算出、不存資料庫），不帶帳號 id。
+        sender_id = self.query("SELECT id FROM users WHERE username = '觀眾甲'")[0][0]
+        with self.app.app_context():
+            identity = author_fields(sender_id)
+        self.assertEqual(show["color"], identity["color"])
         self.assertEqual(self.received(chat, "chat:gift", CHAT), [{
             "id": show["id"], "nickname": "觀眾甲", "gift_code": "rocket", "gift_name": "火箭",
-            "emoji": "🚀", "price": 200, "message": None, "created_at": show["created_at"],
+            "emoji": "🚀", "price": 200, "message": None, "created_at": show["created_at"], **identity,
         }])
         host_id = self.query("SELECT id FROM users WHERE username = '主播甲'")[0][0]
         self.assertEqual(self.query(

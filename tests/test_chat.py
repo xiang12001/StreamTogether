@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from app import create_app, socketio
-from chat import CHAT_RATE_LIMIT, CHAT_RATE_WINDOW_SECONDS, RATE_LIMITED_MESSAGE
+from chat import CHAT_RATE_LIMIT, CHAT_RATE_WINDOW_SECONDS, RATE_LIMITED_MESSAGE, public_message
 from database import StorageError
 from tests.helpers import login_user
 
@@ -74,6 +74,11 @@ class ChatTests(unittest.TestCase):
     def send(self, client, nickname="小林", content="你好"):
         return client.emit("chat:send", {"nickname": nickname, "content": content}, namespace="/chat", callback=True)
 
+    def stored(self):
+        """資料庫裡的訊息轉成廣播格式（拿掉 user_id、附上徽章代號與名字顏色），用來和收到的訊息比對。"""
+        with self.app.app_context():
+            return [public_message(item) for item in self.app.extensions["chat_store"].recent_messages()]
+
     def test_chat_page_and_local_assets_are_available(self):
         client = login_user(self.app, username="小林")
         page = client.get("/chat")
@@ -101,7 +106,7 @@ class ChatTests(unittest.TestCase):
         self.assertIsNotNone(datetime.fromisoformat(message["created_at"]).tzinfo)
         for client in (first, second):
             self.assertEqual(client.get_received("/chat"), [{"name": "chat:message", "args": [message], "namespace": "/chat"}])
-        self.assertEqual(self.app.extensions["chat_store"].recent_messages(), [message])
+        self.assertEqual(self.stored(), [message])
 
     def test_invalid_payloads_are_not_saved_or_broadcast(self):
         sender, observer = self.connect(), self.connect()
@@ -220,7 +225,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(result["code"], "AUTH_REQUIRED")
         self.assertEqual(member.get_received("/chat"), [])
         self.assertEqual(guest.get_received("/chat"), [])
-        self.assertEqual(self.app.extensions["chat_store"].recent_messages(), [earlier, live])
+        self.assertEqual(self.stored(), [earlier, live])
 
     def test_guest_history_storage_failure_rejects_connection(self):
         with patch.object(self.app.extensions["chat_store"], "recent_messages", side_effect=StorageError("test")):
@@ -276,7 +281,7 @@ class ChatTests(unittest.TestCase):
                     self.assertEqual(result["code"], "RATE_LIMITED")
                     self.assertEqual(result["error"], RATE_LIMITED_MESSAGE)
         # 被擋下的訊息不存檔、不廣播，也不產生彈幕。
-        self.assertEqual(self.app.extensions["chat_store"].recent_messages(), accepted)
+        self.assertEqual(self.stored(), accepted)
         broadcast = [event["args"][0] for event in observer.get_received("/chat") if event["name"] == "chat:message"]
         self.assertEqual(broadcast, accepted)
         self.assertEqual([item["id"] for item in self.danmaku(viewer)], [message["id"] for message in accepted])

@@ -8,7 +8,7 @@ const source = await readFile(new URL("../static/js/chat.js", import.meta.url), 
 
 function element() {
   const node = {
-    value: "", textContent: "", hidden: false, disabled: false, dataset: {},
+    value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: {},
     scrollHeight: 100, scrollTop: 0, clientHeight: 100, children: [], listeners: new Map(),
     classes: new Set(),
     addEventListener(name, handler) { this.listeners.set(name, handler); },
@@ -316,4 +316,93 @@ test("刪除按鈕只出現在本場留言（id 大於起點）；不知道起�
   assert.equal(rows()[0].children.length, 2, "上一場的留言沒有刪除按鈕");
   assert.equal(rows()[1].children[2].textContent, "刪除留言");
   assert.equal(rows()[2].children.length, 2, "自己的留言沒有刪除按鈕");
+});
+
+// ===== 名字顏色與主播徽章 =====
+const HOST_KEY = "a".repeat(16);
+const VIEWER_KEY = "b".repeat(16);
+const withIdentity = (row, author, color) => ({ ...row, author, color });
+// 每列的 meta：[徽章?, 名字, 時間]。
+const meta = (row) => row.children[0].children;
+const nameOf = (row) => meta(row).find((part) => part.className?.startsWith("message-nickname"));
+const badgeOf = (row) => meta(row).find((part) => part.className?.includes("chat-badge"));
+
+test("帳號名字使用伺服器算出的顏色；沒有帳號的舊匿名訊息與格式錯誤的顏色顯示灰色", () => {
+  const { socket, elements } = withChat({ guest: true });
+  socket.server("chat:history", { host: null, messages: [
+    withIdentity(message(1, "舊匿名訊息", "歷史匿名"), null, null),
+    withIdentity(message(2, "帳號訊息"), VIEWER_KEY, "#38bdf8"),
+    withIdentity(message(3, "奇怪顏色"), VIEWER_KEY, "red; background: url(x)"),
+    message(4, "舊版伺服器沒有這兩個欄位"),
+  ] });
+  const rows = elements.get("messages").children;
+  assert.equal(nameOf(rows[0]).style.color, undefined);
+  assert.ok(nameOf(rows[0]).classes.has("message-guest"), "舊匿名訊息為灰色");
+  assert.equal(nameOf(rows[1]).style.color, "#38bdf8");
+  assert.equal(nameOf(rows[1]).classes.has("message-guest"), false);
+  for (const row of rows.slice(2)) {
+    assert.equal(nameOf(row).style.color, undefined, "格式不符的顏色不寫進 style");
+    assert.ok(nameOf(row).classes.has("message-guest"));
+  }
+  // 沒有直播（主播代號 null）時，沒有帳號（author null）的訊息也不會被當成主播。
+  assert.ok(rows.every((row) => badgeOf(row) === undefined));
+});
+
+test("主播徽章：只有 author 等於目前主播代號的訊息有徽章，放在名字前面；開播、停播即時重畫", () => {
+  const { socket, elements } = withChat({ guest: true });
+  const rows = () => elements.get("messages").children;
+  socket.server("chat:history", { host: HOST_KEY, messages: [
+    withIdentity(message(1, "主播開播前的留言", "Host"), HOST_KEY, "#ff7a7a"),
+    withIdentity(message(2, "觀眾留言", "Viewer"), VIEWER_KEY, "#4ade80"),
+    withIdentity(message(3, "同名的舊匿名訊息", "Host"), null, null),
+  ] });
+  const badge = badgeOf(rows()[0]);
+  assert.equal(badge.textContent, "主播");
+  assert.equal(badge.className, "chat-badge chat-badge-broadcaster");
+  assert.equal(meta(rows()[0])[0], badge, "徽章在名字前面");
+  assert.equal(meta(rows()[0])[1].textContent, "Host");
+  assert.equal(nameOf(rows()[0]).style.color, "#ff7a7a", "主播名字同樣有自己的顏色");
+  assert.equal(badgeOf(rows()[1]), undefined);
+  assert.equal(badgeOf(rows()[2]), undefined, "名稱相同但沒有帳號，不加徽章");
+  socket.server("chat:message", withIdentity(message(4, "直播中發言", "Host"), HOST_KEY, "#ff7a7a"));
+  assert.equal(badgeOf(rows()[3]).textContent, "主播");
+  // 停播：徽章全部消失；訊息本身不變。
+  socket.server("chat:host", { host: null });
+  assert.ok(rows().every((row) => badgeOf(row) === undefined));
+  assert.equal(rows().length, 4);
+  // 換另一個帳號開播。
+  socket.server("chat:host", { host: VIEWER_KEY });
+  assert.equal(badgeOf(rows()[1]).textContent, "主播");
+  assert.equal(badgeOf(rows()[0]), undefined);
+  // 格式不符的主播代號當作沒有直播。
+  socket.server("chat:host", { host: "<b>x</b>" });
+  assert.ok(rows().every((row) => badgeOf(row) === undefined));
+});
+
+test("禮物行的送禮者名字也用帳號顏色；刪除的留言保留名字顏色", () => {
+  const { socket, elements } = withChat({ guest: true });
+  socket.server("chat:history", { host: HOST_KEY, messages: [
+    withIdentity(message(1, "會被刪的留言", "Viewer"), VIEWER_KEY, "#a78bfa"),
+  ] });
+  socket.server("chat:gift", { ...giftLine(7, "Viewer"), author: VIEWER_KEY, color: "#a78bfa" });
+  socket.server("chat:deleted", { id: 1 });
+  const [deleted, gift] = elements.get("messages").children;
+  assert.equal(nameOf(deleted).style.color, "#a78bfa");
+  assert.equal(deleted.children[1].textContent, "此留言已由主播移除");
+  assert.equal(gift.className, "chat-message chat-gift");
+  assert.equal(nameOf(gift).style.color, "#a78bfa");
+});
+
+test("重新連線時以新的歷史紀錄更新主播代號", () => {
+  const { socket, elements } = withChat({ guest: true });
+  const host = withIdentity(message(1, "主播", "Host"), HOST_KEY, "#ff7a7a");
+  socket.server("chat:history", { host: HOST_KEY, messages: [host] });
+  assert.ok(badgeOf(elements.get("messages").children[0]));
+  socket.connected = false;
+  socket.server("disconnect", "transport close");
+  socket.connected = true;
+  socket.server("connect");
+  // 斷線期間主播停播；重新連上時的歷史紀錄沒有主播。
+  socket.server("chat:history", { host: null, messages: [host] });
+  assert.equal(badgeOf(elements.get("messages").children[0]), undefined);
 });

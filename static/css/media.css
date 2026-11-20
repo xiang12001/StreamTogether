@@ -150,58 +150,101 @@
   }
 }
 
-/* 禮物橫幅：疊在影片左上，不攔截點擊；長度與 gifts.js 的 GIFT_DURATION_MS 一致。 */
+/* 禮物特效：疊在影片上方中央的 DOM 動畫，不畫進送出的影像，也不攔截點擊。
+   一次一則；停留時間由 gifts.js（GiftAlerts）依價格與排隊情況設定 animation-duration，關鍵影格用百分比。 */
 .live-page .gift-layer {
   position: absolute;
-  top: var(--space-3);
+  top: 7%;
   right: var(--space-3);
   left: var(--space-3);
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  justify-content: center;
   pointer-events: none;
 }
 
-.live-page .gift-banner {
-  display: inline-flex;
+.live-page .gift-alert {
+  --gift-alert-color: var(--border-strong);
+  --gift-alert-glow: rgba(0, 0, 0, 0);
+  display: flex;
   align-items: center;
-  gap: var(--space-2);
-  max-width: 100%;
-  padding: 6px var(--space-4) 6px var(--space-2);
-  border: 1px solid rgba(245, 185, 66, 0.55);
-  border-radius: var(--radius-pill);
-  color: #fff;
-  background: linear-gradient(90deg, rgba(124, 58, 237, 0.92), rgba(24, 24, 31, 0.88));
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  font-weight: 700;
-  animation: gift-pop 3s ease-out forwards;
+  gap: var(--space-3);
+  max-width: min(100%, 28rem);
+  padding: var(--space-2) var(--space-5) var(--space-2) var(--space-3);
+  border: 1px solid var(--gift-alert-color);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: linear-gradient(135deg, rgba(42, 31, 69, 0.94), rgba(24, 24, 31, 0.9));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 24px var(--gift-alert-glow);
+  animation: gift-alert 2.5s ease-out forwards;
   will-change: transform, opacity;
 }
 
-.live-page .gift-emoji {
-  font-size: clamp(1.6rem, 4vw, 2.3rem);
+/* 等級與斗內大卡片相同：越貴外框與光暈越醒目。 */
+.live-page .gift-alert-tier-2 { --gift-alert-color: var(--accent); }
+.live-page .gift-alert-tier-3 { --gift-alert-color: var(--live); --gift-alert-glow: var(--live-soft); }
+.live-page .gift-alert-tier-4 { --gift-alert-color: var(--gold); --gift-alert-glow: rgba(245, 185, 66, 0.4); }
+
+.live-page .gift-alert-emoji {
+  flex: 0 0 auto;
+  font-size: clamp(2rem, 6vw, 3.25rem);
   line-height: 1;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5));
+  animation: gift-alert-bounce 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
 
-.live-page .gift-text {
+.live-page .gift-alert-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
   min-width: 0;
+}
+
+/* 名字顏色由 gifts.js 依伺服器的帳號顏色設定；缺少時用金色。 */
+.live-page .gift-alert-sender {
+  max-width: 100%;
   overflow: hidden;
+  color: var(--gold);
+  font-size: var(--fs-base);
+  font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-@keyframes gift-pop {
-  0% { opacity: 0; transform: translateX(-12%) scale(0.85); }
-  10% { opacity: 1; transform: translateX(0) scale(1.06); }
-  18% { transform: scale(1); }
-  85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; transform: translateY(-30%); }
+.live-page .gift-alert-action {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.live-page .gift-alert-count {
+  color: var(--gold);
+  font-size: var(--fs-lg);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes gift-alert {
+  0% { opacity: 0; transform: translateY(-35%) scale(0.85); }
+  8% { opacity: 1; transform: translateY(0) scale(1.04); }
+  14% { transform: scale(1); }
+  86% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-20%); }
+}
+
+@keyframes gift-alert-bounce {
+  0% { transform: scale(0.3) rotate(-18deg); }
+  60% { transform: scale(1.25) rotate(6deg); }
+  100% { transform: scale(1) rotate(0deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live-page .gift-banner {
+  /* 減少動態：不位移、不彈跳，只淡入淡出。 */
+  .live-page .gift-alert {
     animation-name: reaction-fade;
+  }
+
+  .live-page .gift-alert-emoji {
+    animation: none;
   }
 }
 
@@ -289,9 +332,11 @@
   gap: var(--space-2);
 }
 
-/* 彈幕／語音開關：開啟時用品牌色，覆寫下方「aria-pressed=true 代表關鏡頭／靜音」的警示樣式。 */
+/* 彈幕／語音／禮物特效／劇場模式開關：開啟時用品牌色，覆寫下方「aria-pressed=true 代表關鏡頭／靜音」的警示樣式。 */
 .live-page .danmaku-toggle,
-.live-page .tts-toggle {
+.live-page .tts-toggle,
+.live-page .gift-fx-toggle,
+.live-page .theater-toggle {
   flex: 0 0 auto;
   min-height: 2rem;
   padding: var(--space-1) var(--space-3);
@@ -300,14 +345,18 @@
 }
 
 .live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled),
-.live-page .tts-toggle[aria-pressed="true"]:not(:disabled) {
+.live-page .tts-toggle[aria-pressed="true"]:not(:disabled),
+.live-page .gift-fx-toggle[aria-pressed="true"]:not(:disabled),
+.live-page .theater-toggle[aria-pressed="true"]:not(:disabled) {
   color: var(--accent-text);
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 
 .live-page .danmaku-toggle[aria-pressed="true"]:not(:disabled):hover,
-.live-page .tts-toggle[aria-pressed="true"]:not(:disabled):hover {
+.live-page .tts-toggle[aria-pressed="true"]:not(:disabled):hover,
+.live-page .gift-fx-toggle[aria-pressed="true"]:not(:disabled):hover,
+.live-page .theater-toggle[aria-pressed="true"]:not(:disabled):hover {
   color: var(--text);
   background: var(--accent);
 }
@@ -1457,5 +1506,98 @@
 
   .live-page .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 手機影片較矮：禮物特效縮小一些，少擋畫面。 */
+  .live-page .gift-layer {
+    top: 5%;
+  }
+
+  .live-page .gift-alert {
+    gap: var(--space-2);
+    padding: 6px var(--space-4) 6px var(--space-2);
+  }
+
+  .live-page .gift-alert-sender {
+    font-size: var(--fs-sm);
+  }
+}
+
+/* ===== 劇場模式（觀眾頁，theater.js 在 #watch-page 加上 theater-mode）=====
+   桌面：隱藏頂部導覽，影片撐滿左側整個視窗高度、聊天室貼在右側全高；捲動到下方仍有原本的資訊與互動。
+   只改版面，影音連線不受影響；彈幕、表情與禮物特效圖層跟著影片放大。 */
+body:has(.watch-page.theater-mode) .account-nav {
+  display: none;
+}
+
+.watch-page.theater-mode {
+  max-width: none;
+  padding: 0;
+}
+
+.watch-page.theater-mode .watch-layout {
+  gap: 0;
+}
+
+.watch-page.theater-mode .watch-player .video-stage,
+.watch-page.theater-mode .watch-player .reaction-layer,
+.watch-page.theater-mode .watch-player .danmaku-layer {
+  border-radius: 0;
+}
+
+.watch-page.theater-mode .watch-player .video-stage {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.watch-page.theater-mode .watch-player video {
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+}
+
+.watch-page.theater-mode .watch-chat {
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+}
+
+.watch-page.theater-mode .watch-details {
+  padding: var(--space-4) var(--space-5) var(--space-7);
+}
+
+/* 平板與手機：影片在上（貼齊兩側、捲動時固定在頂端，16:9 但最高半個視窗），聊天室在下並填滿剩下的視窗高度。
+   先寫 vh 再寫 dvh：不支援 dvh 的瀏覽器略過第二行，沿用 vh。 */
+@media (max-width: 62rem) {
+  .watch-page.theater-mode .watch-player {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin: 0;
+  }
+
+  .watch-page.theater-mode .watch-player .video-stage {
+    height: min(56.25vw, 45vh);
+    height: min(56.25vw, 45dvh);
+  }
+
+  .watch-page.theater-mode .watch-chat {
+    position: static;
+    height: calc(100vh - min(56.25vw, 45vh));
+    height: calc(100dvh - min(56.25vw, 45dvh));
+    min-height: 16rem;
+    border-width: 0;
+  }
+
+  .watch-page.theater-mode .watch-chat .conversation {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 6rem;
+  }
+
+  .watch-page.theater-mode .watch-details {
+    padding: var(--space-3) var(--space-3) var(--space-6);
   }
 }

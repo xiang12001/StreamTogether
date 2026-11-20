@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "database.py",
               "gifts.py", "webrtc.py", "schema.sql", "schema.mysql.sql", "requirements.txt",
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
-              "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md",
+              "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -42,6 +42,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/interactions.js",
     "static/js/latency-test.js",
     "static/js/viewer-quality.js",
+    "static/js/theater.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )

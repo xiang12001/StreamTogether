@@ -8,7 +8,7 @@ import time
 from flask import current_app, request
 
 from auth import session_token_hash
-from chat import CHAT_NAMESPACE, CHAT_ROOM, clean_text
+from chat import CHAT_NAMESPACE, CHAT_ROOM, author_fields, clean_text, name_color
 from database import (
     DAILY_CLAIM_POINTS, GIFT_MESSAGE_MAX_LENGTH, GiftError, PointsClaimError, StorageError,
 )
@@ -173,8 +173,10 @@ def register_gift_handlers(socketio):
                 return _failure("STORAGE_ERROR", "禮物未能送出，請重新整理確認點數後再試。")
             if record is None:
                 return _failure("AUTH_REQUIRED", "登入已失效，請重新登入後送禮。")
+            # color：送禮者的名字顏色（與聊天室相同），禮物特效用來顯示名字；不含帳號 id。
             show = {
                 "id": record["id"], "stream_id": stream_id, "sender": record["username"],
+                "color": name_color(record["sender_id"]),
                 "gift": gift.public(), "message": message, "created_at": record["created_at"],
             }
             # 主播頁與所有觀眾（含訪客）都會收到；名稱、禮物與留言由前端以 textContent 顯示。
@@ -183,6 +185,8 @@ def register_gift_handlers(socketio):
                 "id": record["id"], "nickname": record["username"], "gift_code": gift.code,
                 "gift_name": gift.name, "emoji": gift.emoji, "price": gift.price,
                 "message": message, "created_at": record["created_at"],
+                # 與聊天訊息相同的徽章代號與名字顏色。
+                **author_fields(record["sender_id"]),
             }, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
             try:
                 leaderboard = store().gift_leaderboard(stream_id)

@@ -10,7 +10,7 @@ from flask import Flask, jsonify, render_template
 from flask_socketio import SocketIO
 
 from auth import login_required, register_auth
-from chat import ChatRateLimiter, register_chat_handlers
+from chat import ChatRateLimiter, register_chat_handlers, sync_chat_host
 from database import create_store
 from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
@@ -66,6 +66,8 @@ def create_app(test_config=None):
 
     socketio.init_app(app)
     revoke_chat = register_chat_handlers(socketio)
+    # 開播、停播時通知聊天室目前的主播代號，用來顯示主播徽章（不存資料庫）。
+    app.extensions["chat_host_changed"] = sync_chat_host
     revoke_broadcast = register_webrtc_handlers(socketio)
     register_gift_handlers(socketio)
     with app.app_context():

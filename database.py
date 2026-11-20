@@ -192,10 +192,12 @@ class DatabaseStore(InteractionStoreMixin):
             )
 
     def recent_messages(self):
+        """最近 50 則，由舊到新；user_id 只給伺服器算名字顏色與徽章（chat.public_message），不直接廣播。"""
         with self._connection() as connection, self._cursor(connection) as cursor:
             self._execute(
                 cursor,
-                "SELECT m.id, m.nickname, CASE WHEN d.message_id IS NULL THEN m.content ELSE ? END AS content, "
+                "SELECT m.id, m.user_id, m.nickname, "
+                "CASE WHEN d.message_id IS NULL THEN m.content ELSE ? END AS content, "
                 "m.created_at, d.message_id AS deleted_id FROM messages AS m "
                 "LEFT JOIN message_moderations AS d ON d.message_id = m.id ORDER BY m.id DESC LIMIT ?",
                 (REMOVED_MESSAGE, HISTORY_LIMIT),
@@ -228,7 +230,7 @@ class DatabaseStore(InteractionStoreMixin):
             message_id = cursor.lastrowid
             self._execute(
                 cursor,
-                "SELECT id, nickname, content, created_at FROM messages WHERE id = ?",
+                "SELECT id, user_id, nickname, content, created_at FROM messages WHERE id = ?",
                 (message_id,),
             )
             return dict(cursor.fetchone())
