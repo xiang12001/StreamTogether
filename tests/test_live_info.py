@@ -264,8 +264,9 @@ class LiveInfoTests(unittest.TestCase):
         _, _, state = self.host("主播甲", title="<b>期末</b> Demo")
         self.wall.seconds += 3665
         live = http.get("/api/live").get_json()
+        # thumbnail：首頁縮圖的版本（thumbnail.py），主播還沒設定縮圖時為 None。
         self.assertEqual(live, {"live": True, "title": "<b>期末</b> Demo", "host_name": "主播甲",
-                                "viewers": 2, "elapsed_ms": 3_665_000})
+                                "viewers": 2, "elapsed_ms": 3_665_000, "thumbnail": None})
         raw = http.get("/api/live").get_data(as_text=True)
         self.assertNotIn(state["stream_id"], raw)
         self.assertNotIn(state["broadcaster_id"], raw)

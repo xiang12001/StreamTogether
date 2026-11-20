@@ -172,6 +172,21 @@ test("主播刪除按鈕事件轉成受保護的管理請求", async () => {
   assert.deepEqual(f.sent.find((item) => item.event === "moderation:delete").payload, { message_id: 42 });
 });
 
+test("主播置頂／取消置頂按鈕事件轉成受保護的管理請求，失敗時顯示伺服器的原因", async () => {
+  const f = fixture({ can_manage: true });
+  await f.controller.sync();
+  f.docEvents.get("host:pin-message")({ detail: { id: 7 } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(f.sent.find((item) => item.event === "moderation:pin").payload, { message_id: 7 });
+  f.docEvents.get("host:unpin-message")({ detail: { id: 7 } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(f.sent.find((item) => item.event === "moderation:unpin").payload, { message_id: 7 });
+  f.respondOnce("moderation:pin", { ok: false, code: "NOT_CURRENT_STREAM", error: "只能置頂本場直播的留言。" });
+  f.docEvents.get("host:pin-message")({ detail: { id: 1 } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.nodes.get("interaction-error").textContent, "只能置頂本場直播的留言。");
+});
+
 test("收到 poll:changed 直接套用公開結果、不送任何請求，同一題保留自己的選擇", async () => {
   const f = fixture({ poll: poll({ voted_option: 1 }) });
   await f.controller.sync();

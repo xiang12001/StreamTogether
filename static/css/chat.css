@@ -330,6 +330,39 @@
   white-space: nowrap;
 }
 
+/* 置頂訊息：聊天紀錄上方的一則留言，品牌色左框；太長時在框內捲動，不把聊天紀錄擠掉。 */
+.chat-pinned {
+  flex: 0 0 auto;
+  max-height: 9rem;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.chat-pinned[hidden] {
+  display: none;
+}
+
+.chat-pinned-label {
+  margin: 0 0 var(--space-1);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.chat-pinned .chat-pinned-message {
+  padding: 0;
+  border-top: 0;
+}
+
+.chat-pinned .message-content {
+  margin: var(--space-1) 0 0;
+}
+
 .composer-footer {
   display: flex;
   justify-content: space-between;
@@ -420,14 +453,24 @@
 .host-chat > #chat-form {
     margin-top: var(--space-3);
 }
+/* 主播後台的聊天室管理不是 flex 欄，置頂區自己留上下間距。 */
+.host-chat > .chat-pinned {
+    margin: var(--space-2) 0;
+}
 .message-deleted .message-content {
     color: var(--text-faint);
     font-style: italic;
 }
-.delete-message {
+.delete-message,
+.pin-message,
+.unpin-message {
     margin-top: var(--space-2);
     min-height: 2rem;
     font-size: var(--fs-xs);
+}
+.delete-message + .pin-message,
+.delete-message + .unpin-message {
+    margin-left: var(--space-2);
 }
 .poll-panel {
     margin-bottom: var(--space-4);

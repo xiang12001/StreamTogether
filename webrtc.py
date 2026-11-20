@@ -85,6 +85,9 @@ class LiveRoom:
     viewer_quality: dict = field(default_factory=dict)
     # 進行中的延遲測試（latency.py）；只屬於這一場，停播時清除。不放進 state()，避免觀眾頁誤判換場。
     latency_test: dict | None = None
+    # 首頁直播縮圖（thumbnail.py）：{data, version, width, height}，只在伺服器記憶體、只屬於這一場，停播時清除。
+    # 不放進 state()；首頁卡片經 /api/live 取得版本，再向 /api/live/thumbnail 讀圖。
+    thumbnail: dict | None = None
     # 測試可替換成假時鐘；monotonic 不受系統校時影響。
     clock: object = time.monotonic
     # 開播時間與觀眾校正時差用的牆上時鐘（Unix 秒）；測試可替換。
@@ -257,6 +260,8 @@ def register_webrtc_handlers(socketio):
         live_room.screen_sharing = False
         # 延遲測試跟著這一場結束；觀眾頁收到停播的 stream:state 會自行中斷測試。
         live_room.latency_test = None
+        # 縮圖只在這一場有效：停播、主播斷線或登出撤銷都在這裡釋放，舊網址立即失效。
+        live_room.thumbnail = None
         live_room.pairs.clear()
         # 觀眾註冊保留；下次開播自動重新配對。
         emit_state(live_room)

@@ -5,7 +5,7 @@ import test from "node:test";
 import {
   UptimeClock, elapsedSince, formatElapsed, formatViewers, hostInitial, hostNameOf,
 } from "../static/js/live-info.js";
-import { LiveCard, LiveCardUpdater, REFRESH_MS, normalizeLiveInfo } from "../static/js/home.js";
+import { LiveCard, LiveCardUpdater, REFRESH_MS, normalizeLiveInfo, thumbnailUrl } from "../static/js/home.js";
 
 // 與 tests/test_live_info.py 的 ELAPSED_SAMPLES 相同：前後端格式必須一致。
 const ELAPSED_SAMPLES = [
@@ -32,18 +32,24 @@ function withTimers(body) {
 function fakeElement() {
   const classes = new Set();
   const attributes = new Map();
+  const listeners = new Map();
   return {
-    textContent: "", hidden: false, classes, attributes,
+    textContent: "", hidden: false, classes, attributes, listeners,
     classList: { toggle: (name, active) => (active ? classes.add(name) : classes.delete(name), active) },
     setAttribute(name, value) { attributes.set(name, String(value)); },
-    removeAttribute(name) { attributes.delete(name); },
+    getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
+    removeAttribute(name) { attributes.delete(name); if (name === "src") delete this.src; },
+    addEventListener(name, listener) { listeners.set(name, listener); },
     set innerHTML(_value) { throw new Error("直播資訊不可交給 HTML parser"); },
   };
 }
 
+// thumb／dot：預覽框裡的縮圖 <img> 與沒有縮圖時的圓點（伺服器版面預設沒有縮圖）。
 function cardElements() {
-  const names = ["card", "badge", "preview", "heading", "meta", "host", "viewers", "uptime", "summary"];
-  return Object.fromEntries(names.map((name) => [name, fakeElement()]));
+  const names = ["card", "badge", "thumb", "dot", "heading", "meta", "host", "viewers", "uptime", "summary"];
+  const elements = Object.fromEntries(names.map((name) => [name, fakeElement()]));
+  elements.thumb.hidden = true;
+  return elements;
 }
 
 test("已直播時間：未滿 1 小時為分:秒，之後為時:分:秒；與伺服器相同，非數字顯示「—」", () => {
@@ -110,7 +116,7 @@ test("首頁卡片：直播中顯示 LIVE、標題、主播、人數與已直播
   card.render({ live: true, title: xss, host_name: "主播甲", viewers: 1234, elapsed_ms: 3_665_000 });
   assert.ok(elements.card.classes.has("is-live"));
   assert.ok(elements.badge.classes.has("is-live"));
-  assert.equal(elements.preview.textContent, "●");
+  assert.equal(elements.dot.textContent, "●");
   assert.equal(elements.heading.textContent, xss);
   assert.ok(elements.heading.classes.has("live-card-title"));
   assert.equal(elements.meta.hidden, false);
@@ -127,12 +133,76 @@ test("首頁卡片：直播中顯示 LIVE、標題、主播、人數與已直播
   card.render({ live: false });
   assert.equal(elements.card.classes.has("is-live"), false);
   assert.equal(elements.badge.classes.has("is-live"), false);
-  assert.equal(elements.preview.textContent, "◌");
+  assert.equal(elements.dot.textContent, "◌");
   assert.equal(elements.heading.textContent, "目前沒有直播");
   assert.equal(elements.meta.hidden, true);
   assert.equal(elements.card.attributes.has("aria-describedby"), false);
   assert.match(elements.summary.textContent, /進入直播間等待/);
   assert.equal(timers.size, 0, "沒開播時沒有計時器");
+}));
+
+test("首頁縮圖網址：只有直播中且版本格式正確時才拼網址，其餘當作沒有縮圖", () => {
+  assert.equal(thumbnailUrl({ live: true, thumbnail: "Abc_123-xyzXYZ09" }), "/api/live/thumbnail?v=Abc_123-xyzXYZ09");
+  for (const value of [
+    null, { live: false, thumbnail: "Abc_123-xyzXYZ09" }, { live: true }, { live: true, thumbnail: null },
+    { live: true, thumbnail: 5 }, { live: true, thumbnail: "short" }, { live: true, thumbnail: "a".repeat(65) },
+    { live: true, thumbnail: "../../logout?x=1" }, { live: true, thumbnail: "Abc_123-xyzXYZ0&v=1" },
+  ]) assert.equal(thumbnailUrl(value), null, JSON.stringify(value));
+});
+
+test("首頁卡片縮圖：有縮圖時顯示圖片、版本不變不重新載入、換版本才換圖；停播或讀不到時改回圓點", () => withTimers(() => {
+  const elements = cardElements();
+  const card = new LiveCard(elements, { now: () => 0 });
+  card.render({ live: true, title: "", host_name: "甲", viewers: 1, elapsed_ms: 0 });
+  assert.equal(elements.thumb.hidden, true, "開播後還沒有縮圖");
+  assert.equal(elements.dot.hidden, false);
+  card.render({ live: true, title: "", host_name: "甲", viewers: 1, elapsed_ms: 0, thumbnail: "firstVersion0001" });
+  assert.equal(elements.thumb.src, "/api/live/thumbnail?v=firstVersion0001");
+  assert.equal(elements.thumb.hidden, false);
+  assert.equal(elements.dot.hidden, true);
+  // 同一個版本：不重新指定 src（不重新下載）。
+  elements.thumb.src = "sentinel";
+  card.render({ live: true, title: "", host_name: "甲", viewers: 2, elapsed_ms: 0, thumbnail: "firstVersion0001" });
+  assert.equal(elements.thumb.src, "sentinel");
+  card.render({ live: true, title: "", host_name: "甲", viewers: 2, elapsed_ms: 0, thumbnail: "secondVersion002" });
+  assert.equal(elements.thumb.src, "/api/live/thumbnail?v=secondVersion002");
+  // 讀圖失敗（例如剛好停播，舊網址 404）：改回圓點；同一版本不再重試。
+  assert.equal(typeof elements.thumb.listeners.get("error"), "function", "有掛上讀圖失敗的處理");
+  elements.thumb.listeners.get("error")();
+  assert.equal(elements.thumb.hidden, true);
+  assert.equal(elements.dot.hidden, false);
+  card.render({ live: true, title: "", host_name: "甲", viewers: 2, elapsed_ms: 0, thumbnail: "secondVersion002" });
+  assert.equal(elements.thumb.hidden, true);
+  card.render({ live: false });
+  assert.equal(elements.thumb.hidden, true);
+  assert.equal("src" in elements.thumb, false, "停播後移除 src");
+  assert.equal(elements.dot.hidden, false);
+  assert.equal(elements.dot.textContent, "◌");
+}));
+
+test("首頁卡片縮圖：沿用伺服器版面已放好的縮圖；JavaScript 載入前就讀取失敗時改回圓點", () => withTimers(() => {
+  const elements = cardElements();
+  elements.thumb.hidden = false;
+  elements.dot.hidden = true;
+  elements.thumb.setAttribute("src", "/api/live/thumbnail?v=serverVersion001");
+  elements.thumb.src = "/api/live/thumbnail?v=serverVersion001";
+  elements.thumb.complete = true;
+  elements.thumb.naturalWidth = 640;
+  const card = new LiveCard(elements, { now: () => 0 });
+  elements.thumb.src = "sentinel";
+  card.render({ live: true, title: "", host_name: "甲", viewers: 1, elapsed_ms: 0, thumbnail: "serverVersion001" });
+  assert.equal(elements.thumb.src, "sentinel", "與伺服器版面相同的版本不重新載入");
+  assert.equal(elements.thumb.hidden, false);
+
+  const broken = cardElements();
+  broken.thumb.hidden = false;
+  broken.dot.hidden = true;
+  broken.thumb.setAttribute("src", "/api/live/thumbnail?v=serverVersion001");
+  broken.thumb.complete = true;
+  broken.thumb.naturalWidth = 0;
+  new LiveCard(broken, { now: () => 0 });
+  assert.equal(broken.thumb.hidden, true);
+  assert.equal(broken.dot.hidden, false);
 }));
 
 test("首頁定期更新：前景每 15 秒一次；失敗保留畫面；背景暫停、回到前景立即更新；同時只有一個請求", () => withTimers(async ({ timers }) => {

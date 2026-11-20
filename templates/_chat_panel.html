@@ -1,5 +1,7 @@
 {# 訪客也會連上聊天室，可以閱讀紀錄與即時訊息；只有登入帳號會顯示發言表單。 #}
 <p id="connection-status" class="connection-status" role="status">正在連線…</p>
+{# 置頂訊息：主播置頂的一則留言，訪客也看得到；停播時自動清除。內容由 chat.js 以 textContent 產生。 #}
+<section id="chat-pinned" class="chat-pinned" aria-label="置頂訊息" aria-live="polite" hidden></section>
 <section class="conversation" aria-label="聊天紀錄">
   <p class="history-note">進入時載入最近 50 則訊息，時間依這台裝置顯示。</p>
   <p id="empty-chat" class="empty-chat">正在載入聊天紀錄…</p>

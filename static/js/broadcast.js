@@ -14,6 +14,9 @@ import {
 } from "./studio-effects.js";
 import { LatencySchedule, drawMarker, syncClock } from "./latency-test.js";
 import { AUTO_QUALITY, isQuality, normalizeQuality, qualityLimits } from "./viewer-quality.js";
+import {
+  AUTO_MODE, FIXED_MODE, UPLOAD_MODE, ThumbnailController, encodeImageFile, encodeThumbnail,
+} from "./thumbnail.js";
 
 const video = document.getElementById("local-video");
 const quality = document.getElementById("broadcast-quality");
@@ -132,6 +135,18 @@ let latency = null;
 let latencyInfo = "";
 // 畫面沒有持續更新時的保險：預定長度再加 5 秒仍未結束就停止測試。
 const LATENCY_SAFETY_MS = 5000;
+// 首頁縮圖（thumbnail.js）：自動、固定畫面、上傳圖片；預覽顯示伺服器最近一次接受的縮圖。
+const thumbnailAuto = document.getElementById("thumbnail-auto");
+const thumbnailFix = document.getElementById("thumbnail-fix");
+const thumbnailUpload = document.getElementById("thumbnail-upload");
+const thumbnailFile = document.getElementById("thumbnail-file");
+const thumbnailNote = document.getElementById("thumbnail-note");
+const thumbnailStatus = document.getElementById("thumbnail-status");
+const thumbnailPreview = document.getElementById("thumbnail-preview");
+const thumbnailEmpty = document.getElementById("thumbnail-empty");
+// 預覽目前顯示的縮圖與它的 object URL；換圖或停播時釋放。
+let thumbnailShown = null;
+let thumbnailUrl = null;
 
 // 濾鏡按鈕依 FILTERS 產生；文字以 textContent 設定。
 const filterButtons = FILTERS.map((item) => {
@@ -269,6 +284,7 @@ function updateControls() {
   viewerCount.textContent = String(peers.size);
   renderEffects();
   renderLatency();
+  renderThumbnail();
 }
 
 function renderDanmakuToggle() {
@@ -768,6 +784,73 @@ latencyButton.addEventListener("click", () => {
   if (!latencyButton.disabled) void startLatencyTest();
 });
 
+// ===== 首頁縮圖 =====
+// 抓「送給觀眾的畫面」：開濾鏡或鏡頭小視窗時是 canvas，分享螢幕時是螢幕畫面，其餘是鏡頭（關閉攝影機時和觀眾一樣是黑畫面）。
+function thumbnailSource() {
+  if (canvasActive()) return filterCanvas;
+  return screen ? screenVideo : video;
+}
+
+function createThumbnailCanvas() {
+  return document.createElement("canvas");
+}
+
+const thumbnails = new ThumbnailController({
+  capture: async () => {
+    // 延遲測試期間畫面左上角有黑白標記：這次先不抓，稍後再試。
+    if (!canUseEffects() || latencyMarking()) return null;
+    return encodeThumbnail(thumbnailSource(), { createCanvas: createThumbnailCanvas });
+  },
+  // 呼叫當下就送出；伺服器檢查是不是目前的主播、格式與大小，並只存在記憶體。
+  upload: (image) => request(socket, "broadcast:thumbnail", { stream_id: streamId, image: image.bytes }),
+  onChange: () => renderThumbnail(),
+});
+
+function showThumbnailPreview(image) {
+  if (image === thumbnailShown) return;
+  thumbnailShown = image;
+  if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
+  thumbnailUrl = null;
+  if (image) {
+    thumbnailUrl = URL.createObjectURL(new Blob([image.bytes], { type: "image/jpeg" }));
+    thumbnailPreview.src = thumbnailUrl;
+  } else {
+    thumbnailPreview.removeAttribute?.("src");
+  }
+  thumbnailPreview.hidden = !image;
+  thumbnailEmpty.hidden = !!image;
+}
+
+function renderThumbnail() {
+  const usable = thumbnails.active && canUseEffects() && socket.connected;
+  thumbnailAuto.disabled = thumbnailFix.disabled = !usable;
+  thumbnailUpload.disabled = thumbnailFile.disabled = !usable || thumbnails.preparing;
+  for (const [button, mode] of [[thumbnailAuto, AUTO_MODE], [thumbnailFix, FIXED_MODE], [thumbnailUpload, UPLOAD_MODE]]) {
+    button.setAttribute("aria-pressed", String(thumbnails.active && thumbnails.mode === mode));
+  }
+  if (thumbnailNote.textContent !== thumbnails.note) thumbnailNote.textContent = thumbnails.note;
+  // aria-live 區域：內容有變才寫入；自動模式每 30 秒成功一次時文字相同，不會一直朗讀。
+  if (thumbnailStatus.textContent !== thumbnails.message) thumbnailStatus.textContent = thumbnails.message;
+  showThumbnailPreview(thumbnails.current);
+}
+
+thumbnailAuto.addEventListener("click", () => {
+  // 已經是自動就不再多抓一張（避免用掉伺服器的更新額度）。
+  if (!thumbnailAuto.disabled && thumbnails.mode !== AUTO_MODE) void thumbnails.useAuto();
+});
+thumbnailFix.addEventListener("click", () => {
+  if (!thumbnailFix.disabled) void thumbnails.fixCurrentFrame();
+});
+thumbnailUpload.addEventListener("click", () => {
+  if (!thumbnailUpload.disabled) thumbnailFile.click();
+});
+thumbnailFile.addEventListener("change", () => {
+  const file = thumbnailFile.files?.[0];
+  // 清掉選擇，同一個檔案也能再選一次；圖片只在這台電腦解碼、縮小與重新壓縮。
+  thumbnailFile.value = "";
+  if (file) void thumbnails.useImage(() => encodeImageFile(file, { createCanvas: createThumbnailCanvas }));
+});
+
 // ===== 螢幕分享 =====
 function releaseScreen(entry) {
   if (!entry || entry.released) return;
@@ -999,6 +1082,8 @@ function releaseMedia() {
   // 延遲測試跟著直播結束（伺服器停播時也會清除）；沒有測試時清掉上一場的說明。
   if (latency) endLatency(latency, "直播已結束，延遲測試已取消。", "cancelled");
   else latencyInfo = "";
+  // 縮圖只屬於這一場（伺服器停播時清除）：取消自動計時器，回到「自動」並清掉預覽。
+  thumbnails.stop();
   // 濾鏡、螢幕分享與混音器跟著直播結束；下次開播從鏡頭原始畫面、麥克風原音開始，
   // 已選的音樂檔與螢幕分享的勾選保留。
   videoRequest += 1;
@@ -1210,6 +1295,8 @@ start.addEventListener("click", async () => {
       : "直播中。觀眾可從觀看頁面連線。";
     // 上一場留下的麥克風音量不是 100% 時，這一場一開播就套用，畫面上的數字與實際音量一致。
     if (sliderValue(micVolume, DEFAULT_MIC_VOLUME) !== DEFAULT_MIC_VOLUME) ensureMixer();
+    // 首頁縮圖從「自動」開始：約 1.5 秒後抓第一張，之後每 30 秒一次。
+    thumbnails.start();
     updateControls();
     // 伺服器會先通知既有觀眾，再回 ACK；收到 ACK 前先暫存，避免漏掉第一份 offer。
     for (const info of waitingViewers.values()) void addViewer(info);

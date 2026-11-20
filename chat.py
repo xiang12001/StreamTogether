@@ -3,7 +3,7 @@
 from collections import deque
 import hashlib
 import hmac
-from threading import RLock
+from threading import Lock, RLock
 import time
 
 from flask import current_app, request
@@ -80,6 +80,47 @@ def sync_chat_host(live_room):
         return
     extensions["chat_host"] = host
     extensions["socketio"].emit("chat:host", {"host": host}, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
+
+
+class PinnedMessage:
+    """置頂訊息：主播置頂的一則留言，只存在伺服器記憶體、只屬於目前這一場；存在 app.extensions["chat_pinned"]。
+
+    只有主播管理（interactions.py 的 moderation:pin／moderation:unpin）會設定；停播或換場、該則留言被刪除時清除。
+    改變時在 lock 內廣播 chat:pinned；新連線在 lock 內讀取並隨 chat:history 送出，兩者依序送達，
+    新連線不會先收到新的置頂、再被較舊的狀態蓋回去。lock 是最內層的鎖：持有期間不取得其他鎖。
+    """
+
+    def __init__(self):
+        self.lock = Lock()
+        # chat.public_message 格式（不含帳號 id）；沒有置頂時為 None。
+        self.message = None
+
+
+def _emit_pinned(message):
+    current_app.extensions["socketio"].emit("chat:pinned", {"message": message}, to=CHAT_ROOM,
+                                            namespace=CHAT_NAMESPACE)
+
+
+def set_pinned_message(message):
+    """置頂一則訊息（public_message 格式）；已經是同一則時不重送，回傳是否改變。"""
+    pinned = current_app.extensions["chat_pinned"]
+    with pinned.lock:
+        if pinned.message is not None and pinned.message["id"] == message["id"]:
+            return False
+        pinned.message = message
+        _emit_pinned(message)
+        return True
+
+
+def clear_pinned_message(message_id=None):
+    """取消置頂；給 message_id 時只在置頂的正是那一則時清除。回傳是否改變。"""
+    pinned = current_app.extensions["chat_pinned"]
+    with pinned.lock:
+        if pinned.message is None or (message_id is not None and pinned.message["id"] != message_id):
+            return False
+        pinned.message = None
+        _emit_pinned(None)
+        return True
 
 
 def clean_text(value, max_length, *, label="訊息", allow_empty=False):
@@ -162,9 +203,12 @@ def register_chat_handlers(socketio):
                 join_room(CHAT_ROOM)
                 messages = [public_message(item) for item in current_app.extensions["chat_store"].recent_messages()]
                 # 資料庫讀取在 room.lock 外；只在鎖內讀主播代號並送出，與 sync_chat_host 的 chat:host 依序送達。
+                # 置頂訊息同理：在置頂的鎖內讀取並送出，與 chat:pinned 廣播依序送達。
                 live_room = current_app.extensions["webrtc_room"]
-                with live_room.lock:
-                    emit("chat:history", {"messages": messages, "host": live_host_key(live_room)})
+                pinned = current_app.extensions["chat_pinned"]
+                with live_room.lock, pinned.lock:
+                    emit("chat:history", {"messages": messages, "host": live_host_key(live_room),
+                                          "pinned": pinned.message})
         except StorageError:
             with lock:
                 connections.pop(request.sid, None)

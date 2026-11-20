@@ -22,6 +22,8 @@ const theaterSource = await readFile(new URL("../static/js/theater.js", import.m
 const theaterUrl = `data:text/javascript;base64,${Buffer.from(theaterSource).toString("base64")}`;
 const liveInfoSource = await readFile(new URL("../static/js/live-info.js", import.meta.url), "utf8");
 const liveInfoUrl = `data:text/javascript;base64,${Buffer.from(liveInfoSource).toString("base64")}`;
+const thumbnailSource = await readFile(new URL("../static/js/thumbnail.js", import.meta.url), "utf8");
+const thumbnailUrl = `data:text/javascript;base64,${Buffer.from(thumbnailSource).toString("base64")}`;
 let moduleNumber = 0;
 
 // 觀眾端讀標記用的假 canvas：getImageData 依 currentCode() 產生標記區的像素（上排位元、下排反相；null 為中灰）。
@@ -229,6 +231,8 @@ async function withPage(page, options, body) {
     "music-volume", "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note",
     "filter-note", "screen-video", "toggle-screen", "screen-pip", "screen-audio", "screen-note",
     "superchat-stage", "superchat-empty", "superchat-queue", "latency-test", "latency-test-status",
+    "thumbnail-auto", "thumbnail-fix", "thumbnail-upload", "thumbnail-file", "thumbnail-note", "thumbnail-status",
+    "thumbnail-preview", "thumbnail-empty",
   ] : [
     "remote-video", "watch-status", "watch-error", "media-state", "play-media", "retry-watch",
     "stat-latency", "stat-resolution", "stat-fps", "stat-bitrate", "stat-route", "stat-buffer-target",
@@ -287,6 +291,8 @@ async function withPage(page, options, body) {
       Object.assign(element, makeMarkerCanvas(options.markerCode));
       markerCanvases.push(element);
     }
+    // 主播頁首頁縮圖用的 canvas：指定 thumbnailCanvas 的測試才能輸出 JPEG，其餘等同不支援。
+    if (tag === "canvas" && options.thumbnailCanvas) return options.thumbnailCanvas();
     return element;
   };
   // 與 template 相同的初始值：滑桿預設音樂 50%、麥克風 100%；鏡頭小視窗預設勾選；標籤與預覽預設隱藏。
@@ -294,7 +300,7 @@ async function withPage(page, options, body) {
   const initiallyChecked = new Set(["screen-pip"]);
   const initiallyHidden = new Set([
     "screen-video", "filter-note", "screen-badge", "filter-canvas", "tts-unlock", "superchat-queue", "daily-claim",
-    "latency-error",
+    "latency-error", "thumbnail-preview",
   ]);
   for (const id of elementIds) {
     const classes = new Set();
@@ -431,6 +437,8 @@ async function withPage(page, options, body) {
     install("SpeechSynthesisUtterance", options.speech?.Utterance);
     // 延遲測試的時間：指定 now 的測試以假的 performance.now() 控制，其餘沿用 Node 內建。
     if (options.now) install("performance", { now: options.now });
+    // 主播上傳首頁縮圖：指定 createImageBitmap 的測試才能解碼圖片檔（Node 本來就沒有）。
+    install("createImageBitmap", options.createImageBitmap);
     const pageSource = await readFile(new URL(`../static/js/${page}.js`, import.meta.url), "utf8");
     assert.ok(pageSource.includes('from "./webrtc-common.js";'), "必須使用實際 common module，不能略過 import");
     assert.ok(pageSource.includes('from "./gifts.js";'), "必須使用實際 gifts module，不能略過 import");
@@ -440,6 +448,7 @@ async function withPage(page, options, body) {
     assert.ok(pageSource.includes('from "./viewer-quality.js";'), "必須使用實際 viewer-quality module，不能略過 import");
     if (page === "broadcast") {
       assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
+      assert.ok(pageSource.includes('from "./thumbnail.js";'), "必須使用實際 thumbnail module，不能略過 import");
     } else {
       assert.ok(pageSource.includes('from "./theater.js";'), "必須使用實際 theater module，不能略過 import");
       assert.ok(pageSource.includes('from "./live-info.js";'), "必須使用實際 live-info module，不能略過 import");
@@ -452,6 +461,7 @@ async function withPage(page, options, body) {
       .replace('from "./viewer-quality.js";', `from "${qualityUrl}";`)
       .replace('from "./theater.js";', `from "${theaterUrl}";`)
       .replace('from "./live-info.js";', `from "${liveInfoUrl}";`)
+      .replace('from "./thumbnail.js";', `from "${thumbnailUrl}";`)
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
@@ -3272,5 +3282,158 @@ test("觀眾頁被限流時選單改回伺服器記住的值；主播端不支�
 
     await choose("high");
     assert.equal(note(), "等待主播端套用「高」…", "重新選擇時清除提示");
+  });
+});
+
+// ===== 首頁縮圖（主播後台） =====
+// 假的縮圖 canvas：記錄繪製來源；toBlob 回傳小於上限的假 JPEG。
+function thumbnailCanvases() {
+  const created = [];
+  const factory = () => {
+    const draws = [];
+    const canvas = {
+      width: 300, height: 150, draws,
+      getContext: (type) => (type === "2d" ? {
+        fillStyle: "", fillRect() {}, drawImage: (source, ...args) => draws.push({ source, args }),
+      } : null),
+      toBlob: (callback) => callback({
+        type: "image/jpeg", size: 5, arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0x00, 0xff, 0xd9]).buffer,
+      }),
+    };
+    created.push(canvas);
+    return canvas;
+  };
+  return { created, factory };
+}
+
+const thumbnailUploads = (outgoing) => outgoing.filter((item) => item.event === "broadcast:thumbnail");
+const thumbnailTimers = (timers, delay) => [...timers].filter(([, timer]) => timer.delay === delay);
+async function fireThumbnailTimer(timers, delay) {
+  const [[id, timer]] = thumbnailTimers(timers, delay);
+  timers.delete(id);
+  timer.callback();
+  await settle();
+}
+const pressedThumbnail = (elements) => ["thumbnail-auto", "thumbnail-fix", "thumbnail-upload"]
+  .filter((id) => elements.get(id).attributes.get("aria-pressed") === "true");
+
+test("首頁縮圖：開播後才能設定；自動每 30 秒抓送給觀眾的畫面（含濾鏡），固定畫面停止自動，停播後重設且不留計時器", async () => {
+  const stream = hdStream();
+  const canvases = thumbnailCanvases();
+  await withPage("broadcast", { capture: async () => stream, thumbnailCanvas: canvases.factory }, async (context) => {
+    const { elements, outgoing, timers, handlers } = context;
+    const ids = ["thumbnail-auto", "thumbnail-fix", "thumbnail-upload"];
+    assert.ok(ids.every((id) => elements.get(id).disabled), "開播前停用");
+    assert.match(elements.get("thumbnail-note").textContent, /開播後可設定/);
+    await startHost(context, stream);
+    assert.ok(ids.every((id) => !elements.get(id).disabled));
+    assert.deepEqual(pressedThumbnail(elements), ["thumbnail-auto"], "預設自動");
+    assert.equal(thumbnailTimers(timers, 1500).length, 1, "約 1.5 秒後抓第一張");
+    assert.equal(thumbnailUploads(outgoing).length, 0);
+
+    await fireThumbnailTimer(timers, 1500);
+    const [first] = thumbnailUploads(outgoing);
+    assert.equal(first.payload.stream_id, "stream-one");
+    assert.ok(first.payload.image instanceof ArrayBuffer, "以二進位送出 JPEG");
+    assert.equal(canvases.created[0].draws[0].source, elements.get("local-video"), "沒開濾鏡時抓鏡頭畫面");
+    assert.deepEqual(canvases.created[0].draws[0].args, [0, 0, 640, 360]);
+    assert.equal(elements.get("thumbnail-preview").hidden, false, "預覽顯示伺服器接受的縮圖");
+    assert.match(elements.get("thumbnail-preview").src, /^blob:/);
+    assert.equal(elements.get("thumbnail-empty").hidden, true);
+    assert.equal(elements.get("thumbnail-status").textContent, "首頁縮圖已更新。");
+    assert.equal(thumbnailTimers(timers, 30000).length, 1, "之後每 30 秒一次");
+
+    // 開濾鏡後，自動抓的是濾鏡 canvas（和觀眾看到的一樣）。
+    filterButton(elements, "grayscale").click();
+    await settle();
+    await fireThumbnailTimer(timers, 30000);
+    assert.equal(canvases.created.at(-1).draws[0].source, elements.get("filter-canvas"));
+    assert.equal(thumbnailUploads(outgoing).length, 2);
+
+    // 固定目前畫面：立即上傳、停止自動。
+    elements.get("thumbnail-fix").click();
+    await settle();
+    assert.equal(thumbnailUploads(outgoing).length, 3);
+    assert.deepEqual(pressedThumbnail(elements), ["thumbnail-fix"]);
+    assert.equal(thumbnailTimers(timers, 30000).length, 0);
+    assert.equal(elements.get("thumbnail-status").textContent, "已固定成目前的直播畫面。");
+
+    // 伺服器拒絕（例如限流）時顯示原因，模式不變。
+    handlers.set("broadcast:thumbnail", (_payload, ack) => ack(null, {
+      ok: false, code: "RATE_LIMITED", error: "縮圖更新太頻繁，請稍候再試（每 60 秒最多 10 次）。",
+    }));
+    elements.get("thumbnail-fix").click();
+    await settle();
+    assert.equal(elements.get("thumbnail-status").textContent, "縮圖更新太頻繁，請稍候再試（每 60 秒最多 10 次）。");
+    handlers.delete("broadcast:thumbnail");
+
+    // 改回自動：立即抓一張並恢復計時器；已經是自動時再按不多抓。
+    elements.get("thumbnail-auto").click();
+    await settle();
+    assert.equal(thumbnailUploads(outgoing).length, 5);
+    assert.deepEqual(pressedThumbnail(elements), ["thumbnail-auto"]);
+    elements.get("thumbnail-auto").click();
+    await settle();
+    assert.equal(thumbnailUploads(outgoing).length, 5);
+    assert.equal(thumbnailTimers(timers, 30000).length, 1);
+
+    elements.get("stop-broadcast").click();
+    await settle();
+    assert.equal(timers.size, 0, "停播後沒有縮圖計時器");
+    assert.ok(ids.every((id) => elements.get(id).disabled));
+    assert.deepEqual(pressedThumbnail(elements), []);
+    assert.equal(elements.get("thumbnail-preview").hidden, true);
+    assert.equal(elements.get("thumbnail-empty").hidden, false);
+    assert.equal(elements.get("thumbnail-status").textContent, "");
+    assert.match(elements.get("thumbnail-note").textContent, /開播後可設定/);
+  });
+});
+
+test("首頁縮圖：分享螢幕時抓螢幕畫面；上傳圖片在瀏覽器解碼、縮小後重新壓成 JPEG", async () => {
+  const stream = hdStream();
+  const canvases = thumbnailCanvases();
+  const display = makeStream({ video: { width: 1920, height: 1080 } });
+  const bitmap = { width: 4032, height: 3024, closed: 0, close() { this.closed += 1; } };
+  const decoded = [];
+  await withPage("broadcast", {
+    capture: async () => stream, display: async () => display, thumbnailCanvas: canvases.factory,
+    createImageBitmap: async (file, options) => { decoded.push({ file, options }); return bitmap; },
+  }, async (context) => {
+    const { elements, outgoing } = context;
+    screenPreview(elements);
+    elements.get("screen-pip").checked = false;
+    await startHost(context, stream);
+    elements.get("toggle-screen").click();
+    await settle();
+    elements.get("thumbnail-fix").click();
+    await settle();
+    assert.equal(canvases.created.at(-1).draws[0].source, elements.get("screen-video"), "分享螢幕時抓螢幕畫面");
+    assert.deepEqual(canvases.created.at(-1).draws[0].args, [0, 0, 640, 360]);
+
+    // 上傳圖片：按鈕打開檔案選擇；選好後解碼（依照片方向轉正）、縮小並重新壓縮，再上傳。
+    let opened = 0;
+    elements.get("thumbnail-file").addEventListener("click", () => { opened += 1; });
+    elements.get("thumbnail-upload").click();
+    assert.equal(opened, 1);
+    const file = { name: "cover.jpg", type: "image/jpeg", size: 3_000_000 };
+    elements.get("thumbnail-file").files = [file];
+    elements.get("thumbnail-file").value = "C:\\fakepath\\cover.jpg";
+    elements.get("thumbnail-file").fire("change");
+    await settle();
+    assert.equal(elements.get("thumbnail-file").value, "", "清掉選擇，同一個檔案可以再選");
+    assert.deepEqual(decoded, [{ file, options: { imageOrientation: "from-image" } }]);
+    assert.equal(canvases.created.at(-1).draws[0].source, bitmap);
+    assert.deepEqual(canvases.created.at(-1).draws[0].args, [0, 0, 480, 360], "4:3 照片縮到 360 高、不裁切");
+    assert.equal(bitmap.closed, 1, "解碼後的圖片已釋放");
+    assert.equal(thumbnailUploads(outgoing).length, 2);
+    assert.deepEqual(pressedThumbnail(elements), ["thumbnail-upload"]);
+    assert.equal(elements.get("thumbnail-status").textContent, "已換成你上傳的圖片。");
+
+    // 不是圖片的檔案：說明原因、不上傳、維持上傳圖片模式。
+    elements.get("thumbnail-file").files = [{ name: "notes.txt", type: "text/plain", size: 10 }];
+    elements.get("thumbnail-file").fire("change");
+    await settle();
+    assert.equal(thumbnailUploads(outgoing).length, 2);
+    assert.match(elements.get("thumbnail-status").textContent, /請選擇圖片檔/);
   });
 });

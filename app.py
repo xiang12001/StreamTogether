@@ -6,17 +6,18 @@ from datetime import timedelta
 from pathlib import Path
 
 from dotenv import dotenv_values
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 from flask_socketio import SocketIO
 
 from auth import login_required, register_auth
-from chat import ChatRateLimiter, register_chat_handlers, sync_chat_host
+from chat import ChatRateLimiter, PinnedMessage, register_chat_handlers, sync_chat_host
 from database import create_store
 from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
 from latency import register_latency_handlers
 from live_info import format_elapsed, public_live_info, register_live_info_handlers
 from quality import register_quality_handlers
+from thumbnail import register_thumbnail_handlers, thumbnail_data
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
 
 
@@ -60,6 +61,8 @@ def create_app(test_config=None):
     # 聊天限流狀態只在記憶體；正式環境固定 1 個 worker，重新啟動即重設。
     app.extensions["chat_rate_limiter"] = ChatRateLimiter()
     app.extensions["chat_message_lock"] = RLock()
+    # 置頂訊息只在記憶體、只屬於目前這一場；由 interactions.py 的主播管理設定，停播時清除。
+    app.extensions["chat_pinned"] = PinnedMessage()
     store = create_store(app.config, BASE_DIR)
     app.extensions["db_store"] = store
     app.extensions["chat_store"] = store
@@ -76,6 +79,7 @@ def create_app(test_config=None):
         register_latency_handlers(socketio)
         register_quality_handlers(socketio)
         register_live_info_handlers(socketio)
+        register_thumbnail_handlers(socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
@@ -101,6 +105,21 @@ def create_app(test_config=None):
     def live_status():
         response = jsonify(live_snapshot())
         response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/live/thumbnail")
+    def live_thumbnail():
+        # 首頁直播卡片的縮圖（thumbnail.py）：只讀記憶體。版本必須是這一場的最新版本，換圖或停播後舊網址回 404。
+        # 不留在瀏覽器或代理的快取裡；固定以 JPEG 回應，不讓瀏覽器猜測內容類型。
+        live_room = app.extensions["webrtc_room"]
+        with live_room.lock:
+            data = thumbnail_data(live_room, request.args.get("v"))
+        if data is None:
+            return "", 404, {"Cache-Control": "no-store"}
+        response = app.response_class(data, mimetype="image/jpeg")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'none'"
         return response
 
     @app.get("/chat")

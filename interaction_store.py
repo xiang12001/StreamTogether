@@ -43,6 +43,24 @@ class InteractionStoreMixin:
                               "VALUES (?, ?, ?)", (message_id, moderator_id, timestamp()))
         return {"id": message_id, "deleted": True, "content": REMOVED_MESSAGE}
 
+    def pinnable_message(self, message_id):
+        """置頂用的唯讀查詢：回傳一則未被移除的留言（含 user_id，只給伺服器算名字顏色與徽章代號）。
+
+        找不到或已被主播移除時丟出 InteractionError；不寫入任何資料，置頂狀態只在伺服器記憶體。
+        """
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(cursor,
+                          "SELECT m.id, m.user_id, m.nickname, m.content, m.created_at, d.message_id AS deleted_id "
+                          "FROM messages AS m LEFT JOIN message_moderations AS d ON d.message_id = m.id "
+                          "WHERE m.id = ?", (message_id,))
+            row = cursor.fetchone()
+        if row is None:
+            raise InteractionError("NOT_FOUND", "找不到這則留言。")
+        message = dict(row)
+        if message.pop("deleted_id") is not None:
+            raise InteractionError("MESSAGE_DELETED", "這則留言已被移除，不能置頂。")
+        return message
+
     def create_poll(self, token_hash, host_id, stream_id, question, options):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             self._interaction_user(cursor, token_hash, host_id)

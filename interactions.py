@@ -1,6 +1,10 @@
-"""主播軟刪除留言與一人一票活動；所有權限都由伺服器驗證。
+"""主播軟刪除留言、置頂留言與一人一票活動；所有權限都由伺服器驗證。
 
-鎖的順序固定為 room.lock → write_lock → chat_message_lock，不可反向取得：
+置頂留言（moderation:pin／moderation:unpin）：一次一則，只能置頂本場直播的留言（與刪留言相同的範圍），
+主播自己的留言也可以置頂。置頂狀態只在伺服器記憶體（chat.PinnedMessage），換場（停播、主播斷線、登出）、
+該則留言被刪除時自動清除，並以 chat:pinned 通知聊天室。不寫資料庫、不需要遷移。
+
+鎖的順序固定為 room.lock → write_lock → chat_message_lock → 置頂的鎖，不可反向取得：
 
 - room.lock（LiveRoom，WebRTC signaling 共用）：這裡只用來複製直播狀態，持有期間不做資料庫 I/O。
   唯一例外是開播／停播時由 webrtc.emit_state 呼叫的 stream_changed（每場各一次）。
@@ -8,7 +12,8 @@
   寫入在鎖內確認「仍是同一場」才進資料庫交易；換場在鎖內更新目前場次並結束舊投票。
   因此停播在寫入之前發生時寫入會被拒絕，在之後發生時會等寫入 commit 再結束該題，
   不會留下屬於已結束場次的進行中投票。寫入路徑在此鎖內不再取得 room.lock。
-- chat_message_lock：刪留言與聊天存檔／廣播互斥，避免先刪除才收到原文。
+- chat_message_lock：刪留言、置頂與聊天存檔／廣播互斥，避免先刪除才收到原文。
+- 置頂的鎖（chat.PinnedMessage.lock）：最內層，只保護置頂狀態與 chat:pinned 廣播的順序。
 
 限流器與廣播合併器各有自己的小鎖，持有期間不取得任何其他鎖。
 唯讀的 poll:sync／moderation:sync 不取得 write_lock，資料庫查詢也不在任何鎖內。
@@ -24,7 +29,8 @@ import time
 from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
-from chat import CHAT_NAMESPACE, CHAT_ROOM, clean_text
+from chat import (CHAT_NAMESPACE, CHAT_ROOM, clean_text, clear_pinned_message, public_message,
+                  set_pinned_message)
 from database import StorageError
 from interaction_store import InteractionError
 from webrtc import WEBRTC_NAMESPACE
@@ -36,6 +42,8 @@ SYNC_WINDOW_SECONDS = 5.0
 # 刪留言：每位主播（登入工作階段）任意 10 秒內最多 5 則。
 MODERATION_LIMIT = 5
 MODERATION_WINDOW_SECONDS = 10.0
+# 置頂與取消置頂共用一個額度，與刪留言分開計算（同一個限流器的另一種 kind），上限與視窗相同。
+PIN_KIND = "pin"
 # 短時間內的多次投票變更合併成一次廣播；設定 POLL_CHANGE_DELAY 可調整，None 代表只由 flush() 送出（測試用）。
 POLL_CHANGE_DELAY = 0.3
 # 換場時未能結束舊投票，每隔幾秒在背景重試，直到成功（或下一次換場成功）；
@@ -330,7 +338,45 @@ def register_interaction_handlers(socketio):
                 result = store().moderate_message(token_hash, user["id"], message_id)
                 socketio.emit("chat:deleted", result, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
                 socketio.emit("moderation:deleted", result, namespace=WEBRTC_NAMESPACE)
+                # 被刪的正是置頂訊息：一起取消置頂，聊天室頂端不再顯示原文。
+                clear_pinned_message(message_id)
         return {"ok": True, "message": result}
+
+    def pin_limited(token_hash):
+        # 通過主播檢查與格式檢查才計數，與刪留言分開計算。
+        if not state().moderation_limiter.allow(token_hash, PIN_KIND):
+            raise InteractionError("RATE_LIMITED", "置頂操作太快，請稍候再試。")
+
+    def pin_message(data):
+        live = live_snapshot()
+        require_host(live)
+        message_id = positive_id(data, "message_id")
+        pin_limited(session_token_hash())
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live)
+            after_message_id = current.stream[1]
+            if after_message_id is None:
+                raise InteractionError("MODERATION_UNAVAILABLE", "暫時無法確認本場留言範圍，本場無法置頂留言。")
+            if message_id <= after_message_id:
+                raise InteractionError("NOT_CURRENT_STREAM", "只能置頂本場直播的留言。")
+            # 與刪留言、聊天存檔共用鎖：讀到的一定是最新狀態，刪除後不會再被置頂。
+            with current_app.extensions["chat_message_lock"]:
+                message = public_message(store().pinnable_message(message_id))
+                changed = set_pinned_message(message)
+        return {"ok": True, "message": message, "changed": changed}
+
+    def unpin_message(data):
+        live = live_snapshot()
+        require_host(live)
+        message_id = positive_id(data, "message_id")
+        pin_limited(session_token_hash())
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live)
+            # 只取消指定的那一則：主播在另一個分頁已改置頂別則時，不會被舊畫面的按鈕取消。
+            changed = clear_pinned_message(message_id)
+        return {"ok": True, "changed": changed}
 
     def close_stale_locked(current, active_stream_id):
         """呼叫端須持有 write_lock：結束不屬於 active_stream_id 的進行中投票，回傳結束的題數。
@@ -404,6 +450,8 @@ def register_interaction_handlers(socketio):
                     current_app.logger.error("未能取得本場留言起點；本場暫停刪留言，請確認資料庫。")
             current.stream = (new_stream, after_message_id)
             current.moderation_limiter.clear()
+            # 置頂只屬於一場：停播（或開新的一場）時清除，聊天室收到 chat:pinned 後移除頂端的訊息。
+            clear_pinned_message()
             pending = current.stale_polls_pending
         if closed:
             current.notifier.mark()
@@ -421,6 +469,7 @@ def register_interaction_handlers(socketio):
         "moderation:sync": rate_limited("moderation:sync", moderation_sync),
         "poll:sync": rate_limited("poll:sync", poll_sync),
         "moderation:delete": delete_message,
+        "moderation:pin": pin_message, "moderation:unpin": unpin_message,
         "poll:create": create, "poll:vote": vote, "poll:close": close,
     }.items():
         socketio.on_event(event, guarded(handler), namespace=WEBRTC_NAMESPACE)

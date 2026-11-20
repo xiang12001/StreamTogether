@@ -8,7 +8,7 @@
 - 以既有的 SlidingWindowLimiter 限流：每次登入任意 30 秒內最多 5 次，通過主播檢查才計數。
 - 標題真的改變時廣播 stream:state；stream_id 不變，觀眾頁只更新文字、不會重新連線。
 
-公開資料（public_live_info）只有直播狀態、標題、主播名稱、觀看人數與已直播時間，
+公開資料（public_live_info）只有直播狀態、標題、主播名稱、觀看人數、已直播時間與縮圖版本（thumbnail.py），
 不含帳號 id、連線 SID 或場次編號。狀態只在伺服器記憶體，不寫資料庫、不需要遷移。
 
 鎖：標題由 room.lock 保護（與開播、停播同一把鎖）。限流器有自己的小鎖，持有期間不取得其他鎖。
@@ -61,6 +61,7 @@ def public_live_info(live_room):
         return {"live": False}
     started_at = live_room.started_at
     elapsed = max(0, live_room.now_ms() - started_at) if started_at is not None else None
+    thumbnail = live_room.thumbnail
     return {
         "live": True,
         "title": live_room.title,
@@ -68,6 +69,8 @@ def public_live_info(live_room):
         # 和 viewers:count 相同：已加入觀眾的觀看頁分頁數（含訪客、不含主播連線）。
         "viewers": len(live_room.viewers),
         "elapsed_ms": elapsed,
+        # 縮圖版本（thumbnail.py，每次上傳換一個隨機字串）；首頁以 /api/live/thumbnail?v=版本 讀圖。還沒有縮圖時為 None。
+        "thumbnail": thumbnail["version"] if thumbnail is not None else None,
     }
 
 
