@@ -387,6 +387,25 @@ button:disabled {
   color: var(--live);
 }
 
+/* 主播設定的縮圖：填滿 16:9 預覽框、完整顯示不裁切（與播放器相同的黑底）；沒有縮圖時顯示圓點。 */
+.live-card-preview {
+  position: relative;
+  overflow: hidden;
+}
+
+.live-card-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.live-card-thumb[hidden],
+.live-card-preview [hidden] {
+  display: none;
+}
+
 .live-card h2 {
   font-size: var(--fs-lg);
 }

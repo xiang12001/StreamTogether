@@ -1,7 +1,8 @@
 /** 首頁直播卡片：定期向 /api/live 取得公開的直播資訊，已直播時間每秒往上加。
  *
- * 伺服器只回傳直播狀態、標題、主播名稱、觀看人數與已直播毫秒，不含帳號 id 或連線資訊；
+ * 伺服器只回傳直播狀態、標題、主播名稱、觀看人數、已直播毫秒與縮圖版本，不含帳號 id 或連線資訊；
  * 所有文字都以 textContent 寫入。沒開播時顯示「目前沒有直播」，整張卡片仍是進入觀眾頁的連結。
+ * 縮圖：主播在後台設定（自動每 30 秒、固定畫面或上傳圖片），版本改變時才換圖；沒有縮圖或讀不到時顯示圓點。
  */
 import { UptimeClock, formatViewers, hostNameOf } from "./live-info.js";
 
@@ -9,6 +10,15 @@ import { UptimeClock, formatViewers, hostNameOf } from "./live-info.js";
 export const REFRESH_MS = 15000;
 const LIVE_SUMMARY = "點這裡進入直播間，和其他觀眾一起看、一起聊。";
 const IDLE_SUMMARY = "可以先進入直播間等待，主播開播後會自動連線。";
+// 縮圖版本是伺服器產生的隨機字串（secrets.token_urlsafe）；格式不符時當作沒有縮圖，不拼進網址。
+export const THUMBNAIL_PATH = "/api/live/thumbnail";
+const THUMBNAIL_VERSION = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** 直播中且有縮圖時回傳讀圖網址（帶版本），否則 null。 */
+export function thumbnailUrl(value) {
+  const version = value?.live === true ? value.thumbnail : null;
+  return typeof version === "string" && THUMBNAIL_VERSION.test(version) ? `${THUMBNAIL_PATH}?v=${version}` : null;
+}
 
 // 伺服器資料的最小檢查：格式不符的欄位當作沒有，不讓錯誤資料蓋掉畫面。
 export function normalizeLiveInfo(value) {
@@ -26,14 +36,36 @@ export class LiveCard {
   constructor(elements, { now } = {}) {
     this.elements = elements;
     this.uptime = new UptimeClock(elements.uptime, now ? { now } : undefined);
+    const { thumb, dot } = elements;
+    // 伺服器版面已經放好的縮圖網址；同一張不重新載入。
+    this.thumbnail = thumb.getAttribute?.("src") || null;
+    // 讀不到（例如剛好停播或換圖，舊網址回 404）時改顯示圓點，等下一次更新換成新版本。
+    const failed = () => {
+      thumb.hidden = true;
+      dot.hidden = false;
+    };
+    thumb.addEventListener?.("error", failed);
+    // JavaScript 載入前就已經讀取失敗的圖片不會再觸發 error 事件。
+    if (this.thumbnail && thumb.complete && thumb.naturalWidth === 0) failed();
+  }
+
+  showThumbnail(url) {
+    const { thumb, dot } = this.elements;
+    if (url === this.thumbnail) return;
+    this.thumbnail = url;
+    if (url) thumb.src = url;
+    else thumb.removeAttribute?.("src");
+    thumb.hidden = !url;
+    dot.hidden = !!url;
   }
 
   render(value) {
     const info = normalizeLiveInfo(value);
-    const { card, badge, preview, heading, meta, host, viewers, summary } = this.elements;
+    const { card, badge, dot, heading, meta, host, viewers, summary } = this.elements;
     card.classList.toggle("is-live", info.live);
     badge.classList.toggle("is-live", info.live);
-    preview.textContent = info.live ? "●" : "◌";
+    dot.textContent = info.live ? "●" : "◌";
+    this.showThumbnail(thumbnailUrl(value));
     heading.textContent = info.live ? info.title || "主播正在直播" : "目前沒有直播";
     heading.classList.toggle("live-card-title", info.live && !!info.title);
     meta.hidden = !info.live;
@@ -101,7 +133,8 @@ const cardElement = globalThis.document?.getElementById("live-card");
 if (cardElement) {
   const byId = (id) => document.getElementById(id);
   const card = new LiveCard({
-    card: cardElement, badge: byId("live-card-badge"), preview: byId("live-card-preview"),
+    card: cardElement, badge: byId("live-card-badge"),
+    thumb: byId("live-card-thumb"), dot: byId("live-card-dot"),
     heading: byId("live-card-heading"), meta: byId("live-card-meta"), host: byId("live-card-host"),
     viewers: byId("live-card-viewers"), uptime: byId("live-card-uptime"), summary: byId("live-card-summary"),
   });

@@ -147,6 +147,28 @@
             <p id="effects-error" class="media-error" role="alert"></p>
           </section>
 
+          {# 首頁直播卡片的縮圖：自動每 30 秒抓一次送給觀眾的畫面、固定目前畫面，或上傳圖片。都在這台電腦縮小並重新壓成 JPEG
+             （不含照片的位置等資訊）後上傳；伺服器檢查格式與大小，只存在記憶體，停播後清除。狀態與預覽由 broadcast.js 設定。 #}
+          <section class="thumbnail-panel card" aria-labelledby="thumbnail-heading">
+            <h2 id="thumbnail-heading" class="card-title">首頁縮圖<span class="muted">只在這一場有效，停播後清除</span></h2>
+            <div class="thumbnail-layout">
+              <div class="thumbnail-frame">
+                <img id="thumbnail-preview" class="thumbnail-preview" alt="目前的首頁縮圖" hidden>
+                <span id="thumbnail-empty" class="thumbnail-empty">尚無縮圖</span>
+              </div>
+              <div class="thumbnail-controls">
+                <div class="thumbnail-modes" role="group" aria-label="首頁縮圖來源（直播中才能切換）">
+                  <button id="thumbnail-auto" class="secondary-button" type="button" aria-pressed="false" disabled>自動</button>
+                  <button id="thumbnail-fix" class="secondary-button" type="button" aria-pressed="false" disabled>固定目前畫面</button>
+                  <button id="thumbnail-upload" class="secondary-button" type="button" aria-pressed="false" disabled>上傳圖片</button>
+                  <input id="thumbnail-file" class="visually-hidden" type="file" accept="image/*" tabindex="-1" aria-hidden="true" disabled>
+                </div>
+                <p id="thumbnail-note" class="stats-note">開播後可設定首頁直播卡片的縮圖；縮圖只在這一場有效，停播後清除。</p>
+                <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
+              </div>
+            </div>
+          </section>
+
           <section class="card" aria-labelledby="quality-heading">
             <h2 id="quality-heading" class="card-title">連線數據</h2>
             <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>

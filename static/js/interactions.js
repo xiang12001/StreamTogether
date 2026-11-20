@@ -265,6 +265,13 @@ export function createInteractions(doc, socket, {
   doc.addEventListener("host:delete-message", (event) => {
     void perform("moderation:delete", { message_id: event.detail.id });
   });
+  // 置頂／取消置頂：聊天室（chat.js）的按鈕送來留言 id；結果由伺服器以 chat:pinned 通知所有聊天室，這裡只顯示錯誤。
+  doc.addEventListener("host:pin-message", (event) => {
+    void perform("moderation:pin", { message_id: event.detail.id });
+  });
+  doc.addEventListener("host:unpin-message", (event) => {
+    void perform("moderation:unpin", { message_id: event.detail.id });
+  });
   element("interaction-refresh").addEventListener("click", () => { error.textContent = ""; void sync(); });
   socket.on("connect", () => { void sync(); });
   socket.on("stream:state", (data) => {

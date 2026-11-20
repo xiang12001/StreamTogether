@@ -1296,6 +1296,75 @@
   background: var(--accent);
 }
 
+/* 首頁縮圖：左邊 16:9 預覽（和首頁卡片相同比例，完整顯示不裁切），右邊三種來源；窄螢幕上下排列。 */
+.thumbnail-layout {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.thumbnail-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #000;
+}
+
+.thumbnail-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.thumbnail-preview[hidden],
+.thumbnail-empty[hidden] {
+  display: none;
+}
+
+.thumbnail-empty {
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+}
+
+.thumbnail-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 目前的來源用品牌色標示（不是關閉鏡頭那種警示色）。 */
+.live-page .thumbnail-modes button[aria-pressed="true"]:not(:disabled) {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.live-page .thumbnail-modes button[aria-pressed="true"]:not(:disabled):hover {
+  color: var(--text);
+  background: var(--accent);
+}
+
+.thumbnail-controls .stats-note {
+  margin: var(--space-2) 0 0;
+}
+
+@media (max-width: 38rem) {
+  .thumbnail-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .thumbnail-modes button {
+    flex: 1 1 auto;
+  }
+}
+
 .music-picker {
   display: flex;
   align-items: center;

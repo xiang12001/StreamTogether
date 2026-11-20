@@ -40,9 +40,12 @@ const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "
 
 function withChat({ guest = false, host = false, username } = {}) {
   const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
-    "character-count", "messages", "empty-chat", "chat-login-prompt", "emoji-toggle", "emoji-picker", "mention-menu"];
+    "character-count", "messages", "empty-chat", "chat-login-prompt", "emoji-toggle", "emoji-picker", "mention-menu",
+    "chat-pinned"];
   const elements = new Map(ids.map((id) => [id, element()]));
   elements.get("chat-login-prompt").hidden = true;
+  // 置頂區與模板相同：預設隱藏，訪客頁也有。
+  elements.get("chat-pinned").hidden = true;
   elements.get("mention-menu").id = "mention-menu";
   // 模板把登入帳號名稱放在表單的 data-username（不是帳號 id）。
   if (username !== undefined) elements.get("chat-form").dataset.username = username;
@@ -81,6 +84,8 @@ function withChat({ guest = false, host = false, username } = {}) {
       createElement: () => element(),
       createDocumentFragment: () => Object.assign(element(), { isFragment: true }),
     },
+    // 主播管理按鈕以 CustomEvent 通知 interactions.js；測試只需要 type 與 detail。
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     io(namespace, settings) {
       ioCalls += 1;
       assert.equal(namespace, "/chat");
@@ -287,7 +292,8 @@ test("只有主播管理頁收到有效權限才顯示刪除按鈕，停播立�
   // afterMessageId: 0 代表這場開播前沒有任何留言，所有觀眾留言都屬於本場。
   documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 0 } });
   assert.equal(elements.get("messages").children[0].children[2].textContent, "刪除留言");
-  assert.equal(elements.get("messages").children[1].children.length, 2);
+  // 自己的留言沒有刪除按鈕（可以置頂，見下方置頂的測試）。
+  assert.ok(!elements.get("messages").children[1].children.some((node) => node.textContent === "刪除留言"));
   documentEvents.get("host:permissions")({ detail: { allowed: false } });
   assert.equal(elements.get("messages").children[0].children.length, 2);
 });
@@ -329,7 +335,7 @@ test("刪除按鈕只出現在本場留言（id 大於起點）；不知道起�
   documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
   assert.equal(rows()[0].children.length, 2, "上一場的留言沒有刪除按鈕");
   assert.equal(rows()[1].children[2].textContent, "刪除留言");
-  assert.equal(rows()[2].children.length, 2, "自己的留言沒有刪除按鈕");
+  assert.ok(!rows()[2].children.some((node) => node.textContent === "刪除留言"), "自己的留言沒有刪除按鈕");
 });
 
 // ===== 名字顏色與主播徽章 =====
@@ -552,4 +558,91 @@ test("重新連線時以新的歷史紀錄更新主播代號", () => {
   // 斷線期間主播停播；重新連上時的歷史紀錄沒有主播。
   socket.server("chat:history", { host: null, messages: [host] });
   assert.equal(badgeOf(elements.get("messages").children[0]), undefined);
+});
+
+// ===== 置頂訊息 =====
+const pinnedParts = (elements) => elements.get("chat-pinned").children;
+const pinnedItem = (elements) => pinnedParts(elements)[1];
+
+test("置頂訊息：訪客也看得到，隨歷史紀錄或 chat:pinned 顯示在聊天紀錄上方，內容只當作文字", () => {
+  const { socket, elements } = withChat({ guest: true });
+  const box = elements.get("chat-pinned");
+  socket.server("chat:history", { host: HOST_KEY, messages: [message(1)], pinned: null });
+  assert.equal(box.hidden, true);
+  const xss = '<img src=x onerror="alert(1)">';
+  const pinned = withIdentity(message(1, xss, "Host"), HOST_KEY, "#ff7a7a");
+  socket.server("chat:pinned", { message: pinned });
+  assert.equal(box.hidden, false);
+  assert.equal(pinnedParts(elements)[0].textContent, "📌 置頂訊息");
+  assert.equal(pinnedItem(elements).children[1].textContent, xss);
+  assert.equal(pinnedItem(elements).className, "chat-message chat-pinned-message");
+  assert.ok(badgeOf(pinnedItem(elements)), "主播的訊息在置頂區也有主播徽章");
+  assert.equal(nameOf(pinnedItem(elements)).style.color, "#ff7a7a");
+  assert.equal(pinnedParts(elements).length, 2, "訪客沒有取消按鈕");
+  // 置頂區是 aria-live：新訊息進來時不重建，螢幕閱讀器不會重複朗讀。
+  const shown = pinnedItem(elements);
+  socket.server("chat:message", message(2, "新訊息"));
+  assert.equal(pinnedItem(elements), shown);
+  // 停播：主播代號清除、置頂由伺服器清除。
+  socket.server("chat:host", { host: null });
+  assert.equal(badgeOf(pinnedItem(elements)), undefined);
+  socket.server("chat:pinned", { message: null });
+  assert.equal(box.hidden, true);
+  assert.equal(pinnedParts(elements).length, 0);
+  // 新連線的歷史紀錄帶著目前的置頂；格式錯誤當作沒有。
+  socket.server("chat:history", { messages: [], pinned: message(9, "連線時就有的置頂") });
+  assert.equal(pinnedItem(elements).children[1].textContent, "連線時就有的置頂");
+  for (const value of [{ id: "9", nickname: "x", content: "x", created_at: "x" }, { id: 9 }, "x", 5]) {
+    socket.server("chat:pinned", { message: value });
+    assert.equal(box.hidden, true, JSON.stringify(value));
+  }
+});
+
+test("置頂訊息被刪除時不再顯示原文", () => {
+  const { socket, elements } = withChat({ guest: true });
+  socket.server("chat:history", { messages: [message(3, "原文")], pinned: message(3, "原文") });
+  assert.equal(elements.get("chat-pinned").hidden, false);
+  socket.server("chat:deleted", { id: 3 });
+  assert.equal(elements.get("chat-pinned").hidden, true);
+  // 刪除後才遲到的置頂通知也不顯示原文。
+  socket.server("chat:pinned", { message: message(3, "原文") });
+  assert.equal(elements.get("chat-pinned").hidden, true);
+});
+
+test("主播後台：本場留言（含自己的）有「置頂」，置頂中的那則與置頂區有「取消置頂」，權限撤銷就消失", () => {
+  const { socket, elements, documentEvents } = withChat({ host: true });
+  const dispatched = [];
+  documentEvents.set("host:pin-message", (event) => dispatched.push(["pin", event.detail.id]));
+  documentEvents.set("host:unpin-message", (event) => dispatched.push(["unpin", event.detail.id]));
+  socket.server("chat:history", { messages: [message(1, "上一場"), message(2, "觀眾"), message(3, "own", "Host")] });
+  const rows = () => elements.get("messages").children;
+  const buttonOf = (row, text) => row.children.find((node) => node.textContent === text);
+  assert.ok(rows().every((row) => !buttonOf(row, "置頂")), "沒有權限時沒有置頂按鈕");
+  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
+  assert.equal(buttonOf(rows()[0], "置頂"), undefined, "上一場的留言不能置頂");
+  assert.equal(rows()[1].children[2].textContent, "刪除留言", "刪除按鈕維持原位");
+  assert.equal(rows()[1].children[3].textContent, "置頂");
+  assert.ok(buttonOf(rows()[2], "置頂"), "主播自己的留言也可以置頂");
+  buttonOf(rows()[2], "置頂").listeners.get("click")();
+  assert.deepEqual(dispatched, [["pin", 3]]);
+  socket.server("chat:pinned", { message: message(3, "own", "Host") });
+  assert.ok(buttonOf(rows()[2], "取消置頂"));
+  assert.equal(buttonOf(rows()[2], "置頂"), undefined);
+  const unpin = pinnedParts(elements)[2];
+  assert.equal(unpin.textContent, "取消置頂");
+  unpin.listeners.get("click")();
+  assert.deepEqual(dispatched.at(-1), ["unpin", 3]);
+  // 聊天室斷線或權限撤銷：按鈕消失，置頂內容照常顯示。
+  socket.connected = false;
+  socket.server("disconnect", "transport close");
+  assert.equal(pinnedParts(elements).length, 2);
+  socket.connected = true;
+  socket.server("connect");
+  documentEvents.get("host:permissions")({ detail: { allowed: false } });
+  assert.equal(pinnedParts(elements).length, 2);
+  assert.ok(rows().every((row) => !buttonOf(row, "置頂") && !buttonOf(row, "取消置頂")));
+  // 已移除的留言不能置頂。
+  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
+  socket.server("chat:deleted", { id: 2 });
+  assert.equal(buttonOf(rows()[1], "置頂"), undefined);
 });

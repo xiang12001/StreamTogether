@@ -34,6 +34,13 @@
   const AUTHOR_PATTERN = /^[0-9a-f]{16}$/;
   const COLOR_PATTERN = /^#[0-9a-f]{6}$/;
   let hostAuthor = null;
+  // 置頂訊息：主播置頂的一則留言，顯示在聊天紀錄上方，所有人（含訪客）都看得到；停播時伺服器自動清除。
+  // 由 chat:history（連線當下）與 chat:pinned（之後的變更）送來，格式與一般訊息相同、不含帳號 id，一律以 textContent 顯示。
+  // 主播後台在置頂區與本場留言旁顯示「置頂／取消置頂」，送出交給 interactions.js（host:pin-message／host:unpin-message）。
+  const pinnedBox = document.getElementById("chat-pinned");
+  let pinned = null;
+  // 上一次畫出的置頂區內容；相同時不重建。
+  let pinnedKey = JSON.stringify(null);
   let latestMessageId = 0;
   let historyReady = false;
   let sending = false;
@@ -124,9 +131,9 @@
     return badge;
   }
 
-  // identity：{author, color}，來自伺服器；格式不符時當作沒有帳號。
-  function messageItem(nickname, createdAt, content, identity = {}) {
-    const item = document.createElement("li");
+  // identity：{author, color}，來自伺服器；格式不符時當作沒有帳號。tag：聊天紀錄用 li，置頂區用 div。
+  function messageItem(nickname, createdAt, content, identity = {}, tag = "li") {
+    const item = document.createElement(tag);
     item.className = "chat-message";
     const metadata = document.createElement("div");
     metadata.className = "message-meta";
@@ -150,6 +157,55 @@
     metadata.append(author, time);
     item.append(metadata, body);
     return item;
+  }
+
+  // 伺服器送來的置頂訊息：欄位格式不符時當作沒有置頂。
+  function validPinned(value) {
+    const valid = Number.isInteger(value?.id) && typeof value.nickname === "string"
+      && typeof value.content === "string" && typeof value.created_at === "string";
+    return valid ? value : null;
+  }
+
+  // 主播後台才有：與刪除按鈕相同，只限本場留言（id 大於起點）、未被移除；主播自己的留言也可以置頂。
+  function canPin(message) {
+    return canModerate() && Number.isInteger(moderationAfterId) && message.id > moderationAfterId && !message.deleted;
+  }
+
+  function pinButton(id, isPinned) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = isPinned ? "secondary-button unpin-message" : "secondary-button pin-message";
+    button.textContent = isPinned ? "取消置頂" : "置頂";
+    button.addEventListener("click", () => {
+      document.dispatchEvent(new CustomEvent(isPinned ? "host:unpin-message" : "host:pin-message", { detail: { id } }));
+    });
+    return button;
+  }
+
+  function renderPinned() {
+    if (!pinnedBox) return;
+    // 已被移除的留言不再顯示原文（伺服器也會一併取消置頂）。
+    if (pinned && deletedMessages.has(pinned.id)) pinned = null;
+    // 置頂區是 aria-live：只有置頂內容、主播徽章或管理權限改變時才重建，新訊息進來時不重複朗讀。
+    const host = pinned ? validAuthor(pinned.author) : null;
+    const key = pinned ? [pinned.id, pinned.content, host !== null && host === hostAuthor, canModerate()] : null;
+    if (JSON.stringify(key) === pinnedKey) return;
+    pinnedKey = JSON.stringify(key);
+    pinnedBox.hidden = !pinned;
+    if (!pinned) {
+      pinnedBox.replaceChildren();
+      return;
+    }
+    const label = document.createElement("p");
+    label.className = "chat-pinned-label";
+    label.textContent = "📌 置頂訊息";
+    const item = messageItem(pinned.nickname, pinned.created_at, pinned.content, pinned, "div");
+    item.className = "chat-message chat-pinned-message";
+    item.dataset.messageId = String(pinned.id);
+    const nodes = [label, item];
+    // 取消置頂只看管理權限：置頂的一定是本場留言，起點未知時仍可以取消。
+    if (canModerate()) nodes.push(pinButton(pinned.id, true));
+    pinnedBox.replaceChildren(...nodes);
   }
 
   function renderMessages() {
@@ -180,6 +236,7 @@
           });
           item.append(button);
         }
+        if (canPin(row.message)) item.append(pinButton(row.message.id, pinned?.id === row.message.id));
         fragment.append(item);
       } else {
         const { gift } = row;
@@ -201,6 +258,8 @@
     emptyChat.hidden = messages.size + giftLines.size > 0;
     emptyChat.textContent = readOnly ? "還沒有訊息。" : "還沒有訊息，來打聲招呼吧。";
     if (nearBottom) conversation.scrollTop = conversation.scrollHeight;
+    // 置頂區的主播徽章、取消按鈕與刪除狀態跟著同一批資料更新。
+    renderPinned();
   }
 
   function addMessage(message) {
@@ -226,8 +285,9 @@
   socket.on("connect", updateConnection);
   socket.on("chat:history", (data) => {
     if (authRequired) return;
-    // 與歷史紀錄同時取得的主播代號；之後開播、停播由 chat:host 更新。
+    // 與歷史紀錄同時取得的主播代號與置頂訊息；之後開播、停播由 chat:host 更新，置頂由 chat:pinned 更新。
     hostAuthor = validAuthor(data.host);
+    pinned = validPinned(data.pinned);
     for (const message of data.messages) addMessage(message);
     for (const line of giftLines.values()) line.anchor ??= latestMessageId;
     historyReady = true;
@@ -243,6 +303,12 @@
   socket.on("chat:host", (data) => {
     if (authRequired) return;
     hostAuthor = validAuthor(data?.host);
+    renderMessages();
+  });
+  // 主播置頂、換一則置頂、取消置頂，或停播／刪除時伺服器自動清除（message 為 null）。
+  socket.on("chat:pinned", (data) => {
+    if (authRequired) return;
+    pinned = validPinned(data?.message);
     renderMessages();
   });
   socket.on("chat:deleted", (message) => {
