@@ -5,18 +5,26 @@ import test from "node:test";
 import vm from "node:vm";
 
 const source = await readFile(new URL("../static/js/chat.js", import.meta.url), "utf8");
+// 表情選單與 @提及：頁面上在 chat.js 之前載入，測試也放進同一個 context。
+const composeSource = await readFile(new URL("../static/js/chat-compose.js", import.meta.url), "utf8");
 
 function element() {
   const node = {
     value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: {},
     scrollHeight: 100, scrollTop: 0, clientHeight: 100, children: [], listeners: new Map(),
-    classes: new Set(),
+    classes: new Set(), attributes: new Map(),
     addEventListener(name, handler) { this.listeners.set(name, handler); },
     dispatch(name, extra = {}) {
       return this.listeners.get(name)?.({ preventDefault() {}, ...extra });
     },
     append(...children) { this.children.push(...children); },
-    replaceChildren(fragment) { this.children = [...fragment.children]; },
+    // chat.js 以 DocumentFragment 整批替換；chat-compose.js 直接傳入多個節點。
+    replaceChildren(...nodes) {
+      this.children = nodes.length === 1 && nodes[0]?.isFragment ? [...nodes[0].children] : nodes;
+    },
+    setAttribute(name, value) { this.attributes.set(name, String(value)); },
+    removeAttribute(name) { this.attributes.delete(name); },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     focus() { this.focused = true; },
   };
   node.classList = { toggle: (name, active) => active ? node.classes.add(name) : node.classes.delete(name) };
@@ -26,14 +34,18 @@ function element() {
   return node;
 }
 
-// 訪客模板只有狀態列與訊息區，表單相關元素都不存在。
-const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "character-count", "chat-login-prompt"]);
+// 訪客模板只有狀態列與訊息區，表單相關元素（含表情與 @提及選單）都不存在。
+const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "character-count", "chat-login-prompt",
+  "emoji-toggle", "emoji-picker", "mention-menu"]);
 
-function withChat({ guest = false, host = false } = {}) {
+function withChat({ guest = false, host = false, username } = {}) {
   const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
-    "character-count", "messages", "empty-chat", "chat-login-prompt"];
+    "character-count", "messages", "empty-chat", "chat-login-prompt", "emoji-toggle", "emoji-picker", "mention-menu"];
   const elements = new Map(ids.map((id) => [id, element()]));
   elements.get("chat-login-prompt").hidden = true;
+  elements.get("mention-menu").id = "mention-menu";
+  // 模板把登入帳號名稱放在表單的 data-username（不是帳號 id）。
+  if (username !== undefined) elements.get("chat-form").dataset.username = username;
   elements.get("chat-form").requestSubmit = () => elements.get("chat-form").dispatch("submit");
   const conversation = element();
   const outgoing = [];
@@ -57,7 +69,7 @@ function withChat({ guest = false, host = false } = {}) {
       return { emit: (name, payload, ack) => outgoing.push({ name, payload, ack }) };
     },
   };
-  vm.runInNewContext(source, {
+  const context = vm.createContext({
     document: {
       getElementById(id) {
         if (id === "host-chat") return host ? hostPanel : null;
@@ -67,7 +79,7 @@ function withChat({ guest = false, host = false } = {}) {
       dispatchEvent: (event) => documentEvents.get(event.type)?.(event),
       querySelector(selector) { assert.equal(selector, ".conversation"); return conversation; },
       createElement: () => element(),
-      createDocumentFragment: () => element(),
+      createDocumentFragment: () => Object.assign(element(), { isFragment: true }),
     },
     io(namespace, settings) {
       ioCalls += 1;
@@ -75,7 +87,9 @@ function withChat({ guest = false, host = false } = {}) {
       assert.equal(settings.autoConnect, false);
       return socket;
     },
-  }, { filename: "static/js/chat.js" });
+  });
+  vm.runInContext(composeSource, context, { filename: "static/js/chat-compose.js" });
+  vm.runInContext(source, context, { filename: "static/js/chat.js" });
   return { elements, conversation, outgoing, socket, documentEvents, get ioCalls() { return ioCalls; } };
 }
 
@@ -391,6 +405,139 @@ test("禮物行的送禮者名字也用帳號顏色；刪除的留言保留名�
   assert.equal(deleted.children[1].textContent, "此留言已由主播移除");
   assert.equal(gift.className, "chat-message chat-gift");
   assert.equal(nameOf(gift).style.color, "#a78bfa");
+});
+
+// ===== 表情選單與 @提及 =====
+const keyEvent = (key, extra = {}) => ({
+  key, shiftKey: false, isComposing: false, defaultPrevented: false,
+  preventDefault() { this.defaultPrevented = true; }, ...extra,
+});
+// 直接把事件物件交給 listener，才看得到 preventDefault 的結果。
+const press = (target, event) => { target.listeners.get("keydown")(event); return event; };
+// 模擬打字：改內容、游標移到最後，觸發 input。
+function typeInto(elements, value, caret = value.length) {
+  const content = elements.get("content");
+  content.value = value;
+  content.selectionStart = content.selectionEnd = caret;
+  content.dispatch("input");
+}
+
+test("表情選單：按鈕打開 40 個表情，點一下插在游標位置並更新字數，Esc 關閉並回到輸入框；訪客沒有選單", () => {
+  const { socket, elements, outgoing } = withChat({ username: "我" });
+  socket.server("chat:history", { messages: [] });
+  const toggle = elements.get("emoji-toggle");
+  const panel = elements.get("emoji-picker");
+  const content = elements.get("content");
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.children.length, 40);
+  typeInto(elements, "你好嗎", 2);
+  toggle.dispatch("click");
+  assert.equal(panel.hidden, false);
+  assert.equal(toggle.attributes.get("aria-expanded"), "true");
+  panel.children[0].dispatch("click");
+  assert.equal(content.value, "你好😀嗎");
+  assert.equal(content.selectionStart, 4, "游標移到插入的表情後面");
+  assert.equal(elements.get("character-count").textContent, "4 / 200 字");
+  assert.equal(elements.get("send-button").disabled, false);
+  panel.children[24].dispatch("click");
+  assert.equal(content.value, "你好😀❤️嗎", "選單保持開啟，可以連續插入");
+  assert.equal(press(panel, keyEvent("Escape")).defaultPrevented, true);
+  assert.equal(panel.hidden, true);
+  assert.equal(content.focused, true);
+  // 插入後超過 200 字：和打字一樣提示並停用送出，不會偷偷截斷。
+  typeInto(elements, "a".repeat(199));
+  toggle.dispatch("click");
+  panel.children[0].dispatch("click");
+  assert.equal(elements.get("character-count").textContent, "200 / 200 字");
+  panel.children[0].dispatch("click");
+  assert.equal(elements.get("send-button").disabled, true);
+  assert.equal(elements.get("chat-error").textContent, "訊息最多 200 字。");
+  assert.equal(outgoing.length, 0, "插入表情不會送出訊息");
+  const guest = withChat({ guest: true });
+  guest.socket.server("chat:history", { messages: [] });
+  assert.equal(guest.outgoing.length, 0);
+});
+
+test("登入失效時表情按鈕停用並關閉選單；送出成功後清空並關閉選單", () => {
+  const { socket, elements, outgoing } = withChat({ username: "我" });
+  socket.server("chat:history", { messages: [] });
+  const toggle = elements.get("emoji-toggle");
+  const panel = elements.get("emoji-picker");
+  typeInto(elements, "嗨");
+  toggle.dispatch("click");
+  elements.get("chat-form").dispatch("submit");
+  outgoing[0].ack(null, { ok: true, message: message(1, "嗨", "我") });
+  assert.equal(elements.get("content").value, "");
+  assert.equal(panel.hidden, true);
+  toggle.dispatch("click");
+  socket.server("chat:auth_required", { error: "已登出" });
+  assert.equal(toggle.disabled, true);
+  assert.equal(panel.hidden, true);
+});
+
+test("@提及：只列出最近發言的帳號（不含自己），Enter 選名稱而不送出；選單關閉後 Enter 才送出", () => {
+  const { socket, elements, outgoing } = withChat({ username: "我" });
+  socket.server("chat:history", { host: null, messages: [
+    withIdentity(message(1, "早", "Alice"), VIEWER_KEY, "#38bdf8"),
+    withIdentity(message(2, "安", "小明"), HOST_KEY, "#ff7a7a"),
+    withIdentity(message(3, "我的留言", "我"), "c".repeat(16), "#4ade80"),
+    withIdentity(message(4, "舊匿名", "Anon"), null, null),
+  ] });
+  socket.server("chat:message", withIdentity(message(5, "晚", "alfred"), "d".repeat(16), "#a78bfa"));
+  const menu = elements.get("mention-menu");
+  const content = elements.get("content");
+  typeInto(elements, "@");
+  assert.equal(menu.hidden, false);
+  assert.deepEqual(menu.children.map((option) => option.textContent), ["@alfred", "@小明", "@Alice"], "由新到舊");
+  typeInto(elements, "嗨 @A");
+  assert.deepEqual(menu.children.map((option) => option.textContent), ["@alfred", "@Alice"], "不分大小寫");
+  assert.equal(press(content, keyEvent("ArrowDown")).defaultPrevented, true);
+  assert.equal(press(content, keyEvent("Enter")).defaultPrevented, true);
+  assert.equal(content.value, "嗨 @Alice ");
+  assert.equal(menu.hidden, true);
+  assert.equal(outgoing.length, 0, "選名稱的 Enter 不送出訊息");
+  assert.equal(elements.get("character-count").textContent, "8 / 200 字");
+  press(content, keyEvent("Enter"));
+  assert.equal(outgoing.length, 1);
+  assert.deepEqual({ ...outgoing[0].payload }, { content: "嗨 @Alice" }, "伺服器只收到純文字");
+  // Esc 只關閉選單（不讓劇場模式一起關），也不送出。
+  typeInto(elements, "@小");
+  assert.equal(press(content, keyEvent("Escape")).defaultPrevented, true);
+  assert.equal(menu.hidden, true);
+  assert.equal(outgoing.length, 1);
+  // email、失去焦點都不顯示選單。
+  typeInto(elements, "me@al");
+  assert.equal(menu.hidden, true);
+  typeInto(elements, "@al");
+  content.dispatch("blur");
+  assert.equal(menu.hidden, true);
+});
+
+test("有人 @ 你的訊息整列標示並加「@你」；自己的、已移除的、名稱接著其他字的不標示；訪客不標示", () => {
+  const { socket, elements } = withChat({ username: "Alice" });
+  socket.server("chat:history", { host: null, messages: [
+    withIdentity(message(1, "@alice 在嗎？", "小明"), VIEWER_KEY, "#38bdf8"),
+    withIdentity(message(2, "嗨＠ＡＬＩＣＥ", "小華"), VIEWER_KEY, "#38bdf8"),
+    withIdentity(message(3, "我自己 @Alice", "Alice"), HOST_KEY, "#ff7a7a"),
+    withIdentity(message(4, "@Alice123 不是你", "小明"), VIEWER_KEY, "#38bdf8"),
+    withIdentity(message(5, "<b>@Alice</b>", "小明"), VIEWER_KEY, "#38bdf8"),
+    withIdentity(message(6, "會被刪的 @Alice", "小明"), VIEWER_KEY, "#38bdf8"),
+  ] });
+  socket.server("chat:deleted", { id: 6 });
+  const rows = elements.get("messages").children;
+  const marked = rows.filter((row) => row.classes.has("chat-mention")).map((row) => row.dataset.messageId);
+  assert.deepEqual(marked, ["1", "2", "5"]);
+  const label = meta(rows[0]).at(-1);
+  assert.equal(label.className, "chat-mention-label");
+  assert.equal(label.textContent, "@你");
+  assert.equal(rows[4].children[1].textContent, "<b>@Alice</b>", "標示不改變訊息內容，仍只當作文字");
+  assert.equal(meta(rows[2]).some((part) => part.className === "chat-mention-label"), false);
+  // 新訊息即時標示。
+  socket.server("chat:message", withIdentity(message(7, "謝謝 @Alice！", "小華"), VIEWER_KEY, "#38bdf8"));
+  assert.ok(elements.get("messages").children.at(-1).classes.has("chat-mention"));
+  const guest = withChat({ guest: true });
+  guest.socket.server("chat:history", { messages: [withIdentity(message(1, "@Alice"), VIEWER_KEY, "#38bdf8")] });
+  assert.equal(guest.elements.get("messages").children[0].classes.has("chat-mention"), false);
 });
 
 test("重新連線時以新的歷史紀錄更新主播代號", () => {

@@ -9,13 +9,15 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
+    {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
+    <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
   </head>
   <body>
     {% include '_account_nav.html' %}
-    {# 桌面：影片與下方資訊在左、聊天室在右；手機：影片 → 聊天室 → 資訊上下排列。
+    {# 桌面：影片、直播資訊列與下方資訊在左，聊天室在右；手機：影片 → 直播資訊列 → 聊天室 → 其他資訊上下排列。
        劇場模式由 theater.js 在這裡加上 theater-mode：隱藏頂部導覽、影片放大、聊天室貼在旁邊（手機改成影片在上、聊天室在下）。 #}
     <main id="watch-page" class="live-page watch-page">
       <div class="watch-layout">
@@ -30,6 +32,27 @@
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
             <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
+          </div>
+        </section>
+
+        {# 直播資訊列：影片正下方（劇場模式的手機寬度改到聊天室下方）。標題、主播名稱與開播時間來自 stream:state，
+           觀看人數來自 viewers:count；watch.js 一律以 textContent 寫入。已直播時間每秒更新，不設 aria-live 以免一直朗讀。
+           LIVE 徽章由 media.css 依表情按鈕是否啟用切換：watch.js 只在連線且直播中時啟用它們。 #}
+        <section class="stream-info card" aria-labelledby="streamer-heading">
+          <span id="host-avatar" class="streamer-avatar" aria-hidden="true">ST</span>
+          <div class="streamer-meta">
+            <div class="streamer-title">
+              {# 主播填了標題時由 watch.js 換成標題，停播後回到預設名稱。 #}
+              <h1 id="streamer-heading">StreamTogether 直播間</h1>
+              <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
+              {# 主播分享螢幕時由 watch.js 依 stream:state 的 screen_sharing 顯示。 #}
+              <span id="screen-badge" class="badge badge-screen" hidden>螢幕分享中</span>
+            </div>
+            <ul class="stream-facts" aria-label="直播資訊">
+              <li><span class="stream-fact-label">主播</span> <strong id="stream-host">—</strong></li>
+              <li><span class="stream-fact-label">已直播</span> <strong id="stream-uptime">—</strong></li>
+              <li class="viewer-count" title="目前在直播間的觀看分頁數"><span aria-hidden="true">👁</span> <strong id="viewer-count">—</strong> 人觀看</li>
+            </ul>
           </div>
         </section>
 
@@ -52,19 +75,11 @@
 
         <div class="watch-details">
           {% include '_poll_panel.html' %}
-          {# LIVE 徽章由 media.css 依表情按鈕是否啟用切換：watch.js 只在連線且直播中時啟用它們。 #}
-          <section class="streamer-card card" aria-labelledby="streamer-heading">
+          {# 播放狀態：主播的鏡頭／麥克風、播放與重新連線、自選畫質；直播標題與主播資訊在影片正下方的資訊列。 #}
+          <section class="streamer-card card" aria-labelledby="playback-heading">
             <div class="streamer-row">
-              <span class="streamer-avatar" aria-hidden="true">ST</span>
               <div class="streamer-meta">
-                <div class="streamer-title">
-                  {# 主播填了標題時由 watch.js 換成標題（textContent），停播後回到預設名稱。 #}
-                  <h1 id="streamer-heading">StreamTogether 直播間</h1>
-                  <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
-                  {# 主播分享螢幕時由 watch.js 依 stream:state 的 screen_sharing 顯示。 #}
-                  <span id="screen-badge" class="badge badge-screen" hidden>螢幕分享中</span>
-                  <span class="viewer-count" title="目前在直播間的觀看分頁數"><span aria-hidden="true">👁</span> <strong id="viewer-count">—</strong> 人觀看</span>
-                </div>
+                <h2 id="playback-heading" class="section-label">播放狀態</h2>
                 <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
               </div>
               <div class="media-controls streamer-actions">

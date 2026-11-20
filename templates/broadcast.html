@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
+    {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
+    <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
   </head>
@@ -62,14 +64,17 @@
               {# 瀏覽器擋下語音時由 broadcast.js 顯示；點這裡或頁面任何地方都會開始念。 #}
               <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
             </div>
-            {# 標題只存在伺服器記憶體，停播即清除；開播後鎖定，輸入框保留文字方便下次開播。 #}
-            <div class="title-field">
+            {# 標題只存在伺服器記憶體，停播即清除；開播時一起送出，直播中按「更新標題」（或 Enter）即時修改。
+               停播後輸入框保留文字，方便下次開播。 #}
+            <div class="title-field stream-title-field">
               <div class="title-field-heading">
                 <label for="stream-title">直播標題</label>
-                <span class="muted">選填，開播後無法修改</span>
+                <span class="muted">選填；直播中修改後按「更新標題」，觀眾立即看到</span>
               </div>
-              <input id="stream-title" name="stream-title" type="text" autocomplete="off" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count">
+              <input id="stream-title" name="stream-title" type="text" autocomplete="off" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count stream-title-status">
               <output id="stream-title-count" class="title-count" for="stream-title">0 / 40 字</output>
+              <button id="update-title" class="secondary-button update-title" type="button" disabled>更新標題</button>
+              <p id="stream-title-status" class="stats-note title-status" aria-live="polite"></p>
             </div>
             <div class="media-controls studio-controls" role="group" aria-label="直播控制">
               <button id="start-broadcast" type="button">開始直播</button>

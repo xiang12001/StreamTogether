@@ -1,0 +1,133 @@
+"""直播資訊：主播在直播中更新標題（broadcast:title），以及首頁直播卡片的公開資料（/api/live）。
+
+標題：
+- 開播時仍可在 broadcast:start 帶入標題（webrtc.py）；這裡處理「直播中」的修改。
+- 只有目前開播的主播（同一條連線、同一次登入、同一個帳號、同一場直播）可以改。查登入是資料庫讀取，
+  在鎖外完成；鎖內只核對連線、登入工作階段與場次，與 latency.py／quality.py 相同。
+- 規則與開播時相同（webrtc.stream_title）：連續空白壓成一個、最多 40 字、不可含控制字元；空字串代表不用標題。
+- 以既有的 SlidingWindowLimiter 限流：每次登入任意 30 秒內最多 5 次，通過主播檢查才計數。
+- 標題真的改變時廣播 stream:state；stream_id 不變，觀眾頁只更新文字、不會重新連線。
+
+公開資料（public_live_info）只有直播狀態、標題、主播名稱、觀看人數與已直播時間，
+不含帳號 id、連線 SID 或場次編號。狀態只在伺服器記憶體，不寫資料庫、不需要遷移。
+
+鎖：標題由 room.lock 保護（與開播、停播同一把鎖）。限流器有自己的小鎖，持有期間不取得其他鎖。
+"""
+
+import math
+
+from flask import current_app, request
+
+from auth import get_current_user, session_token_hash
+from database import StorageError
+from interactions import SlidingWindowLimiter
+from webrtc import WEBRTC_NAMESPACE, stream_title
+
+
+# 改標題：每次登入任意 30 秒內最多 5 次；超過回 RATE_LIMITED，標題不變、不廣播。
+TITLE_LIMIT = 5
+TITLE_WINDOW_SECONDS = 30.0
+MAX_ID_LENGTH = 128
+
+HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播標題。"
+
+
+class LiveInfoState:
+    """每個應用程式一份，存在 app.extensions["live_info"]；測試可替換限流器的時鐘。"""
+
+    def __init__(self):
+        self.title_limiter = SlidingWindowLimiter(TITLE_LIMIT, TITLE_WINDOW_SECONDS)
+
+
+def format_elapsed(milliseconds):
+    """已直播時間：未滿 1 小時為「分:秒」（5:07），之後為「時:分:秒」（1:05:07）；與 live-info.js 相同。
+
+    首頁在 JavaScript 載入前先以這個格式顯示；不是數字時回傳「—」。
+    """
+    if type(milliseconds) not in (int, float) or not math.isfinite(milliseconds):
+        return "—"
+    total = max(0, int(milliseconds // 1000))
+    hours, rest = divmod(total, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
+def public_live_info(live_room):
+    """呼叫端須持有 room.lock：首頁直播卡片與 /api/live 使用的公開資料。
+
+    elapsed_ms 由伺服器計算，瀏覽器以自己的單調時鐘往上加，不受裝置時鐘誤差影響。
+    """
+    if live_room.broadcaster_id is None:
+        return {"live": False}
+    started_at = live_room.started_at
+    elapsed = max(0, live_room.now_ms() - started_at) if started_at is not None else None
+    return {
+        "live": True,
+        "title": live_room.title,
+        "host_name": live_room.host_name,
+        # 和 viewers:count 相同：已加入觀眾的觀看頁分頁數（含訪客、不含主播連線）。
+        "viewers": len(live_room.viewers),
+        "elapsed_ms": elapsed,
+    }
+
+
+def _failure(code, message):
+    return {"ok": False, "code": code, "error": message}
+
+
+def _identifier(value):
+    return isinstance(value, str) and 0 < len(value) <= MAX_ID_LENGTH
+
+
+def register_live_info_handlers(socketio):
+    """須在 app context 內呼叫；處理函式一律經 current_app 取得該應用程式自己的狀態。"""
+    app = current_app._get_current_object()
+    app.extensions["live_info"] = LiveInfoState()
+
+    def state():
+        return current_app.extensions["live_info"]
+
+    def room():
+        return current_app.extensions["webrtc_room"]
+
+    def is_current_host(live_room, user, token_hash, stream_id):
+        # 呼叫端須持有 room.lock：必須是目前主播的這條連線、這次登入，而且是同一場直播。
+        return bool(
+            user is not None and token_hash is not None
+            and live_room.broadcaster_id == request.sid
+            and live_room.broadcaster_session_id == token_hash
+            and live_room.broadcaster_user_id == user["id"]
+            and live_room.stream_id is not None and stream_id == live_room.stream_id
+        )
+
+    def set_title(data=None):
+        if not isinstance(data, dict) or not _identifier(data.get("stream_id")):
+            return _failure("INVALID_INPUT", "直播場次格式不正確。")
+        # 一定要明確給字串；少了 title 欄位不當作「清除標題」。
+        if not isinstance(data.get("title"), str):
+            return _failure("INVALID_INPUT", "直播標題格式不正確。")
+        try:
+            title = stream_title(data["title"])
+        except ValueError as error:
+            return _failure("INVALID_INPUT", str(error))
+        try:
+            user, token_hash = get_current_user(), session_token_hash()
+        except StorageError:
+            current_app.logger.error("修改直播標題時無法驗證主播登入。")
+            return _failure("STORAGE_ERROR", "暫時無法驗證登入，請稍後再試。")
+        live_room = room()
+        with live_room.lock:
+            if not is_current_host(live_room, user, token_hash, data["stream_id"]):
+                return _failure("HOST_REQUIRED", HOST_REQUIRED_MESSAGE)
+            # 通過主播檢查才計數：其他連線無法耗盡主播的額度。
+            if not state().title_limiter.allow(token_hash):
+                return _failure("RATE_LIMITED",
+                                f"標題更新太頻繁，請稍候再試（每 {int(TITLE_WINDOW_SECONDS)} 秒最多 {TITLE_LIMIT} 次）。")
+            changed = title != live_room.title
+            if changed:
+                live_room.title = title
+                # 主播與場次都沒變：webrtc.emit_state 的聊天室徽章與投票換場回呼都不需要執行，只廣播新狀態。
+                socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
+            return {"ok": True, "title": title, "changed": changed}
+
+    socketio.on_event("broadcast:title", set_title, namespace=WEBRTC_NAMESPACE)

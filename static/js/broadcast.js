@@ -30,6 +30,10 @@ const audienceCount = document.getElementById("broadcast-audience");
 const titleInput = document.getElementById("stream-title");
 const titleCount = document.getElementById("stream-title-count");
 const MAX_TITLE_LENGTH = 40;
+// 直播中改標題：伺服器只接受目前開播的主播，並限流（每次登入 30 秒最多 5 次）；結果顯示在輸入框下方。
+const updateTitleButton = document.getElementById("update-title");
+const titleStatus = document.getElementById("stream-title-status");
+let titlePending = false;
 // 聊天訊息飄過本機預覽；只在自己直播中且主播開啟彈幕時顯示。偏好與觀眾頁分開記住，
 // 主播在同一個瀏覽器另開觀眾頁確認時不會互相影響。
 const danmaku = new DanmakuLayer(document.getElementById("danmaku-layer"));
@@ -169,6 +173,18 @@ function titleTooLong() {
   return Array.from(normalizedTitle()).length > MAX_TITLE_LENGTH;
 }
 
+// 自己正在直播（已取得開播確認）時，伺服器目前的標題；其餘情況為 null。
+function liveTitle() {
+  if (!streamId || !localStream || starting || stopping) return null;
+  if (!roomState.live || roomState.broadcaster_id !== socket.id || roomState.stream_id !== streamId) return null;
+  return typeof roomState.title === "string" ? roomState.title : "";
+}
+
+function canUpdateTitle() {
+  const current = liveTitle();
+  return current !== null && socket.connected && !titlePending && !titleTooLong() && normalizedTitle() !== current;
+}
+
 // 直播中（已取得開播確認）才能使用濾鏡與音樂；與攝影機／麥克風按鈕的條件相同。
 function canUseEffects() {
   return !!streamId && !!localStream && !starting && !stopping;
@@ -237,8 +253,10 @@ function updateControls() {
   const length = Array.from(normalizedTitle()).length;
   titleCount.textContent = `${length} / ${MAX_TITLE_LENGTH} 字`;
   titleCount.classList.toggle("over-limit", length > MAX_TITLE_LENGTH);
-  // 擷取中或直播中鎖定標題；伺服器只在開播時接收一次。
-  titleInput.disabled = starting || stopping || !!localStream;
+  // 開播流程中（等待裝置與開播確認）與停播中鎖定；直播中可以修改，按「更新標題」才送出。
+  titleInput.disabled = starting || stopping || titlePending;
+  updateTitleButton.disabled = !canUpdateTitle();
+  updateTitleButton.textContent = titlePending ? "更新中…" : "更新標題";
   start.disabled = !configuration || !socket.connected || starting || stopping || !!localStream || otherHost
     || titleTooLong();
   stop.disabled = !starting && !localStream;
@@ -996,6 +1014,8 @@ function releaseMedia() {
   closeMixer();
   outgoingVideo = outgoingAudio = null;
   effectsError.textContent = "";
+  // 上一場的標題更新結果不帶到下一場；輸入框文字保留。
+  titleStatus.textContent = "";
   stopTracks(localStream);
   localStream = null;
   streamId = null;
@@ -1109,6 +1129,39 @@ titleInput.addEventListener("input", () => {
   if (titleTooLong()) error.textContent = `直播標題最多 ${MAX_TITLE_LENGTH} 字。`;
   else if (error.textContent.startsWith("直播標題")) error.textContent = "";
   updateControls();
+});
+
+// 直播中送出新標題；標題與規則以伺服器為準，成功後所有觀眾頁由 stream:state 即時更新。
+async function updateTitle() {
+  if (!canUpdateTitle()) return;
+  const title = normalizedTitle();
+  const token = generation;
+  const id = streamId;
+  titlePending = true;
+  titleStatus.textContent = "";
+  updateControls();
+  try {
+    const result = await request(socket, "broadcast:title", { stream_id: id, title });
+    if (generation !== token || streamId !== id) return;
+    // ACK 可能比 stream:state 廣播先到：先記下伺服器確認的標題，按鈕立即回到停用。
+    const saved = typeof result.title === "string" ? result.title : title;
+    roomState = { ...roomState, title: saved };
+    titleStatus.textContent = saved ? `標題已更新為「${saved}」。` : "已清除標題，觀眾頁顯示預設名稱。";
+  } catch (failure) {
+    // 包含限流（RATE_LIMITED）與「不是目前主播」；輸入框保留文字，稍後可再按一次。
+    if (generation === token) titleStatus.textContent = mediaErrorMessage(failure);
+  } finally {
+    titlePending = false;
+    updateControls();
+  }
+}
+
+updateTitleButton.addEventListener("click", () => { void updateTitle(); });
+titleInput.addEventListener("keydown", (event) => {
+  // 只有直播中按 Enter 才送出；開播前的標題跟著「開始直播」一起送。
+  if (event.key !== "Enter" || event.isComposing || liveTitle() === null) return;
+  event.preventDefault?.();
+  void updateTitle();
 });
 
 start.addEventListener("click", async () => {

@@ -1,5 +1,17 @@
 # StreamTogether
 
+## 新增：表情選單、@提及、直播資訊列、首頁直播卡片（本機開發）
+
+分支 `feature/live-info`，由 `feature/twitch-ui` 開出（包含 #11～#14 的內容）。
+
+- **表情選單**：聊天輸入框旁的 😊 按鈕，點一下表情就插在游標位置；選單保持開啟可連續插入，Esc 或點外面關閉。訊息仍是純文字，長度規則不變。
+- **@提及**：輸入 `@` 時從聊天室最近發言的帳號裡選名字（上下鍵＋Enter／Tab，或滑鼠）；別人的訊息裡出現 `@你的帳號名稱` 時，整則訊息以紫色底與「@你」標籤標示。只在瀏覽器判斷，伺服器不變。
+- **直播資訊列**：觀眾頁影片正下方顯示直播標題、主播名稱、已直播時間（每秒更新，以伺服器時鐘校正）、觀看人數（沿用 `viewers:count`）。
+  - 主播可以在**直播中**按「更新標題」修改，所有觀眾頁立即更新、不重新連線。只有目前開播的主播可以改，以既有的 `SlidingWindowLimiter` 限流（每次登入 30 秒最多 5 次）。標題只存在伺服器記憶體。
+- **首頁直播卡片**：LIVE 標籤、標題、主播、觀看人數、已直播時間，點了進觀眾頁；沒開播時顯示「目前沒有直播」。每 15 秒向新的唯讀 `/api/live` 更新。
+
+標題、主播名稱與留言都以 `textContent` 顯示；`stream:state` 與 `/api/live` 都不含帳號 id。**主播的帳號名稱因此成為公開資訊**（觀眾頁與首頁都會顯示），帳號 id 仍不外流。不改資料庫結構、不需要遷移；沒有部署或升級 Azure，也沒有動正式 MySQL。說明、事件與逐步驗收見 [LIVE-INFO.md](LIVE-INFO.md)。自動測試通過；使用者已在電腦本機確認首頁卡片、資訊列、改標題（含 `<b>` 標題照原文顯示）、表情選單、@提及與 375px 手機寬度（2026/11/20）。**限流、只有主播能改、實體手機、跨網路、裝置時鐘不準尚未人工驗收。**
+
 ## 新增：聊天室徽章與名字顏色、禮物特效、劇場模式（本機開發）
 
 分支 `feature/twitch-ui`，由 `feature/viewer-quality` 開出，並以 merge 併入 `fix/interactions-followups`。參考 Twitch 的三個看得到的功能：
@@ -79,6 +91,7 @@
 | 一鍵延遲測試（`feature/latency-test` 第二部分） | 自動測試通過；不改資料庫，測試狀態只在伺服器記憶體。使用者回報電腦本機手動測試（2026/11/20）：成功 10／10 次，實測平均 84 ms，估計延遲 40 ms。濾鏡／螢幕分享中測試、取消與中斷、限流提示、背景分頁、碼表對照、手機寬度、跨網路、**iPhone 實機尚未人工驗收**（步驟見 [LATENCY-TEST.md](LATENCY-TEST.md)） |
 | 觀眾自選畫質（`feature/viewer-quality`） | 自動測試通過；不改資料庫，選擇只存在伺服器記憶體與觀眾瀏覽器。使用者回報電腦本機一主播兩觀眾測試（2026/11/20）：選「低」的觀眾 640×360、接收約 447 kbps（含聲音），另一位維持 1280×720、約 2.49 Mbps；選「低」時延遲測試量得出數字；重新整理後保留選擇。主播端 CPU／上傳量、不支援時退回、螢幕分享中切換、手機寬度、iPhone 開播、跨網路**尚未人工驗收**（步驟見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md)） |
 | 聊天室徽章與名字顏色、禮物特效、劇場模式（`feature/twitch-ui`） | 自動測試通過；不改資料庫結構。使用者回報電腦本機確認（2026/11/20）：主播徽章、名字顏色、禮物特效（含 ×5 合併與關閉）、劇場模式（含 375px 手機寬度）。減少動態效果、實體手機、跨網路、訪客灰色名字**尚未人工驗收**（步驟見 [TWITCH-UI.md](TWITCH-UI.md)） |
+| 表情選單、@提及、直播資訊列、首頁直播卡片（`feature/live-info`） | 自動測試通過；不改資料庫結構，標題與開播時間只在伺服器記憶體。使用者回報電腦本機確認（2026/11/20）：首頁卡片、資訊列、改標題（含 `<b>` 標題照原文顯示）、表情選單、@提及、375px 手機寬度。限流、只有主播能改、實體手機、跨網路、裝置時鐘不準**尚未人工驗收**（步驟見 [LIVE-INFO.md](LIVE-INFO.md)） |
 | iPhone 濾鏡相容模式（`feature/latency-test` 第一部分） | 自動測試通過；只改前端。沒有 `ctx.filter` 的瀏覽器（iOS 的 WebKit）改用混合模式近似，預覽被暫停時自動恢復播放。**iPhone 尚未實機驗收**（需 HTTPS 部署） |
 | 主播螢幕分享（`feature/screen-share`） | 自動測試通過；後端只在 `stream:state` 多一個 `screen_sharing` 欄位，不改資料庫。使用者回報本機通過（2026/11/11）：分享分頁時觀眾看得到且小字清楚、鏡頭小視窗與「螢幕分享中」標籤正常、按瀏覽器「停止共用」自動切回鏡頭且直播持續、分頁聲音混音正常、停播後重新開播回到鏡頭。第 5 節第 14 步其餘小步、手機、Firefox／Safari、跨網路**尚未人工驗收** |
 | 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位；本機 SQLite 已備份並遷移。使用者回報本機通過（2026/11/11）：領點加 500 後顯示「明天再來」、留言送禮的大卡片與語音、聊天室顯示留言、未點擊頁面時提示啟用語音、XSS 留言只顯示原文。第 5 節第 15 步其餘小步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
@@ -224,7 +237,9 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
   - **觀眾頁**：主播回報分享狀態後，LIVE 徽章旁顯示「螢幕分享中」。同一場只更新標籤，不重新連線。
   - **不支援時**：沒有 `getDisplayMedia` 的瀏覽器（手機瀏覽器）按鈕停用並說明原因，請改用電腦版 Chrome 或 Edge。
 - 觀看人數：已加入觀眾的觀看頁分頁數（含訪客、不含主播連線；同一人開兩個分頁算 2，未開播時代表在等待的人）。主播頁大字顯示，另以小字顯示實際影音連線數；觀眾頁顯示於主播資訊列。有人進出時即時更新。
-- 直播標題：主播開播前可填（選填），連續空白壓成一個後最多 40 個 Unicode 字元，不接受控制字元。開播後鎖定；只存在伺服器記憶體，停播、主播斷線或登出時清除，不寫入資料庫。觀眾頁標題即時更新；首頁顯示頁面載入當下的標題，重新整理才更新。
+- 直播標題：主播開播前可填（選填），連續空白壓成一個後最多 40 個 Unicode 字元，不接受控制字元。直播中可按「更新標題」修改（`feature/live-info`，只有目前開播的主播、每次登入 30 秒最多 5 次）；只存在伺服器記憶體，停播、主播斷線或登出時清除，不寫入資料庫。觀眾頁標題即時更新；首頁直播卡片每 15 秒更新一次。詳見 [LIVE-INFO.md](LIVE-INFO.md)。
+- 直播資訊列與首頁直播卡片（`feature/live-info`）：觀眾頁影片正下方、首頁卡片都顯示標題、主播帳號名稱、已直播時間與觀看人數；已直播時間以伺服器時鐘計算，每秒更新。不含帳號 id。
+- 表情選單與 @提及（`feature/live-info`，只在瀏覽器處理）：輸入框旁的 😊 插入表情；輸入 `@` 從最近發言的帳號裡選名字，被 @ 的訊息以紫色底與「@你」標示。`chat:send` 與伺服器規則不變。
 - 表情反應：觀眾頁影片下方有 ❤️ 😂 👏 😮 四個按鈕，訪客也能按，只在直播中啟用。伺服器只接受 `heart`／`laugh`／`clap`／`wow` 四個代號並轉發，不寫入資料庫；每個連線在任意 1 秒內最多轉發 3 次（滑動視窗），超過的直接丟掉。主播頁與所有觀眾頁的影片上飄出表情約 2 秒，每頁同時最多顯示 20 個，超過的新表情不顯示。
 - 禮物斗內（Demo 點數，不能儲值或兌現）：每個帳號（含既有帳號）都有 1000 點。目錄在 `gifts.py`：🌹 玫瑰 10、🍰 蛋糕 50、🚀 火箭 200、👑 皇冠 500。
   - **送禮資格**：只有登入、已加入觀眾的連線在直播中才能送；主播不能送給自己（同帳號開觀眾頁也不行）。
@@ -261,8 +276,10 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/chat` | `chat:host` | `{host}`：開播、停播、換主播時廣播目前主播的帳號代號（或 `null`），主播帳號沒變不重送；瀏覽器據此重畫「主播」徽章 |
 | `/chat` | `chat:auth_required` | 登出後顯示重新登入提示並關閉該聊天室連線 |
 | `/webrtc` | `broadcast:start/stop/media` | 登入主播管理直播；登出會停止該次登入的直播。`broadcast:start` 可帶選填的 `title`（≤ 40 字）；`broadcast:media` 可帶選填的布林 `screen_sharing`（沒給視為 `false`，非布林值拒絕），開播與停播時重設為 `false` |
-| `/webrtc` | `stream:state` | `{live, broadcaster_id, stream_id, title, camera_enabled, mic_enabled, screen_sharing}`；未開播時 `title` 為空字串、`screen_sharing` 為 `false` |
-| `/webrtc` | `viewer:join/retry` | 訪客也可加入；每位觀眾獨立配對 |
+| `/webrtc` | `stream:state` | `{live, broadcaster_id, stream_id, title, host_name, started_at, camera_enabled, mic_enabled, screen_sharing}`；`broadcaster_id` 是主播的連線 SID（不是帳號 id），`host_name` 是主播帳號名稱，`started_at` 是開播時間（Unix 毫秒）；未開播時 `title`、`host_name` 為空字串、`started_at` 為 `null`、`screen_sharing` 為 `false` |
+| `/webrtc` | `viewer:join/retry` | 訪客也可加入；每位觀眾獨立配對。`viewer:join` 的 ACK 另附 `server_time`（伺服器 Unix 毫秒），觀眾頁用來校正已直播時間 |
+| `/webrtc` | `broadcast:title` | 只有目前開播的主播送 `{stream_id, title}`，規則同開播標題；成功 ACK `{ok, title, changed}`，改變時廣播 `stream:state`（`stream_id` 不變）。失敗帶 `code`（`INVALID_INPUT`、`HOST_REQUIRED`、`RATE_LIMITED`、`STORAGE_ERROR`）；每次登入 30 秒最多 5 次。詳見 [LIVE-INFO.md](LIVE-INFO.md) |
+| HTTP | `GET /api/live` | 首頁直播卡片用：沒開播 `{"live": false}`；直播中 `{live, title, host_name, viewers, elapsed_ms}`，`Cache-Control: no-store`，只讀伺服器記憶體 |
 | `/webrtc` | `viewers:count` | `{count}`：連線時單獨送一次，加入／離開觀眾使人數改變時廣播給所有連線 |
 | `/webrtc` | `danmaku:show` | 聊天訊息存檔後廣播 `{id, nickname, content}` 給所有連線；頁面在直播中才顯示 |
 | `/webrtc` | `webrtc:offer/answer/ice` | 驗證 SID、stream_id、connection_id 與方向，僅轉送對應的另一端 |
@@ -325,7 +342,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 12. 訪客唯讀聊天室、彈幕、觀看人數、直播標題、聊天限流（`feature/danmaku`）。一般視窗帳號 A 開 `/broadcast`；無痕視窗帳號 B 開 `/watch`；另一個 Chrome 設定檔以訪客開 `/watch`。
     1. **訪客唯讀**：在桌面寬度下，訪客的聊天欄從頂部撐到視窗底部，下方不留空白。訪客看得到最近 50 則紀錄，B 送出的訊息也會即時出現。訪客沒有輸入框，只有登入／建立帳號按鈕。
     2. **觀看人數**：A 的「目前觀看人數」與 B、訪客頁的「👁 N 人觀看」都是 2（未開播時也顯示）。訪客再開一個 `/watch` 分頁變成 3，關掉後回到 2，不需重新整理。A 的「影音連線」小字在開播後才增加。
-    3. **直播標題**：A 在標題欄貼上 41 個字，字數顯示紅色，「開始直播」停用。改成「期末 Demo 彩排」後開播，輸入框變灰無法修改。B 與訪客頁的標題即時改成「期末 Demo 彩排」；重新整理首頁，直播卡顯示這個標題。輸入 `<b>粗體</b>` 當標題時應顯示原文。
+    3. **直播標題**：A 在標題欄貼上 41 個字，字數顯示紅色，「開始直播」停用。改成「期末 Demo 彩排」後開播。B 與訪客頁的標題即時改成「期末 Demo 彩排」；首頁直播卡最慢約 15 秒顯示這個標題。輸入 `<b>粗體</b>` 當標題時應顯示原文。（`feature/live-info` 起直播中可以修改標題，步驟見 [LIVE-INFO.md](LIVE-INFO.md)。）
     4. **彈幕**：B 送一則訊息，主播預覽、B 與訪客頁的影片上都會由右往左飄過（約 8 秒），同時出現在聊天室。播放器控制列仍可點。含換行的訊息顯示成一行，超過 40 字的以「…」結尾。
     5. **開關**：訪客按「彈幕：關」，畫面上的彈幕立即消失，之後的訊息只出現在聊天室。重新整理後仍維持關閉；再按一次恢復顯示。B 的彈幕不受影響。
     6. **限流**：B 在 5 秒內連送 4 則，第 4 則顯示「發言太快，請稍後再試」，輸入框保留文字，聊天室與彈幕都沒有這一則；等幾秒後再按送出即成功。B 在另一個分頁送也算同一份額度；A 另開 `/watch` 發言不受 B 影響。
@@ -446,6 +463,12 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
     - 禮物特效的排隊、×N 與開關。
     - 劇場模式的桌面與手機寬度版面、Esc 離開。
     - 減少動態效果。
+17. 表情選單、@提及、直播資訊列、首頁直播卡片（`feature/live-info`）：依 [LIVE-INFO.md](LIVE-INFO.md)「Windows 人工驗收」的 9 個步驟執行，涵蓋：
+    - 首頁卡片的未開播、開播、改標題、停播與自動更新。
+    - 觀眾頁資訊列的主播名稱、已直播時間、觀看人數。
+    - 直播中改標題、HTML 標題只顯示原文、限流與只有主播能改。
+    - 表情插在游標位置、鍵盤操作；@ 選名字不誤送；被 @ 的標示。
+    - 手機寬度與劇場模式版面。
 
 本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
 
@@ -471,10 +494,31 @@ Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷�
 若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
 
 ```powershell
-node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs tests/test_theater_client.mjs
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs tests/test_theater_client.mjs tests/test_live_info_client.mjs tests/test_chat_compose_client.mjs
 ```
 
 前端測試使用假的 Socket／RTCPeerConnection／裝置／螢幕擷取／canvas／Web Audio／語音合成，不會要求真實鏡頭、麥克風或螢幕，也不會發出聲音。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過；濾鏡、背景音樂與螢幕分享的模擬測試也只能證明軌道替換與清理流程，不能代替實際畫面、文字清晰度、延遲與音質驗收；語音測試只能證明念出的文字、排隊與被擋時的提示流程，不能代替實際聽到的聲音。
+
+`feature/live-info`「表情選單、@提及、直播資訊列、首頁直播卡片」本機驗證（2026/11/20）：
+
+- 分支由 `feature/twitch-ui` 開出。改程式前的基準為 Python 316 項（311 通過、5 跳過）、JavaScript 210 項全部通過。
+- Python unittest：共 **330 項，325 通過、0 失敗／錯誤、5 跳過**（跳過項目同前）。新增 `tests/test_live_info.py` 14 項：
+  - **stream:state**：開播時帶主播帳號名稱與開播時間（假時鐘驗證），停播、主播斷線、HTTP 登出都清除；不含帳號 id；`viewer:join` 的 ACK 附 `server_time`。
+  - **改標題**：直播中的主播改標題後只廣播一次、`stream_id` 不變；相同標題不廣播；空字串清除；格式錯誤（含少了 `title`、41 字、控制字元、單獨 surrogate）回 `INVALID_INPUT` 且不廣播。
+  - **權限**：沒開播、觀眾、訪客、其他帳號、主播帳號另開的分頁、舊場次、停播後、登出後都回 `HOST_REQUIRED`。
+  - **限流**：每次登入 30 秒 5 次（假時鐘驗證視窗邊界），被擋下時標題不變；其他連線被拒絕的請求不占額度。
+  - **首頁與 /api/live**：只有公開欄位、不含 SID 與場次編號、`no-store`；首頁卡片的標題跳脫、主播、人數與 `1:05` 格式；新腳本可載入且 `chat-compose.js` 在 `chat.js` 之前；資料庫結構前後相同；提及列的名字顏色對比至少 5:1；「已直播時間」格式與前端同一張表。
+  - 既有測試調整：`test_webrtc.py` 的等待狀態多兩個欄位；`test_latency.py`、`test_quality.py` 的 `stream:state` 欄位清單加上 `host_name`／`started_at`（仍確認沒有延遲測試與畫質欄位）。
+- JavaScript node:test：**232 通過、0 失敗**，新增 22 項：
+  - `test_live_info_client.mjs`（7 項，新檔）：已直播時間格式、人數與名稱、時差換算、`UptimeClock` 的對齊與單一計時器、首頁卡片的資料檢查與 textContent、每 15 秒更新／失敗保留／背景暫停／不重複請求。
+  - `test_chat_compose_client.mjs`（8 項，新檔）：表情清單、插入位置、`@` 判斷（含 email）、最近發言者、候選過濾、提及比對（全形、大小寫、名稱邊界、特殊字元）、表情選單與 @選單的鍵盤與滑鼠操作。
+  - `test_chat_client.mjs`（4 項）：表情插在游標位置與 200 字上限、登入失效與送出後關閉、@ 選名字的 Enter 不送出、提及標示。
+  - `test_media_pages.mjs`（3 項）：直播資訊列（主播名稱只當文字、時差校正、單一計時器、停播與斷線重設、舊版伺服器）、直播中改標題的成功與清除、限流與 Enter。既有「開播後鎖定標題」的測試改成「直播中仍可編輯」。
+- `pip check` 通過。
+- 不改資料庫結構、不需要遷移；沒有對 Azure 或正式 MySQL 做任何操作，也沒有使用 `instance/` 的資料庫。
+- 使用者本機人工驗收（2026/11/20）：
+  - 已確認：首頁卡片、資訊列、改標題（含 `<b>` 標題照原文顯示）、表情選單、@提及、375px 手機寬度。
+  - **尚未驗收**：標題限流、只有主播能改標題、實體手機、跨網路、裝置時鐘不準時的校正；沒有部署到 Azure。LIVE-INFO.md 各步驟中未在回報裡提到的細項，不推定通過。
 
 `feature/twitch-ui`「聊天室徽章與名字顏色、禮物特效、劇場模式」本機驗證（2026/11/20）：
 
@@ -807,12 +851,14 @@ streamtogether/
 ├── gifts.py                     禮物目錄（伺服器價格）、送禮交易（含斗內留言）、每日領點與廣播
 ├── latency.py                   一鍵延遲測試：時鐘校正、主播權限、限流與標記轉發（見 LATENCY-TEST.md）
 ├── quality.py                   觀眾自選畫質：觀眾身分、主播回報、限流與轉發（見 VIEWER-QUALITY.md）
+├── live_info.py                 直播中改標題（主播權限與限流）、首頁直播卡片的公開資料（見 LIVE-INFO.md）
 ├── TWITCH-UI.md                 聊天室徽章與名字顏色、禮物特效、劇場模式的說明與人工驗收
+├── LIVE-INFO.md                 表情選單、@提及、直播資訊列、首頁直播卡片的說明與人工驗收
 ├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions／daily_point_claims
 ├── schema.mysql.sql             MySQL 對應結構
 ├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
 ├── static/css/                  style、chat、media、auth
-├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（禮物特效佇列與主播斗內大卡片）、danmaku、theater（觀眾頁劇場模式）、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）、viewer-quality（觀眾自選畫質的數值與說明）
+├── static/js/                   app、home（首頁直播卡片）、chat、chat-compose（表情選單與 @提及）、live-info（已直播時間與資訊列格式）、broadcast、watch、webrtc-common、gifts（禮物特效佇列與主播斗內大卡片）、danmaku、theater（觀眾頁劇場模式）、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）、viewer-quality（觀眾自選畫質的數值與說明）
 ├── static/vendor/               Socket.IO 固定版本、授權及來源
 ├── tests/                       帳號、資料、聊天、影音、禮物、領點、首頁與 JS 模擬測試
 ├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級、第 15 節領點與斗內留言升級

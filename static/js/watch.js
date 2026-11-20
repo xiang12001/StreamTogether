@@ -6,6 +6,7 @@ import { GIFT_MESSAGE_MAX_LENGTH, GiftAlerts, Leaderboard, formatPoints, message
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 import { GiftSpeaker } from "./speech.js";
 import { TheaterMode } from "./theater.js";
+import { UptimeClock, elapsedSince, formatViewers, hostInitial, hostNameOf } from "./live-info.js";
 import {
   MarkerDetector, LatencyResults, syncClock, formatLatencySample, formatLatencySummary, formatLatencyError,
 } from "./latency-test.js";
@@ -15,10 +16,16 @@ import {
 } from "./viewer-quality.js";
 
 const video = document.getElementById("remote-video");
-// 直播標題與觀看人數：都由伺服器推送，這裡只以 textContent 顯示。
+// 直播資訊列（影片正下方）：標題、主播名稱、已直播時間與觀看人數都由伺服器推送，這裡只以 textContent 顯示。
 const heading = document.getElementById("streamer-heading");
 const DEFAULT_HEADING = "StreamTogether 直播間";
 const viewerCount = document.getElementById("viewer-count");
+const hostName = document.getElementById("stream-host");
+const hostAvatar = document.getElementById("host-avatar");
+// 已直播時間以 stream:state 的開播時間（伺服器時鐘）計算；serverOffset 是「伺服器時間 − 這台裝置時間」，
+// 由 viewer:join 的 ACK 校正，裝置時鐘不準也不影響。
+const uptime = new UptimeClock(document.getElementById("stream-uptime"));
+let serverOffset = 0;
 // 主播分享螢幕時顯示的標籤；依伺服器的 stream:state 切換，不影響影音連線。
 const screenBadge = document.getElementById("screen-badge");
 const status = document.getElementById("watch-status");
@@ -171,13 +178,20 @@ danmakuToggle.addEventListener("click", () => {
 renderDanmakuToggle();
 
 function renderViewerCount(count) {
-  viewerCount.textContent = Number.isInteger(count) && count >= 0 ? count.toLocaleString("zh-TW") : "—";
+  viewerCount.textContent = formatViewers(count);
 }
 
 function renderHeading() {
   const title = roomState.live && typeof roomState.title === "string" ? roomState.title.trim() : "";
   heading.textContent = title || DEFAULT_HEADING;
   screenBadge.hidden = !(roomState.live && roomState.screen_sharing === true);
+  const name = roomState.live ? hostNameOf(roomState.host_name) : "";
+  hostName.textContent = name || "—";
+  hostAvatar.textContent = hostInitial(name);
+  // 沒開播、斷線或舊版伺服器沒有開播時間時顯示「—」並停止計時。
+  const elapsed = roomState.live ? elapsedSince(roomState.started_at, { offset: serverOffset }) : null;
+  if (elapsed === null) uptime.stop();
+  else uptime.start(elapsed);
 }
 
 function giftMessageTooLong() {
@@ -787,12 +801,17 @@ socket.on("connect", async () => {
   // 每次（重新）連線都向伺服器取得目錄、自己的點數與本場排行榜。
   void syncGifts();
   try {
-    await request(socket, "viewer:join", {});
+    const joined = await request(socket, "viewer:join", {});
     // 新連線在伺服器端是「自動」；加入後才送出這個瀏覽器記住的畫質（伺服器只接受已加入的觀眾）。
     // 只看是不是同一條連線：等待 ACK 期間開播或換場（lifecycle 改變）時，這條連線仍已加入。
     if (socket.id === sid) {
       quality.joined = true;
       void syncQuality();
+      // 校正裝置與伺服器的時差（誤差約為單程網路延遲），重算已直播時間。
+      if (typeof joined?.server_time === "number" && Number.isFinite(joined.server_time)) {
+        serverOffset = joined.server_time - Date.now();
+        renderHeading();
+      }
     }
   } catch (failure) {
     if (lifecycle === token && socket.id === sid) error.textContent = mediaErrorMessage(failure);
@@ -836,6 +855,7 @@ window.addEventListener("pagehide", () => {
   gifts.clear();
   speaker.clear();
   clearTimeout(dailyTimer);
+  uptime.stop();
   finishLatencyRun(latencyRun, "disconnected");
   socket.disconnect();
 });
