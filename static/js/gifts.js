@@ -1,11 +1,6 @@
 // 禮物斗內的畫面元件：只顯示伺服器送來的資料；價格與扣點一律由伺服器決定。
 // 使用者名稱與禮物文字只透過 textContent 顯示，不交給 HTML parser。
 
-// 與 media.css 的 gift-pop 動畫長度一致；用計時器移除，減少動態效果時也能清掉。
-export const GIFT_DURATION_MS = 3000;
-// 同時顯示的橫幅上限；超過的排隊依序顯示，佇列滿了才丟棄（聊天室仍有紀錄）。
-export const MAX_VISIBLE_GIFTS = 3;
-export const MAX_QUEUED_GIFTS = 20;
 // 與伺服器 database.LEADERBOARD_LIMIT 一致。
 export const LEADERBOARD_SIZE = 5;
 
@@ -13,27 +8,67 @@ export function formatPoints(value) {
   return Number.isInteger(value) ? `${value.toLocaleString("zh-TW")} 點` : "—";
 }
 
-// 只接受形狀正確的事件；缺欄位或型別錯誤時不顯示。
-function giftEvent(data) {
-  const gift = data?.gift;
-  if (typeof data?.sender !== "string" || typeof gift?.name !== "string" || typeof gift?.emoji !== "string") return null;
-  return { sender: data.sender, name: gift.name, emoji: gift.emoji };
+// ===== 禮物特效 =====
+// 疊在播放器上方的 DOM 動畫，不畫進送給觀眾的影像（主播端 canvas 只畫鏡頭／螢幕）。
+// 一次播一則、其餘排隊；同一人連送同一種禮物併成「×N」。停留時間依價格，
+// 後面還有人排隊時一律縮短，避免擋住畫面太久。時間到用計時器移除，減少動態效果時也能清掉。
+export const GIFT_ALERT_LEVELS = [
+  { minPrice: 500, duration: 4500 },
+  { minPrice: 200, duration: 3500 },
+  { minPrice: 0, duration: 2500 },
+];
+export const GIFT_ALERT_RUSH_MS = 1500;
+// 佇列滿了丟掉新的（聊天室與排行榜仍有紀錄）；最久約 4.5＋10×1.5 秒就播完。
+export const MAX_QUEUED_GIFT_ALERTS = 10;
+export const MAX_GIFT_COMBO = 99;
+// 名字顏色由伺服器依帳號算出（chat.NAME_COLORS）；格式不符時不套用，改用 CSS 預設色。
+const NAME_COLOR_PATTERN = /^#[0-9a-f]{6}$/;
+
+// waiting：這則開始播放時，後面還有幾則在排隊。
+export function giftAlertDuration(price, waiting = 0) {
+  if (waiting > 0) return GIFT_ALERT_RUSH_MS;
+  const level = GIFT_ALERT_LEVELS.find((item) => Number.isInteger(price) && price >= item.minPrice);
+  return (level || GIFT_ALERT_LEVELS.at(-1)).duration;
 }
 
-export class GiftLayer {
-  constructor(container, { limit = MAX_VISIBLE_GIFTS, queueLimit = MAX_QUEUED_GIFTS } = {}) {
+// 只接受形狀正確的事件；缺欄位或型別錯誤時不顯示。
+function alertEvent(data) {
+  const gift = data?.gift;
+  if (typeof data?.sender !== "string" || typeof gift?.name !== "string" || typeof gift?.emoji !== "string") return null;
+  return {
+    sender: data.sender,
+    color: typeof data.color === "string" && NAME_COLOR_PATTERN.test(data.color) ? data.color : null,
+    // 併成 ×N 的判斷依據；舊格式沒有代號時改用名稱。
+    code: typeof gift.code === "string" ? gift.code : gift.name,
+    name: gift.name, emoji: gift.emoji,
+    price: Number.isInteger(gift.price) && gift.price > 0 ? gift.price : 0,
+    count: 1,
+  };
+}
+
+export class GiftAlerts {
+  constructor(container, { enabled = true, queueLimit = MAX_QUEUED_GIFT_ALERTS } = {}) {
     this.container = container;
-    this.limit = limit;
+    this.enabled = enabled;
     this.queueLimit = queueLimit;
-    this.active = new Map();
+    // 正在播放的一則：{ event, element, count, timer }
+    this.current = null;
     this.queue = [];
   }
 
-  // 回傳 "shown"、"queued" 或 "dropped"，方便測試與除錯。
+  // 回傳 "shown"、"queued"、"combo"、"dropped" 或 "off"（特效已關閉），方便測試與除錯。
   show(data) {
-    const event = giftEvent(data);
+    const event = alertEvent(data);
     if (!event || !this.container) return "dropped";
-    if (this.active.size < this.limit) {
+    if (!this.enabled) return "off";
+    // 和最後一則（還在排隊的，或正在播的）同一人、同一種禮物時只加次數，不多排一則、也不延長時間。
+    const last = this.queue.length ? this.queue.at(-1) : this.current?.event;
+    if (last && last.sender === event.sender && last.code === event.code && last.count < MAX_GIFT_COMBO) {
+      last.count += 1;
+      if (last === this.current?.event) this.renderCount(this.current);
+      return "combo";
+    }
+    if (!this.current) {
       this.display(event);
       return "shown";
     }
@@ -45,32 +80,59 @@ export class GiftLayer {
   display(event) {
     // document／setTimeout 在呼叫當下才取得，配合測試替換的假物件。
     const doc = globalThis.document;
-    const banner = doc.createElement("div");
-    banner.className = "gift-banner";
+    const duration = giftAlertDuration(event.price, this.queue.length);
+    const element = doc.createElement("div");
+    // 等級與主播頁斗內大卡片相同：越貴外框越醒目（對應 media.css 的 gift-alert-tier-N）。
+    element.className = `gift-alert gift-alert-tier-${superchatTier(event.price)}`;
+    // CSS 動畫的長度跟著這則的停留時間（百分比關鍵影格：淡入、停留、淡出）。
+    element.style.animationDuration = `${duration}ms`;
     const emoji = doc.createElement("span");
-    emoji.className = "gift-emoji";
+    emoji.className = "gift-alert-emoji";
     emoji.textContent = event.emoji;
-    const text = doc.createElement("span");
-    text.className = "gift-text";
-    text.textContent = `${event.sender} 送了 ${event.name}`;
-    banner.append(emoji, text);
-    this.container.append(banner);
-    this.active.set(banner, globalThis.setTimeout(() => this.remove(banner), GIFT_DURATION_MS));
+    const body = doc.createElement("span");
+    body.className = "gift-alert-body";
+    const sender = doc.createElement("strong");
+    sender.className = "gift-alert-sender";
+    sender.textContent = event.sender;
+    if (event.color) sender.style.color = event.color;
+    const action = doc.createElement("span");
+    action.className = "gift-alert-action";
+    action.textContent = `送了 ${event.name}`;
+    const count = doc.createElement("span");
+    count.className = "gift-alert-count";
+    body.append(sender, action, count);
+    element.append(emoji, body);
+    this.container.replaceChildren(element);
+    this.current = { event, element, count, timer: globalThis.setTimeout(() => this.next(), duration) };
+    this.renderCount(this.current);
   }
 
-  remove(banner) {
-    if (!this.active.has(banner)) return;
-    globalThis.clearTimeout(this.active.get(banner));
-    this.active.delete(banner);
-    banner.remove();
-    const next = this.queue.shift();
-    if (next) this.display(next);
+  renderCount(current) {
+    current.count.hidden = current.event.count < 2;
+    current.count.textContent = current.event.count < 2 ? "" : `×${current.event.count}`;
   }
 
-  // 停播、換場或斷線時立即清掉橫幅、佇列與計時器。
+  next() {
+    if (!this.current) return;
+    globalThis.clearTimeout(this.current.timer);
+    this.current = null;
+    this.container.replaceChildren();
+    const following = this.queue.shift();
+    if (following) this.display(following);
+  }
+
+  // 觀眾或主播按「禮物特效：關」時立即清掉畫面與佇列；之後的禮物只出現在聊天室、排行榜（與主播的大卡片、語音）。
+  setEnabled(enabled) {
+    this.enabled = enabled === true;
+    if (!this.enabled) this.clear();
+  }
+
+  // 停播、換場、斷線或關閉特效時立即清掉畫面、佇列與計時器。
   clear() {
     this.queue.length = 0;
-    for (const banner of [...this.active.keys()]) this.remove(banner);
+    if (this.current) globalThis.clearTimeout(this.current.timer);
+    this.current = null;
+    this.container?.replaceChildren();
   }
 }
 

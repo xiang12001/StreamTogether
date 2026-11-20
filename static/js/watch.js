@@ -2,9 +2,10 @@ import {
   loadIce, request, PeerSession, mediaErrorMessage,
   preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
-import { GIFT_MESSAGE_MAX_LENGTH, GiftLayer, Leaderboard, formatPoints, messageLength } from "./gifts.js";
+import { GIFT_MESSAGE_MAX_LENGTH, GiftAlerts, Leaderboard, formatPoints, messageLength } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 import { GiftSpeaker } from "./speech.js";
+import { TheaterMode } from "./theater.js";
 import {
   MarkerDetector, LatencyResults, syncClock, formatLatencySample, formatLatencySummary, formatLatencyError,
 } from "./latency-test.js";
@@ -69,7 +70,15 @@ const giftMessage = document.getElementById("gift-message");
 const giftMessageCount = document.getElementById("gift-message-count");
 // 每日領點：是否領過、領多少都以伺服器回覆為準。
 const dailyClaim = document.getElementById("daily-claim");
-const gifts = new GiftLayer(document.getElementById("gift-layer"));
+// 禮物特效：疊在影片上方、一次播一則；觀眾可像彈幕一樣關掉，偏好只存在這個瀏覽器（預設開啟）。
+const giftFxToggle = document.getElementById("gift-fx-toggle");
+const GIFT_FX_PREFERENCE_KEY = "streamtogether.giftfx";
+let giftFxEnabled = loadDanmakuPreference(GIFT_FX_PREFERENCE_KEY);
+const gifts = new GiftAlerts(document.getElementById("gift-layer"), { enabled: giftFxEnabled });
+// 劇場模式：只切換版面，不影響影音連線；偏好只存在這個瀏覽器（預設關閉）。
+const theater = new TheaterMode({
+  root: document.getElementById("watch-page"), button: document.getElementById("theater-toggle"),
+});
 const leaderboard = new Leaderboard(
   document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
 );
@@ -126,8 +135,26 @@ ttsToggle.addEventListener("click", () => {
 // 瀏覽器要求頁面先被點過才能發聲：點提示或頁面任何地方（含按鍵）就在這次操作內開始念。
 ttsUnlock.addEventListener("click", () => speaker.unlock());
 window.addEventListener("click", () => speaker.unlock());
-window.addEventListener("keydown", () => speaker.unlock());
+// 同一個 keydown 也處理劇場模式的 Esc（離開劇場模式）。
+window.addEventListener("keydown", (event) => {
+  speaker.unlock();
+  theater.handleKey(event);
+});
 renderTtsToggle();
+
+function renderGiftFxToggle() {
+  giftFxToggle.textContent = giftFxEnabled ? "禮物特效：開" : "禮物特效：關";
+  giftFxToggle.setAttribute("aria-pressed", String(giftFxEnabled));
+}
+
+giftFxToggle.addEventListener("click", () => {
+  giftFxEnabled = !giftFxEnabled;
+  // 關閉時立即清掉正在播與排隊的特效；聊天室禮物行、排行榜與語音不受影響。
+  gifts.setEnabled(giftFxEnabled);
+  storeDanmakuPreference(GIFT_FX_PREFERENCE_KEY, giftFxEnabled);
+  renderGiftFxToggle();
+});
+renderGiftFxToggle();
 
 function renderDanmakuToggle() {
   danmakuToggle.textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";

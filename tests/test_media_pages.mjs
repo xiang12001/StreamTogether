@@ -18,6 +18,8 @@ const latencySource = await readFile(new URL("../static/js/latency-test.js", imp
 const latencyUrl = `data:text/javascript;base64,${Buffer.from(latencySource).toString("base64")}`;
 const qualitySource = await readFile(new URL("../static/js/viewer-quality.js", import.meta.url), "utf8");
 const qualityUrl = `data:text/javascript;base64,${Buffer.from(qualitySource).toString("base64")}`;
+const theaterSource = await readFile(new URL("../static/js/theater.js", import.meta.url), "utf8");
+const theaterUrl = `data:text/javascript;base64,${Buffer.from(theaterSource).toString("base64")}`;
 let moduleNumber = 0;
 
 // 觀眾端讀標記用的假 canvas：getImageData 依 currentCode() 產生標記區的像素（上排位元、下排反相；null 為中灰）。
@@ -215,7 +217,7 @@ async function withPage(page, options, body) {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const elements = new Map();
-  const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty", "tts-toggle", "tts-unlock"];
+  const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty", "tts-toggle", "tts-unlock", "gift-fx-toggle"];
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
     "broadcast-status", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
@@ -232,7 +234,7 @@ async function withPage(page, options, body) {
     "danmaku-layer", "danmaku-toggle", "screen-badge", ...giftIds,
     "gift-message", "gift-message-count", "daily-claim",
     "latency-status", "latency-summary", "latency-results", "latency-error",
-    "quality-select", "quality-note",
+    "quality-select", "quality-note", "watch-page", "theater-toggle",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -434,6 +436,8 @@ async function withPage(page, options, body) {
     assert.ok(pageSource.includes('from "./viewer-quality.js";'), "必須使用實際 viewer-quality module，不能略過 import");
     if (page === "broadcast") {
       assert.ok(pageSource.includes('from "./studio-effects.js";'), "必須使用實際 studio-effects module，不能略過 import");
+    } else {
+      assert.ok(pageSource.includes('from "./theater.js";'), "必須使用實際 theater module，不能略過 import");
     }
     const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
       .replace('from "./gifts.js";', `from "${giftsUrl}";`)
@@ -441,6 +445,7 @@ async function withPage(page, options, body) {
       .replace('from "./speech.js";', `from "${speechUrl}";`)
       .replace('from "./latency-test.js";', `from "${latencyUrl}";`)
       .replace('from "./viewer-quality.js";', `from "${qualityUrl}";`)
+      .replace('from "./theater.js";', `from "${theaterUrl}";`)
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
@@ -860,7 +865,13 @@ function giftSync({ balance = 1000, leaderboard = emptyBoard(), calls } = {}) {
 const giftButtons = (elements) => Object.fromEntries(
   elements.get("gift-bar").children.map((button) => [button.dataset.gift, button]),
 );
-const giftTimers = (timers) => [...timers].filter(([, timer]) => timer.delay === 3000);
+// 禮物特效的計時器：giftShow 是火箭（200 點），沒人排隊時停留 3.5 秒。
+const giftTimers = (timers) => [...timers].filter(([, timer]) => timer.delay === 3500);
+// 特效的結構：[emoji, body[送禮者, 動作, 次數]]。
+const alertText = (layer) => layer.children.map((alert) => {
+  const [emoji, body] = alert.children;
+  return [emoji.textContent, ...body.children.slice(0, 2).map((part) => part.textContent)].join("|");
+});
 const giftShow = (streamId, sender = "觀眾甲") => ({
   id: 1, stream_id: streamId, sender, gift: giftCatalog[2], created_at: "2026-11-11T00:00:00.000+00:00",
 });
@@ -973,9 +984,9 @@ test("觀眾頁只顯示本場禮物動畫與排行榜，舊版排行榜不覆�
     assert.deepEqual(names(), ["甲"]);
     socket.server("gift:show", giftShow("stream-two"));
     assert.equal(layer.children.length, 0, "其他場次的禮物不顯示");
-    socket.server("gift:show", giftShow("stream-one", "<b>乙</b>"));
-    assert.equal(layer.children.length, 1);
-    assert.equal(layer.children[0].children[1].textContent, "<b>乙</b> 送了 火箭");
+    socket.server("gift:show", { ...giftShow("stream-one", "<b>乙</b>"), color: "#4ade80" });
+    assert.deepEqual(alertText(layer), ["🚀|<b>乙</b>|送了 火箭"]);
+    assert.equal(layer.children[0].children[1].children[0].style.color, "#4ade80", "送禮者名字用帳號顏色");
     assert.equal(giftTimers(timers).length, 1);
     socket.server("gift:leaderboard", { stream_id: "stream-one", version: 2, entries: [] });
     assert.deepEqual(names(), ["甲"], "較舊的排行榜被略過");
@@ -1253,6 +1264,119 @@ test("主播頁把本場禮物放大成卡片並念出；越貴停留越久，�
     assert.equal(empty.hidden, false);
     assert.equal(timers.size, 0);
   });
+});
+
+// ===== 禮物特效開關與劇場模式 =====
+test("觀眾頁禮物特效一次播一則；關閉後立即清除、之後只更新排行榜與語音，偏好存在 localStorage", async () => {
+  const storage = fakeStorage();
+  const synth = fakeSynth();
+  await withPage("watch", {
+    state: liveState(), handlers: { "gift:sync": giftSync() }, localStorage: storage,
+    speech: { synth, Utterance: FakeUtterance },
+  }, async ({ elements, socket, timers }) => {
+    const layer = elements.get("gift-layer");
+    const toggle = elements.get("gift-fx-toggle");
+    assert.equal(toggle.textContent, "禮物特效：開");
+    assert.equal(toggle.attributes.get("aria-pressed"), "true");
+    socket.server("gift:show", giftShow("stream-one", "甲"));
+    socket.server("gift:show", giftShow("stream-one", "乙"));
+    assert.deepEqual(alertText(layer), ["🚀|甲|送了 火箭"], "一次只播一則，乙排隊");
+    // 播完甲才輪到乙；乙後面沒人排隊，用完整時間。
+    const [[id, timer]] = giftTimers(timers);
+    timers.delete(id);
+    timer.callback();
+    assert.deepEqual(alertText(layer), ["🚀|乙|送了 火箭"]);
+    toggle.click();
+    assert.equal(layer.children.length, 0, "關閉時立即清掉");
+    assert.equal(giftTimers(timers).length, 0);
+    assert.equal(toggle.textContent, "禮物特效：關");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(storage.values.get("streamtogether.giftfx"), "off");
+    socket.server("gift:show", giftShow("stream-one", "丙"));
+    assert.equal(layer.children.length, 0, "關閉後不顯示特效");
+    // 語音一次念一則：念完甲、乙之後輪到丙，不受特效開關影響。
+    synth.finish();
+    synth.finish();
+    assert.equal(synth.spoken.at(-1).text, "丙送了火箭", "語音照常");
+    socket.server("gift:leaderboard", { stream_id: "stream-one", version: 9, entries: [{ rank: 1, username: "丙", total: 200 }] });
+    assert.equal(elements.get("gift-leaderboard").children.length, 1, "排行榜照常");
+    toggle.click();
+    assert.equal(storage.values.get("streamtogether.giftfx"), "on");
+    socket.server("gift:show", giftShow("stream-one", "丁"));
+    assert.deepEqual(alertText(layer), ["🚀|丁|送了 火箭"]);
+  });
+  await withPage("watch", {
+    state: liveState(), localStorage: fakeStorage({ "streamtogether.giftfx": "off" }),
+  }, async ({ elements, socket }) => {
+    assert.equal(elements.get("gift-fx-toggle").textContent, "禮物特效：關", "重新整理後沿用");
+    socket.server("gift:show", giftShow("stream-one"));
+    assert.equal(elements.get("gift-layer").children.length, 0);
+  });
+  for (const localStorage of [undefined, fakeStorage({}, { throwing: true })]) {
+    await withPage("watch", { state: liveState(), localStorage }, async ({ elements }) => {
+      const toggle = elements.get("gift-fx-toggle");
+      assert.equal(toggle.textContent, "禮物特效：開", "無法讀取時預設開啟");
+      toggle.click();
+      assert.equal(toggle.textContent, "禮物特效：關");
+    });
+  }
+});
+
+test("主播預覽的禮物特效開關另存 key；關閉後右側大卡片照常", async () => {
+  const stream = makeStream();
+  const storage = fakeStorage({ "streamtogether.giftfx": "off" });
+  await withPage("broadcast", { capture: async () => stream, localStorage: storage }, async (context) => {
+    const { elements, socket } = context;
+    const toggle = elements.get("gift-fx-toggle");
+    assert.equal(toggle.textContent, "禮物特效：開", "觀眾頁的偏好不影響主播頁");
+    await startHost(context, stream);
+    socket.server("gift:show", giftShow("stream-one", "觀眾甲"));
+    assert.deepEqual(alertText(elements.get("gift-layer")), ["🚀|觀眾甲|送了 火箭"]);
+    toggle.click();
+    assert.equal(elements.get("gift-layer").children.length, 0);
+    assert.equal(storage.values.get("streamtogether.giftfx.studio"), "off");
+    assert.equal(storage.values.get("streamtogether.giftfx"), "off", "觀眾頁的偏好不變");
+    socket.server("gift:show", giftShow("stream-one", "觀眾乙"));
+    assert.equal(elements.get("gift-layer").children.length, 0);
+    assert.ok(elements.get("superchat-stage").children.length > 0, "大卡片不受特效開關影響");
+  });
+});
+
+test("劇場模式一鍵切換版面 class、Esc 離開，不影響影音連線；偏好存在 localStorage", async () => {
+  const storage = fakeStorage();
+  await withPage("watch", { state: liveState(), localStorage: storage }, async ({ elements, socket, outgoing, windowListeners }) => {
+    const root = elements.get("watch-page");
+    const toggle = elements.get("theater-toggle");
+    assert.equal(toggle.textContent, "劇場模式：關");
+    assert.equal(toggle.attributes.get("aria-pressed"), "false");
+    assert.equal(root.classes.has("theater-mode"), false);
+    socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+    const sent = outgoing.length;
+    toggle.click();
+    assert.equal(root.classes.has("theater-mode"), true);
+    assert.equal(toggle.textContent, "劇場模式：開");
+    assert.equal(toggle.attributes.get("aria-pressed"), "true");
+    assert.equal(storage.values.get("streamtogether.theater"), "on");
+    // 其他按鍵不動作；Esc 回到一般版面。
+    windowListeners.get("keydown")({ type: "keydown", key: "Enter" });
+    assert.equal(root.classes.has("theater-mode"), true);
+    windowListeners.get("keydown")({ type: "keydown", key: "Escape" });
+    assert.equal(root.classes.has("theater-mode"), false);
+    assert.equal(storage.values.get("streamtogether.theater"), "off");
+    assert.equal(outgoing.length, sent, "切換版面不送任何 Socket.IO 事件、不重新連線");
+    assert.equal(socket.connectCount, 1);
+  });
+  await withPage("watch", { localStorage: fakeStorage({ "streamtogether.theater": "on" }) }, async ({ elements }) => {
+    assert.equal(elements.get("watch-page").classes.has("theater-mode"), true, "重新整理後沿用");
+    assert.equal(elements.get("theater-toggle").textContent, "劇場模式：開");
+  });
+  for (const localStorage of [undefined, fakeStorage({}, { throwing: true })]) {
+    await withPage("watch", { localStorage }, async ({ elements }) => {
+      assert.equal(elements.get("watch-page").classes.has("theater-mode"), false, "無法讀取時預設關閉");
+      elements.get("theater-toggle").click();
+      assert.equal(elements.get("watch-page").classes.has("theater-mode"), true);
+    });
+  }
 });
 
 // ===== 彈幕、觀看人數、直播標題 =====

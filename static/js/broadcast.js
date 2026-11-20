@@ -3,7 +3,7 @@ import {
   captureMedia, videoBitrateForViewers, formatBitrate, ReactionLayer,
   DEGRADATION_PREFERENCE, SCREEN_DEGRADATION_PREFERENCE,
 } from "./webrtc-common.js";
-import { GiftLayer, Leaderboard, SuperchatQueue } from "./gifts.js";
+import { GiftAlerts, Leaderboard, SuperchatQueue } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 import { GiftSpeaker } from "./speech.js";
 import {
@@ -37,8 +37,12 @@ const danmakuToggle = document.getElementById("danmaku-toggle");
 const DANMAKU_PREFERENCE_KEY = "streamtogether.danmaku.studio";
 // 觀眾送出的表情疊在本機預覽上；數量上限與移除由 ReactionLayer 控制。
 const reactions = new ReactionLayer(document.getElementById("reaction-layer"));
-// 觀眾送的禮物疊在預覽上，並顯示本場排行榜；主播頁不能送禮。
-const gifts = new GiftLayer(document.getElementById("gift-layer"));
+// 觀眾送的禮物以特效疊在預覽上（DOM 圖層，不畫進送給觀眾的 canvas），並顯示本場排行榜；主播頁不能送禮。
+// 特效可關閉，偏好與觀眾頁分開記住；關閉後右側大卡片、語音與排行榜照常。
+const giftFxToggle = document.getElementById("gift-fx-toggle");
+const GIFT_FX_PREFERENCE_KEY = "streamtogether.giftfx.studio";
+let giftFxEnabled = loadDanmakuPreference(GIFT_FX_PREFERENCE_KEY);
+const gifts = new GiftAlerts(document.getElementById("gift-layer"), { enabled: giftFxEnabled });
 const leaderboard = new Leaderboard(
   document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),
 );
@@ -262,6 +266,20 @@ danmakuToggle.addEventListener("click", () => {
   renderDanmakuToggle();
 });
 renderDanmakuToggle();
+
+function renderGiftFxToggle() {
+  giftFxToggle.textContent = giftFxEnabled ? "禮物特效：開" : "禮物特效：關";
+  giftFxToggle.setAttribute("aria-pressed", String(giftFxEnabled));
+}
+
+giftFxToggle.addEventListener("click", () => {
+  giftFxEnabled = !giftFxEnabled;
+  // 關閉時立即清掉預覽上正在播與排隊的特效。
+  gifts.setEnabled(giftFxEnabled);
+  storeDanmakuPreference(GIFT_FX_PREFERENCE_KEY, giftFxEnabled);
+  renderGiftFxToggle();
+});
+renderGiftFxToggle();
 
 function renderTtsToggle() {
   // 不支援語音的瀏覽器停用開關並說明，避免以為開了卻沒聲音。
@@ -1237,7 +1255,7 @@ for (const event of ["webrtc:answer", "webrtc:ice"]) {
 }
 // 只在自己正在直播時顯示；另一位主播的直播不疊在這頁的空白預覽上。
 socket.on("reaction:show", (data) => { if (streamId) reactions.show(data?.reaction); });
-// 只顯示送給自己這一場的禮物：預覽上的小橫幅、右側大卡片，並以語音念出；Leaderboard 另外檢查場次與 version。
+// 只顯示送給自己這一場的禮物：預覽上的禮物特效、右側大卡片，並以語音念出；Leaderboard 另外檢查場次與 version。
 socket.on("gift:show", (data) => {
   if (!streamId || data?.stream_id !== streamId) return;
   gifts.show(data);

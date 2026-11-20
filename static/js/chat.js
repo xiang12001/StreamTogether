@@ -28,6 +28,12 @@
   // 禮物行（含斗內留言）只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
   const giftLines = new Map();
   const MAX_GIFT_LINES = 50;
+  // 名字顏色與主播徽章：伺服器在每則訊息附上帳號代號 author（HMAC，不是帳號 id）與名字顏色 color，
+  // 並在 chat:history／chat:host 送來目前開播主播的代號。author 和主播代號相同的訊息加上「主播」徽章；
+  // 停播時主播代號為 null，徽章全部消失。沒有帳號的舊匿名訊息兩者都是 null，名字顯示灰色。
+  const AUTHOR_PATTERN = /^[0-9a-f]{16}$/;
+  const COLOR_PATTERN = /^#[0-9a-f]{6}$/;
+  let hostAuthor = null;
   let latestMessageId = 0;
   let historyReady = false;
   let sending = false;
@@ -77,7 +83,20 @@
     updateForm();
   }
 
-  function messageItem(nickname, createdAt, content) {
+  function validAuthor(value) {
+    return typeof value === "string" && AUTHOR_PATTERN.test(value) ? value : null;
+  }
+
+  function broadcasterBadge() {
+    const badge = document.createElement("span");
+    badge.className = "chat-badge chat-badge-broadcaster";
+    badge.textContent = "主播";
+    badge.title = "目前開播的主播";
+    return badge;
+  }
+
+  // identity：{author, color}，來自伺服器；格式不符時當作沒有帳號。
+  function messageItem(nickname, createdAt, content, identity = {}) {
     const item = document.createElement("li");
     item.className = "chat-message";
     const metadata = document.createElement("div");
@@ -85,6 +104,10 @@
     const author = document.createElement("strong");
     author.className = "message-nickname";
     author.textContent = nickname;
+    const color = typeof identity.color === "string" && COLOR_PATTERN.test(identity.color) ? identity.color : null;
+    // 帳號名字用伺服器依帳號算出的固定顏色；沒有帳號（帳號制度前的匿名訊息）一律灰色。
+    if (color) author.style.color = color;
+    else author.classList.toggle("message-guest", true);
     const time = document.createElement("time");
     time.dateTime = createdAt;
     time.textContent = new Date(createdAt).toLocaleString("zh-TW", { hour12: false });
@@ -92,6 +115,9 @@
     body.className = "message-content";
     // 所有使用者文字只能作為文字節點顯示，絕不交給 HTML parser。
     body.textContent = content;
+    // 徽章放在名字前面；目前只有主播有管理權限（刪留言），所以只有「主播」一種徽章。
+    const sender = validAuthor(identity.author);
+    if (sender !== null && sender === hostAuthor) metadata.append(broadcasterBadge());
     metadata.append(author, time);
     item.append(metadata, body);
     return item;
@@ -106,7 +132,7 @@
     rows.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2]);
     for (const row of rows) {
       if (row.message) {
-        const item = messageItem(row.message.nickname, row.message.created_at, row.message.content);
+        const item = messageItem(row.message.nickname, row.message.created_at, row.message.content, row.message);
         item.dataset.messageId = String(row.message.id);
         if (row.message.deleted) item.classList.toggle("message-deleted", true);
         if (canModerate() && Number.isInteger(moderationAfterId) && row.message.id > moderationAfterId
@@ -124,7 +150,7 @@
       } else {
         const { gift } = row;
         const item = messageItem(gift.nickname, gift.created_at,
-          `🎁 送了 ${gift.emoji} ${gift.gift_name}（${gift.price} 點）`);
+          `🎁 送了 ${gift.emoji} ${gift.gift_name}（${gift.price} 點）`, gift);
         item.className = "chat-message chat-gift";
         item.dataset.giftId = String(gift.id);
         if (gift.message) {
@@ -166,6 +192,8 @@
   socket.on("connect", updateConnection);
   socket.on("chat:history", (data) => {
     if (authRequired) return;
+    // 與歷史紀錄同時取得的主播代號；之後開播、停播由 chat:host 更新。
+    hostAuthor = validAuthor(data.host);
     for (const message of data.messages) addMessage(message);
     for (const line of giftLines.values()) line.anchor ??= latestMessageId;
     historyReady = true;
@@ -175,6 +203,12 @@
   socket.on("chat:message", (message) => {
     if (authRequired) return;
     addMessage(message);
+    renderMessages();
+  });
+  // 開播、停播或換主播：重畫徽章（訊息本身不變）。
+  socket.on("chat:host", (data) => {
+    if (authRequired) return;
+    hostAuthor = validAuthor(data?.host);
     renderMessages();
   });
   socket.on("chat:deleted", (message) => {

@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  GIFT_DURATION_MS, LEADERBOARD_SIZE, MAX_QUEUED_GIFTS, MAX_VISIBLE_GIFTS,
-  GiftLayer, Leaderboard, formatPoints,
+  GIFT_ALERT_LEVELS, GIFT_ALERT_RUSH_MS, LEADERBOARD_SIZE, MAX_GIFT_COMBO, MAX_QUEUED_GIFT_ALERTS,
+  GiftAlerts, Leaderboard, formatPoints, giftAlertDuration,
 } from "../static/js/gifts.js";
 
 function node(tag = "div") {
   const element = {
-    tagName: tag.toUpperCase(), className: "", textContent: "", hidden: false, children: [], parent: null,
+    tagName: tag.toUpperCase(), className: "", textContent: "", hidden: false, style: {}, children: [], parent: null,
     append(...children) {
       for (const child of children) { child.parent = this; this.children.push(child); }
     },
@@ -47,27 +47,65 @@ function withFakeDom(body) {
   }
 }
 
-const giftEvent = (sender, name = "火箭", emoji = "🚀") => ({
-  id: 1, stream_id: "stream-one", sender, gift: { code: "rocket", name, emoji, price: 200 },
+const GIFTS = {
+  rose: { code: "rose", name: "玫瑰", emoji: "🌹", price: 10 },
+  rocket: { code: "rocket", name: "火箭", emoji: "🚀", price: 200 },
+  crown: { code: "crown", name: "皇冠", emoji: "👑", price: 500 },
+};
+const giftEvent = (sender, code = "rocket", extra = {}) => ({
+  id: 1, stream_id: "stream-one", sender, gift: GIFTS[code], ...extra,
 });
-const bannerText = (layer) => layer.children.map((banner) => banner.children.map((part) => part.textContent).join("|"));
-
-test("禮物橫幅以 textContent 顯示送禮者與禮物，3 秒後自動移除", () => withFakeDom(({ timers }) => {
-  const layer = node();
-  const gifts = new GiftLayer(layer);
-  assert.equal(gifts.show(giftEvent('<img src=x onerror="alert(1)">')), "shown");
-  assert.deepEqual(bannerText(layer), ['🚀|<img src=x onerror="alert(1)"> 送了 火箭']);
-  assert.equal(layer.children[0].className, "gift-banner");
+// 特效的結構：[emoji, body[送禮者, 動作, 次數]]。
+const alertParts = (layer) => {
+  const [alert] = layer.children;
+  if (!alert) return null;
+  const [emoji, body] = alert.children;
+  const [sender, action, count] = body.children;
+  return { alert, emoji: emoji.textContent, sender, action: action.textContent, count };
+};
+// 播完目前這則：觸發唯一一個計時器。
+function finish(timers) {
+  assert.equal(timers.size, 1, "一次只有一則特效在計時");
   const [[id, timer]] = timers;
-  assert.equal(timer.delay, GIFT_DURATION_MS);
   timers.delete(id);
   timer.callback();
+  return timer.delay;
+}
+
+test("停留時間依價格；後面有人排隊時一律縮短", () => {
+  assert.deepEqual(GIFT_ALERT_LEVELS.map((level) => level.duration), [4500, 3500, 2500]);
+  assert.equal(giftAlertDuration(10), 2500);
+  assert.equal(giftAlertDuration(200), 3500);
+  assert.equal(giftAlertDuration(500), 4500);
+  assert.equal(giftAlertDuration(undefined), 2500, "沒有價格時用最短的時間");
+  for (const price of [10, 200, 500]) assert.equal(giftAlertDuration(price, 1), GIFT_ALERT_RUSH_MS);
+  assert.ok(GIFT_ALERT_RUSH_MS < Math.min(...GIFT_ALERT_LEVELS.map((level) => level.duration)));
+});
+
+test("禮物特效以 textContent 顯示送禮者（帳號顏色）與禮物，時間到自動移除", () => withFakeDom(({ timers }) => {
+  const layer = node();
+  const gifts = new GiftAlerts(layer);
+  const xss = '<img src=x onerror="alert(1)">';
+  assert.equal(gifts.show(giftEvent(xss, "crown", { color: "#38bdf8" })), "shown");
+  const parts = alertParts(layer);
+  assert.equal(parts.alert.className, "gift-alert gift-alert-tier-4");
+  assert.equal(parts.alert.style.animationDuration, "4500ms", "CSS 動畫長度與停留時間一致");
+  assert.equal(parts.emoji, "👑");
+  assert.equal(parts.sender.textContent, xss);
+  assert.equal(parts.sender.style.color, "#38bdf8");
+  assert.equal(parts.action, "送了 皇冠");
+  assert.equal(parts.count.hidden, true, "只送一次不顯示次數");
+  assert.equal(finish(timers), 4500);
   assert.equal(layer.children.length, 0);
+  // 顏色格式不符時不套用（沿用 CSS 預設色），也不會把奇怪的字串寫進 style。
+  gifts.show(giftEvent("乙", "rose", { color: "red; background: url(x)" }));
+  assert.equal(alertParts(layer).sender.style.color, undefined);
+  assert.equal(alertParts(layer).alert.className, "gift-alert gift-alert-tier-1");
 }));
 
 test("格式錯誤的禮物事件不顯示", () => withFakeDom(({ timers }) => {
   const layer = node();
-  const gifts = new GiftLayer(layer);
+  const gifts = new GiftAlerts(layer);
   for (const data of [null, {}, { sender: 1, gift: { name: "火箭", emoji: "🚀" } },
     { sender: "甲" }, { sender: "甲", gift: { name: null, emoji: "🚀" } }, { sender: "甲", gift: { name: "火箭" } }]) {
     assert.equal(gifts.show(data), "dropped");
@@ -76,29 +114,73 @@ test("格式錯誤的禮物事件不顯示", () => withFakeDom(({ timers }) => {
   assert.equal(timers.size, 0);
 }));
 
-test("同時最多 3 個橫幅，其餘排隊依序顯示，佇列滿了才丟棄；clear 清除全部", () => withFakeDom(({ timers }) => {
-  assert.equal(MAX_VISIBLE_GIFTS, 3);
+test("一次只播一則，其餘依序排隊、排隊時縮短；佇列滿了才丟棄，clear 清除全部", () => withFakeDom(({ timers }) => {
   const layer = node();
-  const gifts = new GiftLayer(layer);
+  const gifts = new GiftAlerts(layer);
   const results = [];
-  for (let index = 0; index < MAX_VISIBLE_GIFTS + MAX_QUEUED_GIFTS + 2; index += 1) {
-    results.push(gifts.show(giftEvent(`觀眾${index}`)));
-  }
-  assert.deepEqual(results, [
-    ...Array(MAX_VISIBLE_GIFTS).fill("shown"), ...Array(MAX_QUEUED_GIFTS).fill("queued"), "dropped", "dropped",
-  ]);
-  assert.equal(layer.children.length, MAX_VISIBLE_GIFTS);
-  assert.equal(timers.size, MAX_VISIBLE_GIFTS);
-  // 第一個到期後，佇列中最早的一筆接著顯示。
-  const [[id, timer]] = timers;
-  timers.delete(id);
-  timer.callback();
-  assert.equal(layer.children.length, MAX_VISIBLE_GIFTS);
-  assert.match(bannerText(layer).at(-1), /觀眾3 送了/);
+  for (let index = 0; index < MAX_QUEUED_GIFT_ALERTS + 3; index += 1) results.push(gifts.show(giftEvent(`觀眾${index}`)));
+  assert.deepEqual(results, ["shown", ...Array(MAX_QUEUED_GIFT_ALERTS).fill("queued"), "dropped", "dropped"]);
+  assert.equal(layer.children.length, 1);
+  // 第一則開始播放時還沒有人排隊，用完整時間；後面的因為還有人在等，縮短成 1.5 秒。
+  assert.equal(finish(timers), 3500);
+  assert.equal(alertParts(layer).sender.textContent, "觀眾1");
+  assert.equal(finish(timers), GIFT_ALERT_RUSH_MS);
+  assert.equal(alertParts(layer).sender.textContent, "觀眾2");
+  for (let index = 3; index <= MAX_QUEUED_GIFT_ALERTS; index += 1) finish(timers);
+  // 最後一則後面沒人排隊，恢復完整時間。
+  assert.equal(alertParts(layer).sender.textContent, `觀眾${MAX_QUEUED_GIFT_ALERTS}`);
+  assert.equal(finish(timers), 3500);
+  assert.equal(layer.children.length, 0);
+  assert.equal(timers.size, 0);
+  gifts.show(giftEvent("甲"));
+  gifts.show(giftEvent("乙"));
   gifts.clear();
   assert.equal(layer.children.length, 0);
   assert.equal(timers.size, 0);
   assert.equal(gifts.queue.length, 0);
+  assert.equal(gifts.show(giftEvent("丙")), "shown", "清除後可以繼續播放");
+}));
+
+test("同一人連送同一種禮物併成 ×N，不多排隊也不延長時間；不同人或不同禮物分開", () => withFakeDom(({ timers }) => {
+  const layer = node();
+  const gifts = new GiftAlerts(layer);
+  assert.equal(gifts.show(giftEvent("甲", "rose")), "shown");
+  assert.equal(gifts.show(giftEvent("甲", "rose")), "combo");
+  assert.equal(gifts.show(giftEvent("甲", "rose")), "combo");
+  assert.equal(alertParts(layer).count.hidden, false);
+  assert.equal(alertParts(layer).count.textContent, "×3");
+  assert.equal(timers.size, 1, "併入正在播的一則，不重設計時器");
+  assert.equal(gifts.show(giftEvent("乙", "rose")), "queued");
+  assert.equal(gifts.show(giftEvent("乙", "rose")), "combo", "併入還在排隊的最後一則");
+  assert.equal(gifts.show(giftEvent("乙", "rocket")), "queued", "不同禮物另排一則");
+  assert.equal(gifts.show(giftEvent("甲", "rose")), "queued", "前面已經換人，不併回去");
+  assert.equal(gifts.queue.length, 3);
+  finish(timers);
+  assert.equal(alertParts(layer).sender.textContent, "乙");
+  assert.equal(alertParts(layer).count.textContent, "×2");
+  // 上限 99 次，之後另起一則。
+  gifts.clear();
+  gifts.show(giftEvent("丁", "rose"));
+  for (let index = 1; index < MAX_GIFT_COMBO; index += 1) gifts.show(giftEvent("丁", "rose"));
+  assert.equal(alertParts(layer).count.textContent, `×${MAX_GIFT_COMBO}`);
+  assert.equal(gifts.show(giftEvent("丁", "rose")), "queued");
+}));
+
+test("關閉特效立即清掉畫面與佇列，之後的禮物不顯示；重新開啟後恢復", () => withFakeDom(({ timers }) => {
+  const layer = node();
+  const gifts = new GiftAlerts(layer, { enabled: false });
+  assert.equal(gifts.show(giftEvent("甲")), "off");
+  assert.equal(layer.children.length, 0);
+  gifts.setEnabled(true);
+  gifts.show(giftEvent("甲"));
+  gifts.show(giftEvent("乙"));
+  gifts.setEnabled(false);
+  assert.equal(layer.children.length, 0);
+  assert.equal(timers.size, 0);
+  assert.equal(gifts.queue.length, 0);
+  assert.equal(gifts.show(giftEvent("丙")), "off");
+  gifts.setEnabled(true);
+  assert.equal(gifts.show(giftEvent("丙")), "shown");
 }));
 
 test("排行榜只接受本場且 version 不比目前舊的資料，最多 5 名，以文字顯示", () => withFakeDom(() => {

@@ -1,5 +1,22 @@
 # StreamTogether
 
+## 新增：聊天室徽章與名字顏色、禮物特效、劇場模式（本機開發）
+
+分支 `feature/twitch-ui`，由 `feature/viewer-quality` 開出，並以 merge 併入 `fix/interactions-followups`。參考 Twitch 的三個看得到的功能：
+
+- **聊天室徽章與名字顏色**：
+  - 目前開播的主播，名字前面有紅色「主播」標籤；停播後消失。目前只有主播有管理權限，沒有另外的管理員，所以只有這一種徽章。
+  - 每個帳號的名字有固定顏色，由伺服器依帳號 id 算出、不存資料庫，在深色底上對比至少 5:1。
+  - 沒有帳號的舊匿名訊息顯示灰色（訪客只能閱讀、不能發言）。
+  - 廣播不含帳號 id；徽章用 HMAC 帳號代號比對，主播沒發言時看不出主播是哪個帳號。
+- **禮物特效**：送禮時在播放器上方中央疊一層 DOM 動畫，顯示誰送了什麼，不畫進影片串流。
+  - 一次播一則、其餘排隊，同一人連送同一種禮物併成「×N」。
+  - 每則 2.5～4.5 秒，後面有人排隊時縮成 1.5 秒，佇列最多 10 則。
+  - 觀眾頁與主播頁各有「禮物特效：開／關」，像彈幕一樣可以關掉。
+- **劇場模式**（觀眾頁）：聊天欄的「劇場模式」一鍵放大影片、聊天室放在旁邊；手機寬度改成影片在上、聊天室在下。按 Esc 離開，不影響影音連線。
+
+不改資料庫結構、不需要遷移；沒有部署或升級 Azure，也沒有動正式 MySQL。說明、事件與逐步驗收見 [TWITCH-UI.md](TWITCH-UI.md)。**自動測試通過，畫面效果全部尚未人工驗收。**
+
 ## 新增：觀眾自選畫質（本機開發）
 
 分支 `feature/viewer-quality`。
@@ -61,6 +78,7 @@
 | 主播濾鏡、背景音樂、預覽彈幕開關（`feature/studio-effects`） | 自動測試通過；只改前端，不改後端與資料庫。使用者回報本機通過（2026/11/11）：濾鏡切換不斷線、濾鏡中表情／禮物／彈幕仍在上層、背景分頁 30 秒畫面持續、音樂混音與靜音、停播重設。延遲比較、不支援時退回、本機監聽、手機寬度、跨網路**尚未人工驗收**；第 5 節第 13 步其餘小步（主播預覽彈幕開關、濾鏡中關鏡頭、直播中換曲、新觀眾一進來就是濾鏡畫面）未在本次回報中，不推定通過 |
 | 一鍵延遲測試（`feature/latency-test` 第二部分） | 自動測試通過；不改資料庫，測試狀態只在伺服器記憶體。使用者回報電腦本機手動測試（2026/11/20）：成功 10／10 次，實測平均 84 ms，估計延遲 40 ms。濾鏡／螢幕分享中測試、取消與中斷、限流提示、背景分頁、碼表對照、手機寬度、跨網路、**iPhone 實機尚未人工驗收**（步驟見 [LATENCY-TEST.md](LATENCY-TEST.md)） |
 | 觀眾自選畫質（`feature/viewer-quality`） | 自動測試通過；不改資料庫，選擇只存在伺服器記憶體與觀眾瀏覽器。使用者回報電腦本機一主播兩觀眾測試（2026/11/20）：選「低」的觀眾 640×360、接收約 447 kbps（含聲音），另一位維持 1280×720、約 2.49 Mbps；選「低」時延遲測試量得出數字；重新整理後保留選擇。主播端 CPU／上傳量、不支援時退回、螢幕分享中切換、手機寬度、iPhone 開播、跨網路**尚未人工驗收**（步驟見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md)） |
+| 聊天室徽章與名字顏色、禮物特效、劇場模式（`feature/twitch-ui`） | 自動測試通過；不改資料庫結構。名字顏色、主播徽章、禮物特效排隊／×N／開關、劇場模式（桌面與手機寬度）、減少動態效果、跨網路**全部尚未人工驗收**（步驟見 [TWITCH-UI.md](TWITCH-UI.md)） |
 | iPhone 濾鏡相容模式（`feature/latency-test` 第一部分） | 自動測試通過；只改前端。沒有 `ctx.filter` 的瀏覽器（iOS 的 WebKit）改用混合模式近似，預覽被暫停時自動恢復播放。**iPhone 尚未實機驗收**（需 HTTPS 部署） |
 | 主播螢幕分享（`feature/screen-share`） | 自動測試通過；後端只在 `stream:state` 多一個 `screen_sharing` 欄位，不改資料庫。使用者回報本機通過（2026/11/11）：分享分頁時觀眾看得到且小字清楚、鏡頭小視窗與「螢幕分享中」標籤正常、按瀏覽器「停止共用」自動切回鏡頭且直播持續、分頁聲音混音正常、停播後重新開播回到鏡頭。第 5 節第 14 步其餘小步、手機、Firefox／Safari、跨網路**尚未人工驗收** |
 | 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位；本機 SQLite 已備份並遷移。使用者回報本機通過（2026/11/11）：領點加 500 後顯示「明天再來」、留言送禮的大卡片與語音、聊天室顯示留言、未點擊頁面時提示啟用語音、XSS 留言只顯示原文。第 5 節第 15 步其餘小步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
@@ -211,7 +229,13 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 - 禮物斗內（Demo 點數，不能儲值或兌現）：每個帳號（含既有帳號）都有 1000 點。目錄在 `gifts.py`：🌹 玫瑰 10、🍰 蛋糕 50、🚀 火箭 200、👑 皇冠 500。
   - **送禮資格**：只有登入、已加入觀眾的連線在直播中才能送；主播不能送給自己（同帳號開觀眾頁也不行）。
   - **扣點**：瀏覽器只送禮物代號，價格與扣點以伺服器為準。伺服器在同一筆交易內重新驗證登入、條件式扣點並寫入 `gift_transactions`；點數不足會整筆拒絕，不會扣點。
-  - **顯示**：成功後，主播頁與所有觀眾頁（含訪客）的影片上會出現「某某 送了 某禮物」約 3 秒（同時最多 3 個，其餘排隊），聊天室同時加一行禮物通知（有留言時另起一行顯示）。這行只即時顯示、不存進 `messages`，重新整理後不會出現在歷史紀錄中。觀眾頁顯示自己的剩餘點數。
+  - **顯示**：成功後，主播頁與所有觀眾頁（含訪客）的影片上方中央出現禮物特效（`feature/twitch-ui`，見 [TWITCH-UI.md](TWITCH-UI.md)）。
+    - 內容是 emoji、送禮者（帳號顏色）與「送了 某禮物」；不畫進影片串流。
+    - 一次一則、其餘排隊（最多 10 則），同一人連送同一種禮物併成「×N」。
+    - 停留 2.5～4.5 秒，後面有人排隊時 1.5 秒。
+    - 觀眾頁聊天欄標題旁、主播頁預覽標題列各有「禮物特效：開／關」，偏好分別存在 localStorage 的 `streamtogether.giftfx`／`streamtogether.giftfx.studio`。
+    - 聊天室同時加一行禮物通知（有留言時另起一行顯示）。這行只即時顯示、不存進 `messages`，重新整理後不會出現在歷史紀錄中。
+    - 觀眾頁顯示自己的剩餘點數。
   - **排行榜**：「本場」指一次開播到停播（同一個 `stream_id`），依送禮總點數列前 5 名，同分時先達到的排前面；停播後清空，重新開播從零開始，點數保留。
 - 每日免費領點（`feature/points-superchat`）：登入的人每天（台灣時間，午夜換日）可以領一次 500 點。觀眾頁「剩餘點數」旁有「領取今日點數」按鈕，訪客看不到；領過就停用並顯示「明天再來」，頁面開著跨過午夜會自動恢復。
   - **防重複**：瀏覽器只送 `points:claim`，不帶點數或日期。伺服器以台灣日期直接寫入 `daily_point_claims`，同一天第二次由資料庫的 `(user_id, claim_date)` 唯一限制擋下，整筆回滾，不會只加點沒紀錄；兩個分頁同時按也只有一邊成功。領取紀錄永久保留。不需要直播中，也不廣播給其他人。
@@ -219,12 +243,22 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
   - **主播大卡片**：主播後台右側最上方放大顯示「誰送了什麼＋留言」，一次一張、其餘排隊（最多 20 則）。停留時間依價格：未滿 50 點 5 秒、50～199 點 8 秒、200～499 點 12 秒、500 點以上 20 秒，顏色也越醒目。停播時清空。
   - **語音**：主播頁與所有觀眾頁（含訪客）都用瀏覽器內建語音（zh-TW）念出「某某送了某禮物：留言」（沒有留言時只念送禮），預設開啟，一次念一則，最多排 10 則（太多時丟掉最舊的）；瀏覽器若 30 秒沒回報念完，就跳到下一則，避免卡住。觀眾頁聊天欄標題旁、主播頁預覽標題列各有「語音：開／關」，偏好分別存在 localStorage 的 `streamtogether.tts`／`streamtogether.tts.studio`。瀏覽器規定頁面要先被點過才能發聲，被擋下時影片右上角顯示「🔈 點一下啟用語音」，點它或頁面任何地方就會開始念。主播請戴耳機，避免麥克風把語音再送給觀眾。
   - 所有名稱與留言都以 textContent 顯示，不交給 HTML parser。
+- 名字顏色與主播徽章（`feature/twitch-ui`）：
+  - 聊天訊息與禮物行的名字，用伺服器依帳號 id 算出的固定顏色（`chat.NAME_COLORS`，不存資料庫）；沒有帳號的舊匿名訊息顯示灰色。
+  - 目前開播中的主播帳號，名字前面加紅色「主播」標籤，停播、斷線或登出時移除。
+  - 廣播不含帳號 id，改附 HMAC 帳號代號 `author`，由瀏覽器和 `chat:host` 的主播代號比對。詳見 [TWITCH-UI.md](TWITCH-UI.md)。
+- 劇場模式（`feature/twitch-ui`，只在觀眾頁）：聊天欄的「劇場模式：關／開」或 Esc 切換。
+  - 桌面：隱藏導覽列、影片撐滿左側全高、聊天室貼右側。
+  - 62rem 以下：影片在上並固定在頂端、聊天室在下填滿剩下的高度。
+  - 只改版面、不重新連線；偏好存在 localStorage 的 `streamtogether.theater`（預設關閉）。
+  - 彈幕、表情與禮物特效圖層跟著影片放大，播放器原生全螢幕看不到的效果，在劇場模式看得到。
 
 | namespace | 事件 | 資料／行為 |
 | --- | --- | --- |
-| `/chat` | `chat:history` | 連線時（含訪客）取得 `{messages}`，最近 50 則由舊到新 |
+| `/chat` | `chat:history` | 連線時（含訪客）取得 `{messages, host}`，最近 50 則由舊到新；`host` 是目前主播的帳號代號，沒有直播時為 `null` |
 | `/chat` | `chat:send` | 登入帳號只送 `{content}`，資料庫 commit 後才廣播；訪客回 `AUTH_REQUIRED`，超過每帳號 3 則／5 秒回 `RATE_LIMITED` |
-| `/chat` | `chat:message` | `{id,nickname,content,created_at}`，時間為 UTC，頁面顯示裝置時間 |
+| `/chat` | `chat:message` | `{id,nickname,content,created_at,author,color}`，時間為 UTC，頁面顯示裝置時間；`author`／`color` 是帳號代號與名字顏色，舊匿名訊息為 `null`，不含帳號 id |
+| `/chat` | `chat:host` | `{host}`：開播、停播、換主播時廣播目前主播的帳號代號（或 `null`），主播帳號沒變不重送；瀏覽器據此重畫「主播」徽章 |
 | `/chat` | `chat:auth_required` | 登出後顯示重新登入提示並關閉該聊天室連線 |
 | `/webrtc` | `broadcast:start/stop/media` | 登入主播管理直播；登出會停止該次登入的直播。`broadcast:start` 可帶選填的 `title`（≤ 40 字）；`broadcast:media` 可帶選填的布林 `screen_sharing`（沒給視為 `false`，非布林值拒絕），開播與停播時重設為 `false` |
 | `/webrtc` | `stream:state` | `{live, broadcaster_id, stream_id, title, camera_enabled, mic_enabled, screen_sharing}`；未開播時 `title` 為空字串、`screen_sharing` 為 `false` |
@@ -237,9 +271,9 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/webrtc` | `gift:sync` | 任何連線都可呼叫，ACK 回 `{catalog, balance, daily, leaderboard}`；`daily` 為 `{date, amount, claimed, reset_in}`（`reset_in` 是距台灣午夜的秒數）。訪客或登入失效時 `balance`、`daily` 為 `null` |
 | `/webrtc` | `points:claim` | 登入連線領今日點數，不需直播中、不帶任何參數；成功 ACK `{balance, amount, daily}`，失敗帶 `code`（`AUTH_REQUIRED`、`ALREADY_CLAIMED`（附目前 `balance` 與 `daily`）、`STORAGE_ERROR`）；不廣播 |
 | `/webrtc` | `gift:send` | 客戶端只送 `{gift, message?}`；成功 ACK `{balance, gift}`，失敗帶 `code`（`AUTH_REQUIRED`、`INSUFFICIENT_POINTS`、`SELF_GIFT`、`NOT_LIVE`、`NOT_VIEWER`、`INVALID_GIFT`、`INVALID_MESSAGE`），點數不足時附目前 `balance` |
-| `/webrtc` | `gift:show` | 交易 commit 後廣播 `{id, stream_id, sender, gift, message, created_at}` 給所有連線；`message` 沒有留言時為 `null` |
+| `/webrtc` | `gift:show` | 交易 commit 後廣播 `{id, stream_id, sender, color, gift, message, created_at}` 給所有連線；`color` 是送禮者的名字顏色，`message` 沒有留言時為 `null` |
 | `/webrtc` | `gift:leaderboard` | 本場前 5 名 `{stream_id, version, entries}`；前端只套用本場且 `version` 不比目前舊的資料 |
-| `/chat` | `chat:gift` | 廣播禮物通知 `{id, nickname, gift_name, emoji, price, message, created_at}`，只即時顯示 |
+| `/chat` | `chat:gift` | 廣播禮物通知 `{id, nickname, gift_code, gift_name, emoji, price, message, created_at, author, color}`，只即時顯示 |
 | `/webrtc` | `latency:clock` | 任何連線（含訪客）校正時鐘，ACK `{server_time}`（伺服器毫秒）；每連線 10 秒 16 次，不碰資料庫 |
 | `/webrtc` | `latency:start/mark/stop` | 只有目前開播的主播（同一連線、同一次登入、同一場）；同時一場、每位主播 60 秒最多啟動 3 次；`mark` 每場最多 10 個且編號遞增。詳見 [LATENCY-TEST.md](LATENCY-TEST.md) |
 | `/webrtc` | `latency:test`／`latency:mark` | 廣播測試開始／結束，以及每個編號的送出時間（伺服器時間）；`stream:state` 欄位不變 |
@@ -270,7 +304,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
        - 未開播時所有按鈕停用。
     3. B 送 🚀 火箭：
        - B 剩 800 點。
-       - 主播頁、B 與訪客頁的影片左上都出現 🚀「B 送了 火箭」，約 3 秒後消失。
+       - 主播頁、B 與訪客頁的影片上方中央都出現 🚀、B 的名字與「送了 火箭」的禮物特效，約 3.5 秒後消失（`feature/twitch-ui` 起；之前是左上角的小橫幅）。
        - B 的聊天室與 A 另開的 `/chat` 分頁各多一行禮物通知。
        - 兩邊的排行榜都顯示 B 200 點。
     4. B 再送 👑 皇冠，剩 300 點；價格高於餘額的皇冠按鈕應變灰。
@@ -287,7 +321,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
        - 重啟網站後點數仍保留。
     10. 以 DevTools 手機寬度（約 375px）檢查：禮物按鈕兩兩一列，橫幅不超出影片。
 
-    已知限制：送禮沒有另外限流（每次都要扣點）；同時大量送禮時，畫面最多 3 個橫幅，最多再排隊 20 個，其餘只出現在聊天室。點數不轉給主播。
+    已知限制：送禮沒有另外限流（每次都要扣點）；同時大量送禮時，禮物特效一次一則、最多再排隊 10 則（同一人連送同一種禮物併成 ×N），其餘只出現在聊天室與排行榜。點數不轉給主播。
 12. 訪客唯讀聊天室、彈幕、觀看人數、直播標題、聊天限流（`feature/danmaku`）。一般視窗帳號 A 開 `/broadcast`；無痕視窗帳號 B 開 `/watch`；另一個 Chrome 設定檔以訪客開 `/watch`。
     1. **訪客唯讀**：在桌面寬度下，訪客的聊天欄從頂部撐到視窗底部，下方不留空白。訪客看得到最近 50 則紀錄，B 送出的訊息也會即時出現。訪客沒有輸入框，只有登入／建立帳號按鈕。
     2. **觀看人數**：A 的「目前觀看人數」與 B、訪客頁的「👁 N 人觀看」都是 2（未開播時也顯示）。訪客再開一個 `/watch` 分頁變成 3，關掉後回到 2，不需重新整理。A 的「影音連線」小字在開播後才增加。
@@ -406,6 +440,12 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
     - 語音只在各自的瀏覽器播放，不混進直播聲音；主播用喇叭時麥克風會收進去再送給觀眾。
     - 每日領點沒有額外限流，重複請求都會被唯一限制擋下並回滾。
     - 點數不轉給主播；回復結構時已領的點數保留。
+16. 聊天室徽章與名字顏色、禮物特效、劇場模式（`feature/twitch-ui`）：依 [TWITCH-UI.md](TWITCH-UI.md)「Windows 人工驗收」的 8 個步驟執行，涵蓋：
+    - 名字顏色與灰色舊訊息。
+    - 開播／停播時的「主播」徽章。
+    - 禮物特效的排隊、×N 與開關。
+    - 劇場模式的桌面與手機寬度版面、Esc 離開。
+    - 減少動態效果。
 
 本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
 
@@ -431,10 +471,45 @@ Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷�
 若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
 
 ```powershell
-node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs tests/test_theater_client.mjs
 ```
 
 前端測試使用假的 Socket／RTCPeerConnection／裝置／螢幕擷取／canvas／Web Audio／語音合成，不會要求真實鏡頭、麥克風或螢幕，也不會發出聲音。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過；濾鏡、背景音樂與螢幕分享的模擬測試也只能證明軌道替換與清理流程，不能代替實際畫面、文字清晰度、延遲與音質驗收；語音測試只能證明念出的文字、排隊與被擋時的提示流程，不能代替實際聽到的聲音。
+
+`feature/twitch-ui`「聊天室徽章與名字顏色、禮物特效、劇場模式」本機驗證（2026/11/20）：
+
+- 分支由 `feature/viewer-quality` 開出，以 `git merge` 併入 `fix/interactions-followups`，沒有衝突。合併後、改程式前的基準為 Python 303 項（298 通過、5 跳過）、JavaScript 196 項全部通過。
+- Python unittest：共 **316 項，311 通過、0 失敗／錯誤、5 跳過**（跳過項目同前）。新增 `tests/test_twitch_ui.py` 13 項：
+  - **配色**：從 `style.css` 讀實際色碼，每個帳號顏色與訪客灰色在聊天區三種底色、禮物通知行、禮物特效漸層上對比都至少 5:1；主播徽章白字至少 4.5:1；格式與前端檢查一致、不和灰色重複；顏色依帳號 id 固定、不需要 `SECRET_KEY`、會分散使用色盤。
+  - **帳號代號**：同帳號固定、不同帳號不同、換 `SECRET_KEY` 就不同；`public_message` 拿掉 `user_id`，舊匿名訊息兩者都是 `None`。
+  - **Socket.IO**：
+    - 訊息與歷史都帶 `author`／`color`、不含 `user_id`，彈幕欄位不變。
+    - 帳號制度前的匿名舊訊息沒有顏色與代號。
+    - `chat:host` 在開播時送出主播代號，且與主播留言的 `author` 相同。
+    - 更新鏡頭／麥克風不重送；直播中才連上的聊天室在歷史紀錄就拿到代號；停播、重新開播、主播斷線、HTTP 登出都會更新。
+  - **頁面與封裝**：觀眾頁有劇場模式、禮物特效開關與 `#watch-page`；主播頁有特效開關、沒有劇場模式。`studio-effects.js` 不碰禮物；特效圖層在播放器裡；正式封裝包含 `theater.js`，開發封裝包含 `TWITCH-UI.md`。
+  - 既有測試調整：`test_chat.py` 三處改用廣播格式比對資料庫內容；`test_database.py` 的訊息欄位多 `user_id`；`test_gifts.py` 的 `chat:gift` 多 `author`／`color`，並檢查 `gift:show` 的 `color`。
+- JavaScript node:test：**210 通過、0 失敗**，淨增 14 項：
+  - `test_gifts_client.mjs`：原本 3 項小橫幅測試改成 6 項禮物特效測試，涵蓋：
+    - 停留時間與排隊縮短。
+    - textContent 與帳號顏色、拒絕格式不符的顏色。
+    - 一次一則、依序排隊、佇列上限與清除。
+    - ×N 合併規則與 99 次上限。
+    - 關閉與重新開啟。
+  - `test_chat_client.mjs`（4 項）：
+    - 帳號顏色、舊匿名訊息與格式錯誤的顏色顯示灰色。
+    - 主播徽章只給代號相同的帳號、在名字前面，同名匿名訊息不加；`chat:host` 開播／停播／換人即時重畫。
+    - 禮物行與被刪的留言保留顏色。
+    - 重新連線以新歷史更新代號。
+  - `test_theater_client.mjs`（4 項，新檔）：偏好預設關閉（含封鎖）；按鈕切換 class、文字、aria-pressed 並記住；Esc 只在劇場模式中且未被處理時離開；缺少元素不出錯。
+  - `test_media_pages.mjs`（3 項）：
+    - 觀眾頁禮物特效一次一則；關閉後立即清除，語音與排行榜照常；偏好沿用、封鎖時預設開啟。
+    - 主播頁特效開關另存 key，關閉後大卡片照常。
+    - 劇場模式切換、Esc 離開、不送任何 Socket.IO 事件也不重新連線、偏好沿用。
+    - 既有觀眾頁禮物測試改成檢查特效結構與 3.5 秒計時器。
+- `pip check` 通過。
+- 不改資料庫結構、不需要遷移；沒有對 Azure 或正式 MySQL 做任何操作，也沒有使用 `instance/` 的資料庫。
+- **人工驗收尚未進行**：畫面配色、徽章、特效動畫、劇場模式版面（桌面與手機寬度）、減少動態效果都要依 [TWITCH-UI.md](TWITCH-UI.md) 實際操作確認。
 
 `feature/viewer-quality`「觀眾自選畫質」本機驗證（2026/11/20）：
 
@@ -725,16 +800,17 @@ streamtogether/
 ├── app.py                       Flask 工廠、設定、頁面、ICE、health
 ├── auth.py                      註冊／登入／登出、CSRF、session 權限
 ├── database.py                  SQLite／MySQL 資料層與非破壞性遷移
-├── chat.py                      聊天室（訪客唯讀）、輸入驗證、每帳號限流、即時事件與彈幕廣播
+├── chat.py                      聊天室（訪客唯讀）、輸入驗證、每帳號限流、名字顏色與主播徽章代號、即時事件與彈幕廣播
 ├── webrtc.py                    主播權限、逐觀眾 signaling、直播標題、觀看人數、登出清理
 ├── gifts.py                     禮物目錄（伺服器價格）、送禮交易（含斗內留言）、每日領點與廣播
 ├── latency.py                   一鍵延遲測試：時鐘校正、主播權限、限流與標記轉發（見 LATENCY-TEST.md）
 ├── quality.py                   觀眾自選畫質：觀眾身分、主播回報、限流與轉發（見 VIEWER-QUALITY.md）
+├── TWITCH-UI.md                 聊天室徽章與名字顏色、禮物特效、劇場模式的說明與人工驗收
 ├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions／daily_point_claims
 ├── schema.mysql.sql             MySQL 對應結構
 ├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
 ├── static/css/                  style、chat、media、auth
-├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（含主播斗內大卡片）、danmaku、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）、viewer-quality（觀眾自選畫質的數值與說明）
+├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（禮物特效佇列與主播斗內大卡片）、danmaku、theater（觀眾頁劇場模式）、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）、viewer-quality（觀眾自選畫質的數值與說明）
 ├── static/vendor/               Socket.IO 固定版本、授權及來源
 ├── tests/                       帳號、資料、聊天、影音、禮物、領點、首頁與 JS 模擬測試
 ├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級、第 15 節領點與斗內留言升級

@@ -31,6 +31,8 @@
   --danger-soft: rgba(248, 113, 113, 0.12);
   --gold: #f5b942;
   --gold-soft: rgba(245, 185, 66, 0.14);
+  /* 聊天室「主播」徽章底色：白字對比約 6.5:1 */
+  --broadcaster: #b91c1c;
   --silver: #c7cbd6;
   --bronze: #d08a5a;
 

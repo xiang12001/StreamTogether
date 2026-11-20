@@ -86,24 +86,60 @@
   overflow-wrap: anywhere;
 }
 
+/* 徽章 → 名字 → 時間；時間以 margin-left: auto 靠右，空間不夠時換到下一行。 */
 .message-meta {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0 var(--space-3);
+  gap: 0 6px;
 }
 
+/* 帳號名字的顏色由 chat.js 依伺服器算出的帳號顏色直接設定（chat.NAME_COLORS，深色底對比至少 5:1）；
+   這裡的品牌色只在缺少顏色時備用。 */
 .message-nickname {
   color: var(--accent-text);
   font-size: var(--fs-sm);
   font-weight: 700;
 }
 
+/* 沒有帳號的舊匿名訊息（帳號制度之前留下的）：灰色名字。訪客目前只能閱讀、不能發言。 */
+.message-nickname.message-guest {
+  color: var(--text-muted);
+}
+
 .message-meta time {
+  margin-left: auto;
+  padding-left: var(--space-2);
   color: var(--text-faint);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
+}
+
+/* 主播徽章：名字前的紅底小標籤，白點呼應 LIVE 徽章。 */
+.chat-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.chat-badge-broadcaster {
+  background: var(--broadcaster);
+}
+
+.chat-badge-broadcaster::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
 }
 
 .message-content {
@@ -124,6 +160,7 @@
   background: var(--gold-soft);
 }
 
+/* 禮物行的送禮者名字同樣使用帳號顏色（chat.js 直接設定）；沒有顏色時用金色。 */
 .chat-gift .message-nickname {
   color: var(--gold);
 }
