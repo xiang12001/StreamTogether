@@ -73,7 +73,7 @@ python -m deploy.migrate_interactions --env-file /etc/streamtogether/streamtoget
 python -m deploy.migrate_interactions --env-file /etc/streamtogether/streamtogether.env --apply --confirm-tables <tables_to_change 以逗號連接>
 ```
 
-正式環境要**先用本工具確認並升級、再啟動新版**：直接啟動新版程式也會由 `initialize()` 補齊全部結構，不會列出清單。
+正式環境要**先用本工具確認並升級、再啟動新版**：直接啟動新版程式也會由 `initialize()` 補齊全部結構，不會列出清單。完整的正式升級順序見 `deploy/DEPLOY.md` 第 16 節。
 `--check` 模式為預設（不帶 `--apply`）；此工具不連 Azure，不備份、不刪資料。
 本功能沒有執行正式 MySQL 升級，不重跑已完成的 SQLite → MySQL 遷移。
 回復優先換回上一版程式，保留新增表；不要 DROP 表或用舊資料庫覆蓋新資料。
