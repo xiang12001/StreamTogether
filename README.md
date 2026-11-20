@@ -1,5 +1,18 @@
 # StreamTogether
 
+## 新增：觀眾自選畫質（本機開發）
+
+分支 `feature/viewer-quality`。
+
+- 觀眾頁的「畫質」選單：**自動**（預設，與原本相同）、**高**（原解析度，最高 1.5 Mbps）、**中**（約 480p，最高 800 kbps）、**低**（約 360p，最高 400 kbps）。
+- 只影響自己的畫面：主播端只為這位觀眾的影像 sender 降低解析度與位元率，其他觀眾不變。
+- **只能往下調**：每一級都和原本的平分上限取小值、不放大解析度，省下的預算也不分給別人，主播的上傳與編碼負擔不會變重（手機開播也一樣）。
+- 主播的瀏覽器不支援縮小解析度時，那位觀眾自動改回「自動」並看到提示。
+- `quality:set` 以伺服器端連線身分為準（訪客也能選）；`quality:report` 只接受目前開播的主播。兩者都用既有的 `SlidingWindowLimiter` 限流。
+- 不改資料庫，選擇只存在伺服器記憶體與觀眾的瀏覽器。
+
+數值、事件與逐步驗收見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md)。電腦本機一位主播、兩位觀眾已人工測過部分項目（2026/11/20）：只有選「低」的觀眾變成 640×360，另一位維持 1280×720；選「低」時延遲測試量得出數字；重新整理後保留選擇。**主播端 CPU 與上傳量、不支援時退回、螢幕分享中切換、手機寬度、iPhone 開播與跨網路尚未人工驗收**；沒有部署或升級 Azure，也沒有動正式 MySQL。
+
 ## 新增：一鍵延遲測試與 iPhone 濾鏡相容模式（本機開發）
 
 分支 `feature/latency-test` 分兩部分：
@@ -47,6 +60,7 @@
 | 訪客唯讀聊天室、彈幕、觀看人數、直播標題、聊天限流（`feature/danmaku`） | 自動測試通過；不改資料庫結構。使用者回報本機通過（2026/11/11）：直播標題、觀看人數、訪客唯讀聊天室、彈幕（含開關）、聊天限流、停播清除。手機寬度、同時 30 則上限、減少動態效果、跨網路**尚未人工驗收** |
 | 主播濾鏡、背景音樂、預覽彈幕開關（`feature/studio-effects`） | 自動測試通過；只改前端，不改後端與資料庫。使用者回報本機通過（2026/11/11）：濾鏡切換不斷線、濾鏡中表情／禮物／彈幕仍在上層、背景分頁 30 秒畫面持續、音樂混音與靜音、停播重設。延遲比較、不支援時退回、本機監聽、手機寬度、跨網路**尚未人工驗收**；第 5 節第 13 步其餘小步（主播預覽彈幕開關、濾鏡中關鏡頭、直播中換曲、新觀眾一進來就是濾鏡畫面）未在本次回報中，不推定通過 |
 | 一鍵延遲測試（`feature/latency-test` 第二部分） | 自動測試通過；不改資料庫，測試狀態只在伺服器記憶體。使用者回報電腦本機手動測試（2026/11/20）：成功 10／10 次，實測平均 84 ms，估計延遲 40 ms。濾鏡／螢幕分享中測試、取消與中斷、限流提示、背景分頁、碼表對照、手機寬度、跨網路、**iPhone 實機尚未人工驗收**（步驟見 [LATENCY-TEST.md](LATENCY-TEST.md)） |
+| 觀眾自選畫質（`feature/viewer-quality`） | 自動測試通過；不改資料庫，選擇只存在伺服器記憶體與觀眾瀏覽器。使用者回報電腦本機一主播兩觀眾測試（2026/11/20）：選「低」的觀眾 640×360、接收約 447 kbps（含聲音），另一位維持 1280×720、約 2.49 Mbps；選「低」時延遲測試量得出數字；重新整理後保留選擇。主播端 CPU／上傳量、不支援時退回、螢幕分享中切換、手機寬度、iPhone 開播、跨網路**尚未人工驗收**（步驟見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md)） |
 | iPhone 濾鏡相容模式（`feature/latency-test` 第一部分） | 自動測試通過；只改前端。沒有 `ctx.filter` 的瀏覽器（iOS 的 WebKit）改用混合模式近似，預覽被暫停時自動恢復播放。**iPhone 尚未實機驗收**（需 HTTPS 部署） |
 | 主播螢幕分享（`feature/screen-share`） | 自動測試通過；後端只在 `stream:state` 多一個 `screen_sharing` 欄位，不改資料庫。使用者回報本機通過（2026/11/11）：分享分頁時觀眾看得到且小字清楚、鏡頭小視窗與「螢幕分享中」標籤正常、按瀏覽器「停止共用」自動切回鏡頭且直播持續、分頁聲音混音正常、停播後重新開播回到鏡頭。第 5 節第 14 步其餘小步、手機、Firefox／Safari、跨網路**尚未人工驗收** |
 | 每日免費領點、斗內留言＋語音（`feature/points-superchat`） | 自動測試通過，MySQL 只以替身驗證。資料庫只新增 `daily_point_claims` 表與 `gift_transactions.message` 欄位；本機 SQLite 已備份並遷移。使用者回報本機通過（2026/11/11）：領點加 500 後顯示「明天再來」、留言送禮的大卡片與語音、聊天室顯示留言、未點擊頁面時提示啟用語音、XSS 留言只顯示原文。第 5 節第 15 步其餘小步**尚未人工驗收**；真實 MySQL 引擎、正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 15 節）**尚未執行** |
@@ -229,6 +243,8 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/webrtc` | `latency:clock` | 任何連線（含訪客）校正時鐘，ACK `{server_time}`（伺服器毫秒）；每連線 10 秒 16 次，不碰資料庫 |
 | `/webrtc` | `latency:start/mark/stop` | 只有目前開播的主播（同一連線、同一次登入、同一場）；同時一場、每位主播 60 秒最多啟動 3 次；`mark` 每場最多 10 個且編號遞增。詳見 [LATENCY-TEST.md](LATENCY-TEST.md) |
 | `/webrtc` | `latency:test`／`latency:mark` | 廣播測試開始／結束，以及每個編號的送出時間（伺服器時間）；`stream:state` 欄位不變 |
+| `/webrtc` | `quality:set` | 已加入的觀眾（含訪客）送 `{quality}`（`auto`／`high`／`medium`／`low`），身分以伺服器端 SID 為準；每連線 10 秒 5 次。直播中且選擇改變時以 `viewer:quality` 只轉給主播；`viewer:joined` 另附 `quality`。詳見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md) |
+| `/webrtc` | `quality:report`／`quality:status` | 只有目前開播的主播可回報套用結果，配對須相符、以觀眾計每 10 秒 10 次；伺服器只通知那位觀眾，`applied: false` 時把該觀眾改回自動 |
 
 同一 Chrome 一般視窗的分頁共用 Cookie，登入／登出會影響同一瀏覽器工作階段。測試不同帳號或訪客，請使用一般視窗加無痕視窗，或兩個不同 Chrome 設定檔。登出另一個獨立登入工作階段不會停止本次登入的直播。
 
@@ -244,7 +260,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 6. 一般視窗開 `/broadcast` 開播，由你授權 Camera／Mic；無痕 `/watch` 應可看見並聽見影音。若 Chrome 阻擋聲音，按「播放影像與聲音」並確認音量；使用耳機避免回授。
 7. 保持聊天室與直播開著，在同一一般視窗的另一分頁按「登出」。原聊天室應停止連線、觀眾應回到等待狀態，主播應停止並釋放 tracks。舊頁不能再次送訊息或開播，登入後請重整再用。無痕訪客仍可觀看並閱讀聊天，但不能發言。
 8. 重新登入開播，另行驗收靜音／取消靜音、關閉／開啟鏡頭、停止／重開播、主播分頁關閉、觀眾離開與重新連線。這些尚未完成的實體測試請逐一紀錄，不能以自動測試結果代替。
-9. 開播後主播頁應顯示實際擷取設定（目標 1280×720・30 fps・回音消除／降噪開）及每位觀眾影像上限；鏡頭不支援 720p 時應改用瀏覽器預設照常開播。觀眾頁影片下方「連線數據」每秒更新估計延遲、解析度、影格率、接收位元率與連線類型，可收合。再開第二、第三個觀眾頁，上限依 6 Mbps 預算平分（3 位為 2 Mbps），關閉一個後回升；停播後數字回到「—」。
+9. 開播後主播頁應顯示實際擷取設定（目標 1280×720・30 fps・回音消除／降噪開）及每位觀眾影像上限；鏡頭不支援 720p 時應改用瀏覽器預設照常開播。觀眾頁影片下方「連線數據」每秒更新估計延遲、解析度、影格率、接收位元率（含聲音）與連線類型，可收合。再開第二、第三個觀眾頁，上限依 6 Mbps 預算平分（3 位為 2 Mbps），關閉一個後回升；停播後數字回到「—」。
 10. 表情反應：無痕視窗開兩個 `/watch` 分頁當訪客 A、B。未開播時四個表情按鈕為灰色、按了沒反應；開播後啟用，A 按任一表情，主播預覽與 A、B 的影片上都會飄出相同表情，約 2 秒後消失，播放器控制列仍可點。A 在 1 秒內連按約 10 次，各頁每秒最多出現 3 個；A、B 同時連按時各自最多 3 個／秒。A、B 持續連按約 10 秒，在 DevTools Console 執行 `document.querySelectorAll('#reaction-layer .reaction').length`，數值始終不超過 20，畫面與影音保持順暢。停播後按鈕回到停用、殘留表情立即消失。表情不出現在聊天室，重整後也沒有紀錄。DevTools 手機寬度（約 375px）四個按鈕維持一列。已知限制：限流以連線為單位（同一人開多個分頁額度會倍增）；播放器原生全螢幕只放大 `<video>`，看不到表情圖層。
 11. 禮物斗內（`feature/gifts`）。驗收前先建立本機 SQLite 備份（第 2 節的命令），再依序執行：
     1. 執行 `.\.venv\Scripts\python.exe -m deploy.migrate_gifts --sqlite instance/streamtogether.sqlite3`，應顯示 `migration_needed`。加上 `--apply` 再執行一次，`after.status` 應為 `ready`，且帳號數、訊息數不變。然後啟動網站。
@@ -393,7 +409,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 
 本機預覽固定靜音；一位主播對每位觀眾各建立一個 RTCPeerConnection。主播斷線後須重新按開始，不自動取得裝置。另開第二個觀眾頁確認配對獨立，關閉一個觀眾不應中斷另一個。拒絕裝置權限、等待權限時取消、裝置拔除、自動播放限制也需要人工驗收。
 
-本機使用 `127.0.0.1` 或 `localhost`，不要直接將本機 HTTP 改成區域網路 IP 進行跨裝置驗收；跨裝置測試須使用可用的 HTTPS 部署。Azure HTTPS 已完成基本驗收，但 VM 目前已停止；TURN 尚未部署，STUN 無法保證所有網路可直連。觀眾頁「連線數據」的估計延遲＝RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示，因此低於真實的鏡頭到螢幕延遲。主播按「延遲測試」時，觀眾頁另外顯示實測的「畫面送出到觀眾顯示」（含編碼、網路、緩衝、解碼與顯示，不含鏡頭感光，見 [LATENCY-TEST.md](LATENCY-TEST.md)）。報告引用時須與實體碼表同框量測並列，三者不能互相取代。主播對每位觀眾的影像 sender 以 6 Mbps 總預算平分位元率上限（500 kbps～2.5 Mbps）並偏好維持影格率，用來避免觀眾多時上傳排隊；觀眾端在瀏覽器支援時把 `jitterBufferTarget` 設為 0，Chrome 視為最小緩衝提示，實際緩衝仍依網路抖動調整。
+本機使用 `127.0.0.1` 或 `localhost`，不要直接將本機 HTTP 改成區域網路 IP 進行跨裝置驗收；跨裝置測試須使用可用的 HTTPS 部署。Azure HTTPS 已完成基本驗收，但 VM 目前已停止；TURN 尚未部署，STUN 無法保證所有網路可直連。觀眾頁「連線數據」的估計延遲＝RTT/2＋觀眾端 jitter buffer，不含主播端擷取／編碼及觀眾端解碼／顯示，因此低於真實的鏡頭到螢幕延遲。主播按「延遲測試」時，觀眾頁另外顯示實測的「畫面送出到觀眾顯示」（含編碼、網路、緩衝、解碼與顯示，不含鏡頭感光，見 [LATENCY-TEST.md](LATENCY-TEST.md)）。報告引用時須與實體碼表同框量測並列，三者不能互相取代。主播對每位觀眾的影像 sender 以 6 Mbps 總預算平分位元率上限（500 kbps～2.5 Mbps）並偏好維持影格率，用來避免觀眾多時上傳排隊；觀眾自選「高／中／低」畫質時，只把那位觀眾的上限與解析度再往下調（見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md)）；觀眾端在瀏覽器支援時把 `jitterBufferTarget` 設為 0，Chrome 視為最小緩衝提示，實際緩衝仍依網路抖動調整。
 
 ## 6. SQLite／MySQL 資料庫測試
 
@@ -415,10 +431,30 @@ Windows 預設測試以模擬 MySQL 連線驗證設定、參數化查詢及遷�
 若開發環境有支援 `node:test` 的 Node.js，可加跑前端控制器模擬測試；網站執行不需要 Node.js：
 
 ```powershell
-node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs
+node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs
 ```
 
 前端測試使用假的 Socket／RTCPeerConnection／裝置／螢幕擷取／canvas／Web Audio／語音合成，不會要求真實鏡頭、麥克風或螢幕，也不會發出聲音。影音訊號測試通過只能證明程式流程，不能宣稱實際靜音、關鏡頭、斷線重連通過；濾鏡、背景音樂與螢幕分享的模擬測試也只能證明軌道替換與清理流程，不能代替實際畫面、文字清晰度、延遲與音質驗收；語音測試只能證明念出的文字、排隊與被擋時的提示流程，不能代替實際聽到的聲音。
+
+`feature/viewer-quality`「觀眾自選畫質」本機驗證（2026/11/20）：
+
+- Python unittest：共 **298 項，293 通過、0 失敗／錯誤、5 跳過**（跳過項目同前）。新增 `tests/test_quality.py` 13 項：
+  - **身分**：沒加入的連線與主播連線回 `VIEWER_REQUIRED`；轉發給主播的 `viewer_id` 是伺服器端 SID，payload 帶別人的 id 無效；其他觀眾收不到。
+  - **轉發與記憶**：沒開播時只記住；配對（開播、重新連線、重新開播）時 `viewer:joined` 附上選擇；沒改變不轉發；「自動」不記；斷線清除；`stream:state` 欄位不變；不查資料庫。
+  - **限流**：每連線 10 秒 5 次（假時鐘驗證邊界），被擋下的不改設定也不轉發，其他觀眾不受影響，斷線清除紀錄。
+  - **回報**：觀眾、同帳號另一分頁、其他帳號、錯誤場次回 `HOST_REQUIRED`；過期配對回 `PEER_CHANGED`；格式錯誤回 `INVALID_INPUT`；只通知那位觀眾；不支援時只把那位觀眾改回自動，之後重新配對不再嘗試；過期回報不轉發；回報限流只計主播的請求、以觀眾分開；登出後拒絕；資料庫錯誤不洩漏細節；正式封裝清單包含新檔。
+  - 既有 `test_webrtc.py` 的配對輔助函式改為明確檢查 `viewer:joined` 的 `quality` 為 `auto`。
+- JavaScript node:test：**193 通過、0 失敗**，新增 16 項：
+  - `test_viewer_quality_client.mjs`（6 項）：代號與未知值；720p 基準的數值；直拍、1080p 螢幕、較小來源與不放大；任何觀眾數與尺寸都不高於自動；偏好存取（含封鎖）；說明文字。
+  - `test_webrtc_client.mjs`（3 項）：`limitSenders` 設定並讀回縮小倍率、改回自動時還原成 1；沒選過時不寫該欄位；瀏覽器拒絕或忽略倍率時回傳 `false`。
+  - `test_media_pages.mjs`（7 項）：主播只調整那位觀眾、其他觀眾的 sender 完全不動、觀眾數變動不重複回報、改回自動還原；不支援時那位觀眾改回自動並回報；開播 ACK 前的改選；螢幕分享與切回鏡頭重算倍率；觀眾頁送出與回報顯示、只採用目前連線與目前選擇；加入後才送、送出中改選只送最新、重新連線再送；限流與不支援時改回選單並記住。
+- `pip check` 通過。
+- 不改資料庫結構、不需要遷移；沒有對 Azure 或正式 MySQL 做任何操作，也沒有使用 `instance/` 的資料庫。
+- 使用者本機人工驗收（2026/11/20）：電腦本機一位主播、兩位觀眾（分開的瀏覽器）。
+  - 一位觀眾選「低」後變成 640×360、接收位元率約 447 kbps；另一位觀眾維持 1280×720、約 2.49 Mbps。
+  - 選「低」時延遲測試量得出數字；重新整理後選擇保留。
+  - 447 kbps 高於 400 kbps，是因為「接收位元率」含聲音而且每秒取樣；依程式判斷影像上限已套用。說明見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md)「人工驗收紀錄」。
+- **尚未人工驗收**：主播端 CPU 與上傳量、不支援時改回自動、螢幕分享中切換、手機寬度、iPhone 開播、跨網路與 Azure。VIEWER-QUALITY.md 其餘步驟未在本次回報中，不推定通過。
 
 `feature/latency-test` 第二部分「一鍵延遲測試」本機驗證（2026/11/20）：
 
@@ -693,11 +729,12 @@ streamtogether/
 ├── webrtc.py                    主播權限、逐觀眾 signaling、直播標題、觀看人數、登出清理
 ├── gifts.py                     禮物目錄（伺服器價格）、送禮交易（含斗內留言）、每日領點與廣播
 ├── latency.py                   一鍵延遲測試：時鐘校正、主播權限、限流與標記轉發（見 LATENCY-TEST.md）
+├── quality.py                   觀眾自選畫質：觀眾身分、主播回報、限流與轉發（見 VIEWER-QUALITY.md）
 ├── schema.sql                   SQLite users／auth_sessions／messages／gift_transactions／daily_point_claims
 ├── schema.mysql.sql             MySQL 對應結構
 ├── templates/                   原頁面、帳號頁面及共用聊天／帳號導覽
 ├── static/css/                  style、chat、media、auth
-├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（含主播斗內大卡片）、danmaku、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）
+├── static/js/                   app、chat、broadcast、watch、webrtc-common、gifts（含主播斗內大卡片）、danmaku、studio-effects（濾鏡含 iPhone 相容模式、背景音樂與螢幕分享）、speech（斗內語音）、interactions（投票與留言管理）、latency-test（延遲測試標記與計算）、viewer-quality（觀眾自選畫質的數值與說明）
 ├── static/vendor/               Socket.IO 固定版本、授權及來源
 ├── tests/                       帳號、資料、聊天、影音、禮物、領點、首頁與 JS 模擬測試
 ├── deploy/DEPLOY.md             Step 05 SSH、Ubuntu、HTTPS、資料遷移與回滾指南；第 14 節禮物升級、第 15 節領點與斗內留言升級

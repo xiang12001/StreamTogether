@@ -8,6 +8,10 @@ import { GiftSpeaker } from "./speech.js";
 import {
   MarkerDetector, LatencyResults, syncClock, formatLatencySample, formatLatencySummary, formatLatencyError,
 } from "./latency-test.js";
+import {
+  AUTO_QUALITY, QUALITY_CODES, QUALITY_LEVELS, QUALITY_RATE_LIMITED_MESSAGE, QUALITY_UNSUPPORTED_MESSAGE,
+  isQuality, normalizeQuality, loadQualityPreference, storeQualityPreference, qualityNoteText,
+} from "./viewer-quality.js";
 
 const video = document.getElementById("remote-video");
 // 直播標題與觀看人數：都由伺服器推送，這裡只以 textContent 顯示。
@@ -30,6 +34,12 @@ const statFields = {
   route: document.getElementById("stat-route"),
 };
 const bufferTarget = document.getElementById("stat-buffer-target");
+// 觀眾自選畫質：只影響這個分頁的畫面，由主播端降低送給這位觀眾的解析度與位元率；選項依 viewer-quality.js 產生。
+const qualitySelect = document.getElementById("quality-select");
+const qualityNote = document.getElementById("quality-note");
+// desired：選單上的選擇（記在這個瀏覽器）；accepted：伺服器已為這條連線記住的值（每次重新連線從「自動」開始）；
+// joined：這條連線已完成 viewer:join，伺服器才接受 quality:set；notice：不支援或限流等一次性提示。
+const quality = { desired: loadQualityPreference(), accepted: AUTO_QUALITY, joined: false, sending: false, notice: "" };
 // 實測延遲（主播按「延遲測試」時才量）：與上面每秒推算的估計延遲分開顯示。
 const latencyStatus = document.getElementById("latency-status");
 const latencySummary = document.getElementById("latency-summary");
@@ -211,7 +221,87 @@ function updateControls() {
   // 沒在直播或連線中斷時停用表情；伺服器同樣會拒絕。
   for (const [, button] of reactionButtons) button.disabled = !socket.connected || !roomState.live;
   updateGiftControls();
+  renderQualityChoice();
 }
+
+// ===== 觀眾自選畫質 =====
+// 選單隨時可選（斷線或沒開播時先記住）；送出期間又改選時，等這次 ACK 後只送最新的選擇。
+qualitySelect.replaceChildren(...QUALITY_CODES.map((code) => {
+  const option = document.createElement("option");
+  option.value = code;
+  option.textContent = QUALITY_LEVELS[code].label;
+  return option;
+}));
+qualitySelect.value = quality.desired;
+
+function renderQualityChoice() {
+  if (qualitySelect.value !== quality.desired) qualitySelect.value = quality.desired;
+  const current = peer && isCurrent(peer) ? peer : null;
+  const text = qualityNoteText({
+    desired: quality.desired, accepted: quality.accepted, sending: quality.sending,
+    connected: socket.connected && quality.joined, live: roomState.live, paired: !!current,
+    applied: current?.qualityApplied, notice: quality.notice,
+  });
+  // aria-live 區域：內容有變才寫入，避免重複朗讀。
+  if (qualityNote.textContent !== text) qualityNote.textContent = text;
+}
+
+// 選單改回指定值並記住；用於限流、錯誤或主播端不支援時。
+function revertQuality(value, notice) {
+  quality.desired = value;
+  storeQualityPreference(value);
+  quality.notice = notice;
+}
+
+async function syncQuality() {
+  if (quality.sending || !socket.connected || !quality.joined || quality.desired === quality.accepted) {
+    renderQualityChoice();
+    return;
+  }
+  const sid = socket.id;
+  const wanted = quality.desired;
+  quality.sending = true;
+  renderQualityChoice();
+  try {
+    const result = await request(socket, "quality:set", { quality: wanted });
+    if (socket.id !== sid) return;
+    quality.accepted = isQuality(result?.quality) ? result.quality : wanted;
+    if (quality.notice === QUALITY_RATE_LIMITED_MESSAGE) quality.notice = "";
+  } catch (failure) {
+    if (socket.id !== sid) return;
+    // 伺服器沒有接受：選單改回伺服器記住的值，畫面與實際一致。之後又改選的不受影響。
+    const notice = failure?.code === "RATE_LIMITED" ? QUALITY_RATE_LIMITED_MESSAGE : mediaErrorMessage(failure);
+    if (quality.desired === wanted) revertQuality(quality.accepted, notice);
+    else quality.notice = notice;
+  } finally {
+    if (socket.id === sid) {
+      quality.sending = false;
+      void syncQuality();
+    }
+  }
+}
+
+qualitySelect.addEventListener("change", () => {
+  quality.desired = normalizeQuality(qualitySelect.value);
+  quality.notice = "";
+  storeQualityPreference(quality.desired);
+  void syncQuality();
+});
+
+// 主播端套用後的回報（伺服器只轉給本人）；只接受目前這條影音連線、且是目前選擇的回報。
+socket.on("quality:status", (data) => {
+  const current = peer;
+  if (!current || !isCurrent(current) || data?.stream_id !== current.streamId || data?.connection_id !== current.connectionId) return;
+  if (!isQuality(data.quality) || data.quality === AUTO_QUALITY || data.quality !== quality.accepted) return;
+  if (data.applied === true) {
+    current.qualityApplied = data.quality;
+  } else if (data.applied === false) {
+    // 主播的瀏覽器不支援：伺服器已改回「自動」，選單也改回並記住，之後不再嘗試。
+    quality.accepted = AUTO_QUALITY;
+    if (quality.desired === data.quality) revertQuality(AUTO_QUALITY, QUALITY_UNSUPPORTED_MESSAGE);
+  }
+  void syncQuality();
+});
 
 function validCatalogItem(gift) {
   return typeof gift?.code === "string" && typeof gift?.name === "string"
@@ -481,6 +571,7 @@ function closePeer() {
   play.hidden = true;
   renderStats(null);
   renderBufferTarget(undefined);
+  renderQualityChoice();
 }
 
 async function resumePlayback() {
@@ -638,6 +729,8 @@ socket.on("peer:prepare", (info) => {
   }, 20000);
   scheduleStats(value);
   status.textContent = "正在接收主播的影音連線…";
+  // 新連線由主播依伺服器記住的畫質重新套用；收到回報前顯示「等待主播端套用」。
+  renderQualityChoice();
 });
 
 for (const event of ["webrtc:offer", "webrtc:ice"]) {
@@ -666,8 +759,15 @@ socket.on("connect", async () => {
   updateControls();
   // 每次（重新）連線都向伺服器取得目錄、自己的點數與本場排行榜。
   void syncGifts();
-  try { await request(socket, "viewer:join", {}); }
-  catch (failure) {
+  try {
+    await request(socket, "viewer:join", {});
+    // 新連線在伺服器端是「自動」；加入後才送出這個瀏覽器記住的畫質（伺服器只接受已加入的觀眾）。
+    // 只看是不是同一條連線：等待 ACK 期間開播或換場（lifecycle 改變）時，這條連線仍已加入。
+    if (socket.id === sid) {
+      quality.joined = true;
+      void syncQuality();
+    }
+  } catch (failure) {
     if (lifecycle === token && socket.id === sid) error.textContent = mediaErrorMessage(failure);
   }
 });
@@ -687,6 +787,10 @@ socket.on("disconnect", () => {
   giftSyncVersion += 1;
   retrying = false;
   roomState = { live: false };
+  // 伺服器在斷線時清除這條連線的畫質；重新連線並加入後再送一次選單上的選擇。
+  quality.joined = false;
+  quality.accepted = AUTO_QUALITY;
+  quality.sending = false;
   status.textContent = "網站連線中斷，正在重新連線；聊天室有自己的連線狀態。";
   mediaState.textContent = "等待重新取得主播狀態。";
   // 重新連線時伺服器會再送一次目前人數。

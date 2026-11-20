@@ -26,6 +26,8 @@ REACTION_LIMIT = 3
 REACTION_WINDOW_SECONDS = 1.0
 # 直播標題只存在記憶體，停播即清除；以 Unicode code point 計數，與聊天訊息相同。
 MAX_TITLE_LENGTH = 40
+# 觀眾自選畫質（quality.py）的預設值；LiveRoom.viewer_quality 只記住不是「自動」的選擇。
+AUTO_QUALITY = "auto"
 
 
 def ice_servers_from_setting(value):
@@ -74,6 +76,9 @@ class LiveRoom:
     pairs: dict = field(default_factory=dict)
     # 每位觀眾最近幾次已轉發表情的時間；斷線時移除。
     reaction_times: dict = field(default_factory=dict)
+    # 觀眾自選畫質：觀眾連線 sid → "high"／"medium"／"low"（「自動」不記）。跨場保留、斷線移除；
+    # 配對時放進 viewer:joined 給主播，不放進 state()，其他觀眾看不到別人的選擇。
+    viewer_quality: dict = field(default_factory=dict)
     # 進行中的延遲測試（latency.py）；只屬於這一場，停播時清除。不放進 state()，避免觀眾頁誤判換場。
     latency_test: dict | None = None
     # 測試可替換成假時鐘；monotonic 不受系統校時影響。
@@ -209,7 +214,11 @@ def register_webrtc_handlers(socketio):
         generation = {"stream_id": live_room.stream_id, "connection_id": connection_id}
         # 觀眾先準備好，才通知主播建立 offer；兩端用雙重世代識別過期封包。
         emit("peer:prepare", {"peer_id": live_room.broadcaster_id, **generation}, viewer_id)
-        emit("viewer:joined", {"viewer_id": viewer_id, **generation}, live_room.broadcaster_id)
+        # 附上這位觀眾記住的畫質，主播建立連線時就直接套用（重新連線、重新開播都一樣）。
+        emit("viewer:joined", {
+            "viewer_id": viewer_id, **generation,
+            "quality": live_room.viewer_quality.get(viewer_id, AUTO_QUALITY),
+        }, live_room.broadcaster_id)
 
     def remove_pair(live_room, viewer_id):
         connection_id = live_room.pairs.pop(viewer_id, None)
@@ -278,6 +287,8 @@ def register_webrtc_handlers(socketio):
                 return _failure("目前已有主播正在直播。")
             was_viewer = request.sid in live_room.viewers
             live_room.viewers.discard(request.sid)
+            # 主播連線不再是觀眾，畫質選擇也一併移除。
+            live_room.viewer_quality.pop(request.sid, None)
             live_room.broadcaster_id = request.sid
             live_room.broadcaster_session_id = session_token_hash()
             live_room.broadcaster_user_id = user["id"]
@@ -423,14 +434,15 @@ def register_webrtc_handlers(socketio):
         with live_room.lock:
             live_room.connected.discard(request.sid)
             live_room.reaction_times.pop(request.sid, None)
+            live_room.viewer_quality.pop(request.sid, None)
             if request.sid == live_room.broadcaster_id:
                 stop(live_room)
             elif request.sid in live_room.viewers:
                 live_room.viewers.discard(request.sid)
                 remove_pair(live_room, request.sid)
                 emit_viewer_count(live_room)
-        # 互動與延遲測試模組的每連線限流紀錄在斷線時一併清除；不在房間鎖內呼叫。
-        for name in ("interaction_connection_closed", "latency_connection_closed"):
+        # 互動、延遲測試與畫質模組的每連線限流紀錄在斷線時一併清除；不在房間鎖內呼叫。
+        for name in ("interaction_connection_closed", "latency_connection_closed", "quality_connection_closed"):
             closed = current_app.extensions.get(name)
             if closed is not None:
                 closed(request.sid)

@@ -13,6 +13,7 @@ import {
   SCREEN_UNSUPPORTED_MESSAGE, screenShareSupported, captureScreen, screenShareErrorMessage,
 } from "./studio-effects.js";
 import { LatencySchedule, drawMarker, syncClock } from "./latency-test.js";
+import { AUTO_QUALITY, isQuality, normalizeQuality, qualityLimits } from "./viewer-quality.js";
 
 const video = document.getElementById("local-video");
 const quality = document.getElementById("broadcast-quality");
@@ -89,6 +90,8 @@ let mediaUpdates = Promise.resolve();
 let captureSummary = "";
 let bitrateRound = 0;
 let bitrateRejected = false;
+// 觀眾自選畫質：上一次計算縮小倍率時，送出影像的短邊（像素）；改變時重算自選中／低畫質的觀眾。
+let qualityEdge = null;
 let danmakuEnabled = loadDanmakuPreference(DANMAKU_PREFERENCE_KEY);
 // 目前送給觀眾的影像與聲音軌：沒用效果時就是原始鏡頭與麥克風，新觀眾加入時也送這兩條。
 let outgoingVideo = null;
@@ -301,7 +304,10 @@ function renderQuality() {
   const limit = bitrateRejected
     ? "位元率上限未套用（瀏覽器拒絕設定）"
     : `每位觀眾影像上限 ${formatBitrate(videoBitrateForViewers(peers.size))}`;
-  quality.textContent = `${captureSummary}${videoSummary()}；${limit}`;
+  // 自選較低畫質的觀眾另外計算，上傳只會比上面的上限更少。
+  const reduced = [...peers.values()].filter((peer) => peer.quality !== AUTO_QUALITY).length;
+  const choice = reduced ? `（其中 ${reduced} 位觀眾自選較低畫質）` : "";
+  quality.textContent = `${captureSummary}${videoSummary()}；${limit}${choice}`;
 }
 
 // 開濾鏡或分享螢幕時另外列出實際送出的畫面；canvas 尺寸跟著來源，鏡頭濾鏡的解析度不變。
@@ -324,19 +330,92 @@ function videoSummary() {
   return "";
 }
 
+// ===== 每位觀眾的影像 sender 參數 =====
+// 目前送出影像的尺寸：經 canvas（濾鏡、小視窗、延遲測試）時以 canvas 為準，其餘讀軌道設定；
+// 讀不到時 viewer-quality.js 以開播要求的 720p 估算。
+function videoSourceSize() {
+  if (canvasActive()) return { width: pipeline.width, height: pipeline.height };
+  const settings = outgoingVideo?.getSettings?.() || {};
+  return { width: settings.width, height: settings.height };
+}
+
+function sourceShortEdge() {
+  const { width, height } = videoSourceSize();
+  return width > 0 && height > 0 ? Math.min(width, height) : null;
+}
+
+// 「自動」與原本相同（觀眾數平分預算）；觀眾自選較低畫質時取較小的位元率並縮小解析度，只會更省。
+function peerLimits(peer) {
+  return {
+    ...qualityLimits(peer.quality, { autoBitrate: videoBitrateForViewers(peers.size), size: videoSourceSize() }),
+    degradationPreference: videoPreference,
+  };
+}
+
+// 告訴那位觀眾是否已套用；伺服器只轉給該觀眾。失敗（例如斷線）時不重送，觀眾頁維持「等待套用」。
+function reportQuality(peer, quality, applied) {
+  peer.reported = applied ? quality : AUTO_QUALITY;
+  if (!currentPeer(peer) || !socket.connected) return;
+  void request(socket, "quality:report", {
+    target_id: peer.viewerId, stream_id: peer.streamId, connection_id: peer.connectionId, quality, applied,
+  }).catch(() => {});
+}
+
+// 套用一位觀眾的 sender 參數：回傳是否成功；被同一位觀眾較新的設定取代、或連線已關閉時回傳 null。
+// 自選畫質套不上（瀏覽器不支援縮小解析度或拒絕設定）時，這位觀眾改回「自動」並通知他。
+async function applyPeerLimits(peer) {
+  const version = ++peer.limitVersion;
+  const requested = peer.quality;
+  const applied = await peer.session.limitSenders(peerLimits(peer));
+  if (version !== peer.limitVersion || !currentPeer(peer)) return null;
+  if (requested === AUTO_QUALITY) {
+    peer.reported = AUTO_QUALITY;
+    return applied;
+  }
+  if (!applied) {
+    peer.quality = AUTO_QUALITY;
+    reportQuality(peer, requested, false);
+    renderQuality();
+    return applyPeerLimits(peer);
+  }
+  // 位元率因觀眾數重新分配時不重複回報，只有改選或重新配對後第一次套用才通知。
+  if (peer.reported !== requested) reportQuality(peer, requested, true);
+  return true;
+}
+
+// 只重新套用這一位觀眾；其他觀眾的 sender 完全不動。
+function applyQuality(peer) {
+  return applyPeerLimits(peer).then((applied) => {
+    if (applied === false && currentPeer(peer) && localStream) {
+      bitrateRejected = true;
+      renderQuality();
+    }
+  });
+}
+
 // 觀眾數變動時重新平分上傳預算；每個 session 的設定排在自己的 SDP 佇列之後。
 function rebalanceBitrates() {
   const round = ++bitrateRound;
-  const maxBitrate = videoBitrateForViewers(peers.size);
-  const degradationPreference = videoPreference;
+  qualityEdge = sourceShortEdge();
   const targets = [...peers.values()];
   renderQuality();
-  return Promise.all(targets.map((peer) => peer.session.limitSenders({ maxBitrate, degradationPreference }))).then((results) => {
+  return Promise.all(targets.map((peer) => applyPeerLimits(peer))).then((results) => {
     if (round !== bitrateRound || !localStream) return;
-    // 套用途中已關閉的連線不算瀏覽器拒絕。
-    bitrateRejected = results.some((applied, index) => !applied && currentPeer(targets[index]));
+    // 套用途中已關閉、或被較新設定取代的連線不算瀏覽器拒絕。
+    bitrateRejected = results.some((applied, index) => applied === false && currentPeer(targets[index]));
     renderQuality();
   });
+}
+
+// 送出影像的尺寸改變（分享螢幕、切回鏡頭、螢幕視窗縮放）時，自選中／低畫質的觀眾重算縮小倍率；
+// 全部觀眾都是「自動」時不做任何事，與原本的行為相同。
+function refreshQualityScale() {
+  const edge = sourceShortEdge();
+  if (!localStream || edge === qualityEdge) return;
+  qualityEdge = edge;
+  for (const peer of peers.values()) {
+    if (peer.quality !== AUTO_QUALITY) void applyQuality(peer);
+  }
 }
 
 function closePeer(viewerId, { rebalance = true } = {}) {
@@ -420,6 +499,7 @@ async function syncVideo() {
     outgoingVideo = target;
     renderQuality();
     updateControls();
+    refreshQualityScale();
     let failed = [];
     try {
       if (target) failed = await sendTrack("video", target);
@@ -445,7 +525,10 @@ async function syncVideo() {
         frameRate: cameraTrack?.getSettings?.().frameRate,
         overlay,
         ringColor: pipRingColor,
-        onResize: () => renderQuality(),
+        onResize: () => {
+          renderQuality();
+          refreshQualityScale();
+        },
       });
       // 第一格就帶標記：排程從第一次畫上標記起算。
       pipeline.setMarker(latencyMarker());
@@ -467,6 +550,7 @@ async function syncVideo() {
       outgoingVideo = track;
       updateControls();
       renderQuality();
+      refreshQualityScale();
       const failed = await sendTrack("video", track);
       if (stale() || pipeline !== current) return;
       if (failed.length) throw replaceFailure(failed);
@@ -908,6 +992,7 @@ function releaseMedia() {
   captureSummary = "";
   bitrateRound += 1;
   bitrateRejected = false;
+  qualityEdge = null;
   renderQuality();
   updateControls();
 }
@@ -929,7 +1014,11 @@ async function addViewer(info) {
   if (!localStream || info.stream_id !== streamId) return;
   if (peers.get(info.viewer_id)?.connectionId === info.connection_id) return;
   closePeer(info.viewer_id);
-  const peer = { viewerId: info.viewer_id, streamId, connectionId: info.connection_id };
+  // quality：伺服器附上的觀眾自選畫質（舊版伺服器沒給時為「自動」）；reported：上次回報給觀眾的已套用畫質。
+  const peer = {
+    viewerId: info.viewer_id, streamId, connectionId: info.connection_id,
+    quality: normalizeQuality(info.quality), reported: AUTO_QUALITY, limitVersion: 0,
+  };
   try {
     peer.session = new PeerSession(configuration, {
     onIce: (candidate) => { void signal("webrtc:ice", peer, { candidate }); },
@@ -1120,6 +1209,19 @@ socket.on("viewer:joined", (info) => {
 socket.on("viewer:left", (info) => {
   if (waitingViewers.get(info.viewer_id)?.connection_id === info.connection_id) waitingViewers.delete(info.viewer_id);
   if (peers.get(info.viewer_id)?.connectionId === info.connection_id) closePeer(info.viewer_id);
+});
+// 觀眾改選畫質（伺服器已驗證是那位觀眾本人、且配對相符）：只重新設定他的 sender。
+socket.on("viewer:quality", (info) => {
+  if (!isQuality(info?.quality)) return;
+  // 開播 ACK 前抵達的觀眾還在排隊：更新排隊中的資料，建立連線時直接套用。
+  const waiting = waitingViewers.get(info.viewer_id);
+  if (waiting && waiting.connection_id === info.connection_id) waiting.quality = info.quality;
+  const peer = peers.get(info.viewer_id);
+  if (!peer || !currentPeer(peer) || peer.connectionId !== info.connection_id || peer.streamId !== info.stream_id) return;
+  if (peer.quality === info.quality) return;
+  peer.quality = info.quality;
+  renderQuality();
+  void applyQuality(peer);
 });
 for (const event of ["webrtc:answer", "webrtc:ice"]) {
   socket.on(event, async (data) => {

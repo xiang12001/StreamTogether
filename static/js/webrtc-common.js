@@ -84,19 +84,42 @@ export function videoBitrateForViewers(count) {
   return Math.min(VIDEO_MAX_BITRATE_BPS, Math.max(VIDEO_MIN_BITRATE_BPS, share));
 }
 
-async function applySenderLimit(sender, maxBitrate, degradationPreference) {
-  // 第一輪同時設定上限與 degradationPreference；瀏覽器拒絕時第二輪只設定位元率上限。
+// 觀眾自選較低畫質時才帶 scale（> 1）；沒帶時把先前縮小過的 encoding 還原成 1，
+// 從沒縮小過的 sender 完全不寫這個欄位，維持原本只設位元率的行為。
+function applyScale(encoding, scale) {
+  if (scale !== undefined) encoding.scaleResolutionDownBy = scale;
+  else if (Number.isFinite(encoding.scaleResolutionDownBy) && encoding.scaleResolutionDownBy !== 1) encoding.scaleResolutionDownBy = 1;
+}
+
+// 有些瀏覽器接受 setParameters 卻忽略縮小倍率；讀回來不是要求的值就當作不支援，由頁面改回「自動」。
+function scaleApplied(sender, scale) {
+  if (scale === undefined) return true;
+  try {
+    const encodings = sender.getParameters()?.encodings;
+    return !!encodings?.length && encodings.every((encoding) => (
+      Number.isFinite(encoding.scaleResolutionDownBy) && Math.abs(encoding.scaleResolutionDownBy - scale) < 0.01
+    ));
+  } catch {
+    return false;
+  }
+}
+
+async function applySenderLimit(sender, maxBitrate, degradationPreference, scale) {
+  // 第一輪同時設定上限與 degradationPreference；瀏覽器拒絕時第二輪只設定位元率上限（與縮小倍率）。
   for (const withPreference of [true, false]) {
     try {
       // 每次 setParameters 前都要重新 getParameters，取得新的 transactionId。
       const parameters = sender.getParameters();
       if (!parameters?.encodings?.length) return false;
-      for (const encoding of parameters.encodings) encoding.maxBitrate = maxBitrate;
+      for (const encoding of parameters.encodings) {
+        encoding.maxBitrate = maxBitrate;
+        applyScale(encoding, scale);
+      }
       if (withPreference && degradationPreference) parameters.degradationPreference = degradationPreference;
       await sender.setParameters(parameters);
-      return true;
+      return scaleApplied(sender, scale);
     } catch {
-      // 繼續下一輪；兩輪都失敗時回傳 false，由頁面顯示「未套用」。
+      // 繼續下一輪；兩輪都失敗時回傳 false，由頁面顯示「未套用」或把該觀眾改回「自動」。
     }
   }
   return false;
@@ -369,7 +392,9 @@ export class PeerSession {
 
   // 排在 SDP 佇列之後執行：setLocalDescription 完成後 encodings 才確定，
   // 也避免同一個 sender 的多次 setParameters 互相覆蓋 transactionId。
-  limitSenders({ maxBitrate, degradationPreference = DEGRADATION_PREFERENCE } = {}) {
+  // scaleResolutionDownBy 只在觀眾自選較低畫質時傳入（> 1）；回傳 true 代表位元率與縮小倍率都已生效。
+  limitSenders({ maxBitrate, degradationPreference = DEGRADATION_PREFERENCE, scaleResolutionDownBy } = {}) {
+    const scale = Number.isFinite(scaleResolutionDownBy) && scaleResolutionDownBy > 1 ? scaleResolutionDownBy : undefined;
     return this.enqueue(async () => {
       if (typeof this.pc.getSenders !== "function") return false;
       const senders = this.pc.getSenders().filter((sender) => (
@@ -379,7 +404,7 @@ export class PeerSession {
       let applied = true;
       for (const sender of senders) {
         if (this.closed) return false;
-        if (!await applySenderLimit(sender, maxBitrate, degradationPreference)) applied = false;
+        if (!await applySenderLimit(sender, maxBitrate, degradationPreference, scale)) applied = false;
       }
       return applied;
     }).then((result) => result === true, () => false);

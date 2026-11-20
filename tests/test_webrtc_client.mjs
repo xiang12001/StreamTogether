@@ -469,6 +469,76 @@ test("limitSenders 無法設定時回傳 false，不拋錯也不影響 session",
   }
 });
 
+// 會記住 setParameters 結果的 sender：getParameters 讀回上一次套用的值（與瀏覽器相同），可模擬忽略縮小倍率。
+class RememberingSender extends FakeSender {
+  constructor(kind, { ignoreScale = false, ...options } = {}) {
+    super(kind, options);
+    this.ignoreScale = ignoreScale;
+  }
+  async setParameters(parameters) {
+    await super.setParameters(parameters);
+    const next = structuredClone(parameters);
+    if (this.ignoreScale) for (const encoding of next.encodings) delete encoding.scaleResolutionDownBy;
+    this.parameters = next;
+  }
+}
+
+test("limitSenders 帶 scaleResolutionDownBy 時同時設定並讀回確認", async () => {
+  const video = new RememberingSender("video");
+  const session = sessionWithSenders([video]);
+  try {
+    assert.equal(await session.limitSenders({ maxBitrate: 400_000, scaleResolutionDownBy: 2 }), true);
+    assert.equal(video.applied.at(-1).encodings[0].maxBitrate, 400_000);
+    assert.equal(video.applied.at(-1).encodings[0].scaleResolutionDownBy, 2);
+    assert.equal(video.applied.at(-1).degradationPreference, "maintain-framerate");
+    // 改回自動（不帶倍率）：先前縮小過的 encoding 還原成 1。
+    assert.equal(await session.limitSenders({ maxBitrate: 2_500_000 }), true);
+    assert.equal(video.applied.at(-1).encodings[0].scaleResolutionDownBy, 1);
+    assert.equal(video.applied.at(-1).encodings[0].maxBitrate, 2_500_000);
+    // 倍率 ≤ 1 或不是數字時視為不縮小。
+    assert.equal(await session.limitSenders({ maxBitrate: 1_000_000, scaleResolutionDownBy: 0.5 }), true);
+    assert.equal(video.applied.at(-1).encodings[0].scaleResolutionDownBy, 1);
+  } finally {
+    session.close();
+  }
+});
+
+test("limitSenders 沒帶倍率、也從沒縮小過時不寫 scaleResolutionDownBy（與原本相同）", async () => {
+  const video = new RememberingSender("video", { encodings: [{ active: true, scaleResolutionDownBy: 1 }] });
+  const plain = new FakeSender("video");
+  const session = sessionWithSenders([video]);
+  const plainSession = sessionWithSenders([plain]);
+  try {
+    assert.equal(await session.limitSenders({ maxBitrate: 1_500_000 }), true);
+    assert.equal(video.applied[0].encodings[0].scaleResolutionDownBy, 1, "原值 1 保留，不另外改寫");
+    assert.equal(await plainSession.limitSenders({ maxBitrate: 1_500_000 }), true);
+    assert.equal("scaleResolutionDownBy" in plain.applied[0].encodings[0], false);
+  } finally {
+    session.close();
+    plainSession.close();
+  }
+});
+
+test("瀏覽器拒絕或忽略縮小倍率時 limitSenders 回傳 false", async () => {
+  const rejecting = new RememberingSender("video", {
+    reject: (parameters) => parameters.encodings.some((encoding) => "scaleResolutionDownBy" in encoding),
+  });
+  const ignoring = new RememberingSender("video", { ignoreScale: true });
+  const preferenceOnly = new RememberingSender("video", { reject: (parameters) => "degradationPreference" in parameters });
+  const sessions = [sessionWithSenders([rejecting]), sessionWithSenders([ignoring]), sessionWithSenders([preferenceOnly])];
+  try {
+    assert.equal(await sessions[0].limitSenders({ maxBitrate: 400_000, scaleResolutionDownBy: 2 }), false);
+    assert.equal(rejecting.applied.length, 0);
+    assert.equal(await sessions[0].limitSenders({ maxBitrate: 2_500_000 }), true, "改回自動仍可套用位元率");
+    assert.equal(await sessions[1].limitSenders({ maxBitrate: 400_000, scaleResolutionDownBy: 2 }), false, "讀回不是 2");
+    assert.equal(await sessions[2].limitSenders({ maxBitrate: 400_000, scaleResolutionDownBy: 2 }), true,
+      "只拒絕 degradationPreference 時第二輪仍帶倍率");
+    assert.equal(preferenceOnly.applied.at(-1).encodings[0].scaleResolutionDownBy, 2);
+  } finally {
+    for (const session of sessions) session.close();
+  }
+});
+
 // ===== 播放緩衝 =====
 test("preferLowLatencyPlayback 只在支援時把 jitterBufferTarget 設為 0", () => {
   const supported = { jitterBufferTarget: null };

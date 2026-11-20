@@ -441,6 +441,46 @@
   margin-top: var(--space-3);
 }
 
+/* 觀眾自選畫質：標籤與選單同一行，說明在下一行；手機寬度時選單佔滿剩餘寬度。 */
+.quality-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.quality-field label {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.quality-field select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.quality-field select:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.live-page .quality-note {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
 .details-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -1386,6 +1426,10 @@
   }
 
   .streamer-actions button {
+    flex: 1 1 0;
+  }
+
+  .quality-field select {
     flex: 1 1 0;
   }
 
