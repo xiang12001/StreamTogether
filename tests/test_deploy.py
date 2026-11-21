@@ -291,6 +291,57 @@ class ReleasePackageTests(unittest.TestCase):
             package_release.build_archive(self.source, output, production=True)
         self.assertEqual(output.read_bytes(), b"keep-original")
 
+    # 獨立列出 PR19 必需檔案，避免測試與封裝清單同時漏掉新模組。
+    PR19_MODULES = {"channel_catalog.py", "channel_pages.py", "channel_page_migration.py"}
+    PR19_ASSETS = {"templates/directory.html", "templates/channel_settings.html",
+                   "templates/channel_error.html", "templates/_channel_card.html",
+                   "templates/_channel_profile.html", "templates/_channel_form.html",
+                   "templates/_platform_head.html", "static/css/platform.css",
+                   "static/js/directory.js", "static/js/channel-settings.js", "static/js/platform.js"}
+
+    def test_pr19_runtime_files_are_present_in_both_release_profiles(self):
+        self.prepare_production_assets()
+        for production in (False, True):
+            with self.subTest(production=production):
+                output = self.folder / f"pr19-{production}.zip"
+                package_release.build_archive(self.source, output, production=production)
+                with zipfile.ZipFile(output) as archive:
+                    names = set(archive.namelist())
+                    self.assertTrue((self.PR19_MODULES | self.PR19_ASSETS).issubset(names))
+                    self.assertEqual("CHANNEL-PAGES.md" in names, not production)
+
+    def test_missing_pr19_module_or_development_guide_prevents_archive(self):
+        self.prepare_production_assets()
+        for production in (False, True):
+            required = self.PR19_MODULES | (set() if production else {"CHANNEL-PAGES.md"})
+            for index, name in enumerate(sorted(required)):
+                with self.subTest(production=production, name=name):
+                    path = self.source / name
+                    original = path.read_bytes()
+                    path.unlink()
+                    output = self.folder / f"missing-pr19-{production}-{index}.zip"
+                    try:
+                        with self.assertRaises(ValueError):
+                            package_release.build_archive(self.source, output, production=production)
+                        self.assertFalse(output.exists())
+                    finally:
+                        path.write_bytes(original)
+
+    def test_missing_pr19_asset_prevents_production_archive(self):
+        self.prepare_production_assets()
+        for index, name in enumerate(sorted(self.PR19_ASSETS)):
+            with self.subTest(name=name):
+                path = self.source / name
+                original = path.read_bytes()
+                path.unlink()
+                output = self.folder / f"missing-pr19-asset-{index}.zip"
+                try:
+                    with self.assertRaises(ValueError):
+                        package_release.build_archive(self.source, output, production=True)
+                    self.assertFalse(output.exists())
+                finally:
+                    path.write_bytes(original)
+
     def test_every_site_script_and_template_is_in_production_allowlist(self):
         # 新增前端模組（例如 danmaku.js）時若忘了更新清單，正式封裝會缺檔、頁面 import 失敗。
         root = package_release.PROJECT_ROOT

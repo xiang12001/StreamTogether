@@ -4,6 +4,9 @@
   const messageList = document.getElementById("messages");
   // 頁面沒有聊天室區塊時不建立聊天室 Socket，也不影響影音 Socket。
   if (!messageList) return;
+  // 同一份文件（含 BFCache）只初始化一次；其他頁面的聊天室有自己的生命週期。
+  const lifecycleKey = Symbol.for("streamtogether.chat.lifecycle");
+  if (messageList[lifecycleKey]) return;
 
   // 訪客頁沒有輸入表單：仍連上 /chat 閱讀紀錄與即時訊息，但不能發言（伺服器同樣會拒絕）。
   const form = document.getElementById("chat-form");
@@ -60,12 +63,70 @@
     return;
   }
 
-  const socket = io("/chat", { autoConnect: false,
-    ...(document.body?.dataset?.channel ? { auth: { channel: document.body.dataset.channel } } : {}),
-  });
+  messageList[lifecycleKey] = true;
+  // 固定模板的 canonical 頻道，不在返回頁面時讀取可能已改動的 DOM。
+  const channel = document.body?.dataset?.channel;
+  let socket = null;
+  let pageActive = false;
+  let generation = 0;
+  let connectionVersion = 0;
+  const socketHandlers = [];
+  const domHandlers = [];
+  const renderedHandlers = [];
+  const pinnedHandlers = [];
+  let activeSocketHandlers = [];
+  let activeDomHandlers = [];
+  let initializeCompose = () => {};
+
+  function onSocket(name, handler) { socketHandlers.push([name, handler]); }
+  function onDom(target, name, handler) { domHandlers.push([target, name, handler]); }
+
+  function removeSocketHandlers() {
+    for (const [target, name, handler] of activeSocketHandlers) target.off(name, handler);
+    activeSocketHandlers = [];
+  }
+
+  // Socket.IO 先設 connected，再送出 buffered history，最後才觸發 connect。
+  // 因此先掛 handlers，不在 connect 裡清空已收到的歷史。
+  function bindSocketHandlers() {
+    removeSocketHandlers();
+    const current = socket;
+    const token = generation;
+    const version = connectionVersion;
+    for (const [name, handler] of socketHandlers) {
+      const listener = (...args) => {
+        if (!pageActive || authRequired || socket !== current || generation !== token || connectionVersion !== version) return;
+        if (name.startsWith("chat:") && !current.connected) return;
+        handler(...args);
+      };
+      current.on(name, listener);
+      activeSocketHandlers.push([current, name, listener]);
+    }
+  }
+
+  function bindDomHandlers() {
+    const token = generation;
+    for (const [target, name, handler] of domHandlers) {
+      const listener = (event) => { if (pageActive && generation === token) handler(event); };
+      target.addEventListener(name, listener);
+      activeDomHandlers.push([target, name, listener]);
+    }
+  }
+
+  function clearRenderedHandlers(handlers = renderedHandlers) {
+    for (const [target, name, handler] of handlers) target.removeEventListener(name, handler);
+    handlers.length = 0;
+  }
+
+  function onAction(target, handler, handlers = renderedHandlers) {
+    const token = generation;
+    const listener = () => { if (pageActive && generation === token && canModerate()) handler(); };
+    target.addEventListener("click", listener);
+    handlers.push([target, "click", listener]);
+  }
 
   function canModerate() {
-    return moderationGranted && socket.connected;
+    return pageActive && !authRequired && moderationGranted && socket?.connected;
   }
 
   function updateForm() {
@@ -74,13 +135,13 @@
     const length = Array.from(content.value.trim()).length;
     characterCount.textContent = `${length} / 200 字`;
     characterCount.classList.toggle("over-limit", length > 200);
-    sendButton.disabled = authRequired || sending || !socket.connected || !historyReady ||
+    sendButton.disabled = !pageActive || authRequired || sending || !socket?.connected || !historyReady ||
       length === 0 || length > 200;
     sendButton.textContent = sending ? "正在送出…" : "送出訊息";
     // 斷線時仍可編輯草稿（含插入表情）；只有登入失效時停用。
     if (emojiToggle) {
-      emojiToggle.disabled = authRequired;
-      if (authRequired) emojiPicker?.setOpen(false);
+      emojiToggle.disabled = !pageActive || authRequired;
+      if (!pageActive || authRequired) emojiPicker?.setOpen(false);
     }
   }
 
@@ -110,10 +171,13 @@
 
   function requireLogin(message) {
     authRequired = true;
+    ++connectionVersion;
     historyReady = false;
     sending = false;
     // 只中止 /chat namespace，保留共用 Socket.IO Manager 的影音重連設定。
+    removeSocketHandlers();
     socket.disconnect();
+    renderMessages();
     status.dataset.connected = "false";
     status.textContent = "登入已失效，請重新登入後再聊天。";
     errorMessage.textContent = message || "請重新登入。";
@@ -173,14 +237,14 @@
     return canModerate() && Number.isInteger(moderationAfterId) && message.id > moderationAfterId && !message.deleted;
   }
 
-  function pinButton(id, isPinned) {
+  function pinButton(id, isPinned, handlers = renderedHandlers) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = isPinned ? "secondary-button unpin-message" : "secondary-button pin-message";
     button.textContent = isPinned ? "取消置頂" : "置頂";
-    button.addEventListener("click", () => {
+    onAction(button, () => {
       document.dispatchEvent(new CustomEvent(isPinned ? "host:unpin-message" : "host:pin-message", { detail: { id } }));
-    });
+    }, handlers);
     return button;
   }
 
@@ -192,6 +256,7 @@
     const host = pinned ? validAuthor(pinned.author) : null;
     const key = pinned ? [pinned.id, pinned.content, host !== null && host === hostAuthor, canModerate()] : null;
     if (JSON.stringify(key) === pinnedKey) return;
+    clearRenderedHandlers(pinnedHandlers);
     pinnedKey = JSON.stringify(key);
     pinnedBox.hidden = !pinned;
     if (!pinned) {
@@ -206,11 +271,12 @@
     item.dataset.messageId = String(pinned.id);
     const nodes = [label, item];
     // 取消置頂只看管理權限：置頂的一定是本場留言，起點未知時仍可以取消。
-    if (canModerate()) nodes.push(pinButton(pinned.id, true));
+    if (canModerate()) nodes.push(pinButton(pinned.id, true, pinnedHandlers));
     pinnedBox.replaceChildren(...nodes);
   }
 
   function renderMessages() {
+    clearRenderedHandlers();
     const nearBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 90;
     const fragment = document.createDocumentFragment();
     // 排序鍵 [訊息 id, 種類, 禮物 id]：禮物行排在它的 anchor 訊息之後。
@@ -233,7 +299,7 @@
           button.type = "button";
           button.className = "secondary-button delete-message";
           button.textContent = "刪除留言";
-          button.addEventListener("click", () => {
+          onAction(button, () => {
             document.dispatchEvent(new CustomEvent("host:delete-message", { detail: { id: row.message.id } }));
           });
           item.append(button);
@@ -284,8 +350,8 @@
     return true;
   }
 
-  socket.on("connect", updateConnection);
-  socket.on("chat:history", (data) => {
+  onSocket("connect", updateConnection);
+  onSocket("chat:history", (data) => {
     if (authRequired) return;
     // 與歷史紀錄同時取得的主播代號與置頂訊息；之後開播、停播由 chat:host 更新，置頂由 chat:pinned 更新。
     hostAuthor = validAuthor(data.host);
@@ -296,40 +362,44 @@
     renderMessages();
     updateConnection();
   });
-  socket.on("chat:message", (message) => {
+  onSocket("chat:message", (message) => {
     if (authRequired) return;
     addMessage(message);
     renderMessages();
   });
   // 開播、停播或換主播：重畫徽章（訊息本身不變）。
-  socket.on("chat:host", (data) => {
+  onSocket("chat:host", (data) => {
     if (authRequired) return;
     hostAuthor = validAuthor(data?.host);
     renderMessages();
   });
   // 主播置頂、換一則置頂、取消置頂，或停播／刪除時伺服器自動清除（message 為 null）。
-  socket.on("chat:pinned", (data) => {
+  onSocket("chat:pinned", (data) => {
     if (authRequired) return;
     pinned = validPinned(data?.message);
     renderMessages();
   });
-  socket.on("chat:deleted", (message) => {
+  onSocket("chat:deleted", (message) => {
     if (!Number.isInteger(message?.id)) return;
     deletedMessages.add(message.id);
     if (messages.has(message.id)) addMessage({ ...messages.get(message.id), deleted: true });
     renderMessages();
   });
-  document.addEventListener?.("host:permissions", (event) => {
+  onDom(document, "host:permissions", (event) => {
     moderationGranted = !!moderationPanel && event.detail?.allowed === true;
     const after = event.detail?.afterMessageId;
     moderationAfterId = moderationGranted && Number.isInteger(after) ? after : null;
     renderMessages();
   });
-  socket.on("chat:gift", (gift) => {
+  onSocket("chat:gift", (gift) => {
     if (authRequired) return;
     if (addGift(gift)) renderMessages();
   });
-  socket.on("disconnect", () => {
+  onSocket("disconnect", () => {
+    // 舊連線的 ACK／已排程 handler 不能套用到重連後的畫面；保留同房墓碑與草稿。
+    ++connectionVersion;
+    sending = false;
+    bindSocketHandlers();
     // 斷線時 socket.connected 已是 false，重繪即隱藏刪除按鈕；權限本身保留到重新連上。
     renderMessages();
     if (authRequired) return;
@@ -338,7 +408,7 @@
     status.dataset.connected = "false";
     status.textContent = readOnly ? "連線中斷，正在重新連線…" : "連線中斷，正在重新連線；未送出的文字會保留。";
   });
-  socket.on("connect_error", (error) => {
+  onSocket("connect_error", (error) => {
     // namespace 被後端拒絕時 Socket.IO 不會自動重試；網路暫時中斷仍可重連。
     // 訪客不是因為登入被拒（例如資料庫暫時無法讀取），不顯示重新登入提示。
     if (!readOnly && (error?.data?.code === "AUTH_REQUIRED" || socket.active === false)) {
@@ -352,45 +422,49 @@
   });
 
   if (!readOnly) {
-    socket.on("chat:auth_required", (response) => requireLogin(response?.error));
+    onSocket("chat:auth_required", (response) => requireLogin(response?.error));
     // 打字、插入表情或選定 @名稱後共用：更新字數提示與送出按鈕。
     function contentChanged() {
       if (authRequired) return;
       errorMessage.textContent = Array.from(content.value.trim()).length > 200 ? "訊息最多 200 字。" : "";
       updateForm();
     }
-    if (compose && mentionList) {
-      mentionMenu = new compose.MentionMenu({
-        input: content, list: mentionList, onChange: contentChanged,
-        getNames: () => compose.recentSpeakers(messages.values(), selfName),
-      });
-    }
-    if (compose && emojiToggle && emojiPanel) {
-      emojiPicker = new compose.EmojiPicker({
-        toggle: emojiToggle, panel: emojiPanel,
-        // 插在游標位置（有選取文字時取代選取）；選單保持開啟，可以連續插入。
-        onPick: (emoji) => {
-          if (authRequired) return;
-          const next = compose.insertAt(content.value, content.selectionStart, content.selectionEnd, emoji);
-          content.value = next.value;
-          content.setSelectionRange?.(next.caret, next.caret);
-          mentionMenu?.close();
-          contentChanged();
-        },
-        onClose: () => content.focus(),
-      });
-    }
-    content.addEventListener("input", () => {
+    initializeCompose = () => {
+      const token = generation;
+      const active = () => pageActive && generation === token && !authRequired;
+      if (compose && mentionList) {
+        mentionMenu = new compose.MentionMenu({
+          input: content, list: mentionList, onChange: contentChanged,
+          getNames: () => compose.recentSpeakers(messages.values(), selfName),
+        });
+      }
+      if (compose && emojiToggle && emojiPanel) {
+        emojiPicker = new compose.EmojiPicker({
+          toggle: emojiToggle, panel: emojiPanel,
+          // 插在游標位置（有選取文字時取代選取）；選單保持開啟，可以連續插入。
+          onPick: (emoji) => {
+            if (!active()) return;
+            const next = compose.insertAt(content.value, content.selectionStart, content.selectionEnd, emoji);
+            content.value = next.value;
+            content.setSelectionRange?.(next.caret, next.caret);
+            mentionMenu?.close();
+            contentChanged();
+          },
+          onClose: () => { if (active()) content.focus(); },
+        });
+      }
+    };
+    onDom(content, "input", () => {
       contentChanged();
       mentionMenu?.update();
     });
     // 點擊或用方向鍵移動游標時，重新判斷游標前是不是正在輸入 @名稱。
-    content.addEventListener("click", () => mentionMenu?.update());
-    content.addEventListener("keyup", (event) => {
+    onDom(content, "click", () => mentionMenu?.update());
+    onDom(content, "keyup", (event) => {
       if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) mentionMenu?.update();
     });
-    content.addEventListener("blur", () => mentionMenu?.close());
-    content.addEventListener("keydown", (event) => {
+    onDom(content, "blur", () => mentionMenu?.close());
+    onDom(content, "keydown", (event) => {
       // @提及選單開著時，Enter／Tab 是選名稱、Esc 是關選單，不送出訊息。
       if (mentionMenu?.handleKey(event)) return;
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -398,7 +472,7 @@
         form.requestSubmit();
       }
     });
-    form.addEventListener("submit", (event) => {
+    onDom(form, "submit", (event) => {
       event.preventDefault();
       if (sending) return;
       if (authRequired) {
@@ -419,7 +493,13 @@
       errorMessage.textContent = "";
       sending = true;
       updateForm();
-      socket.timeout(7000).emit("chat:send", payload, (error, response) => {
+      const current = socket;
+      const token = generation;
+      const version = connectionVersion;
+      const sid = current.id;
+      current.timeout(7000).emit("chat:send", payload, (error, response) => {
+        if (!pageActive || authRequired || socket !== current || generation !== token ||
+            connectionVersion !== version || !current.connected || current.id !== sid) return;
         sending = false;
         if (error) {
           errorMessage.textContent = "未收到送出確認，訊息可能已送出；請先查看紀錄再決定是否重送。";
@@ -445,6 +525,63 @@
     });
   }
 
-  updateForm();
-  socket.connect();
+  function resume() {
+    if (pageActive || authRequired) return;
+    pageActive = true;
+    ++generation;
+    ++connectionVersion;
+    socket = io("/chat", { autoConnect: false, ...(channel ? { auth: { channel } } : {}) });
+    bindSocketHandlers();
+    bindDomHandlers();
+    initializeCompose();
+    updateConnection();
+    socket.connect();
+  }
+
+  function suspend() {
+    if (!pageActive) return;
+    pageActive = false;
+    ++generation;
+    ++connectionVersion;
+    removeSocketHandlers();
+    for (const [target, name, handler] of activeDomHandlers) target.removeEventListener(name, handler);
+    activeDomHandlers = [];
+    emojiPicker?.destroy();
+    emojiPicker = null;
+    mentionMenu?.close();
+    mentionMenu = null;
+    // 只中止自己擁有的 /chat namespace；不碰 Manager、/webrtc、peer 或媒體軌道。
+    socket.disconnect();
+    messages.clear();
+    giftLines.clear();
+    deletedMessages.clear();
+    latestMessageId = 0;
+    hostAuthor = null;
+    pinned = null;
+    pinnedKey = "";
+    moderationGranted = false;
+    moderationAfterId = null;
+    historyReady = false;
+    sending = false;
+    renderMessages();
+    status.dataset.connected = "false";
+    if (!authRequired) status.textContent = "聊天室已暫停。";
+    updateForm();
+  }
+
+  function onPageHide(event) {
+    suspend();
+    // BFCache 只保留兩個必要的還原事件；永久離頁時也移除它們。
+    if (!event.persisted) {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      delete messageList[lifecycleKey];
+    }
+  }
+
+  function onPageShow(event) { if (event.persisted) resume(); }
+
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
+  resume();
 })();

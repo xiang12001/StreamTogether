@@ -48,3 +48,30 @@
   }
   render();
 }());
+
+/* 圖片備援只切換同一個 DOM 占位，不更換 src，不發出第二次圖片請求。 */
+(function initializeChannelImageFallbacks() {
+  "use strict";
+  const key = Symbol.for("streamtogether.channel-image-fallbacks");
+  if (document[key]) { document[key](); return; }
+
+  function update(image, failed) {
+    if (!image?.matches?.("img[data-channel-image]")) return;
+    image.hidden = failed;
+    const placeholder = image.parentElement.querySelector(".channel-image-fallback");
+    if (placeholder) placeholder.setAttribute("aria-hidden", String(!failed));
+  }
+
+  function scan() {
+    // defer 執行前已發生的 404／解碼錯誤不會再送事件，必須檢查完成狀態。
+    for (const image of document.querySelectorAll("img[data-channel-image]")) {
+      if (image.complete) update(image, image.naturalWidth === 0);
+    }
+  }
+
+  // load/error 不冒泡，capture 同時涵蓋 SSR 與稍後插入的目錄卡片。
+  document.addEventListener("error", (event) => update(event.target, true), true);
+  document.addEventListener("load", (event) => update(event.target, event.target?.naturalWidth === 0), true);
+  Object.defineProperty(document, key, { value: scan });
+  scan();
+}());

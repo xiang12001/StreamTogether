@@ -1,8 +1,14 @@
 {% if channel_profile %}
 <section class="channel-header card" aria-labelledby="channel-name">
-  {% if channel_profile.cover_url %}<img class="channel-cover" src="{{ channel_profile.cover_url }}" alt="頻道封面">{% endif %}
+  <div class="channel-cover channel-image-frame">
+    <span class="channel-image-fallback" role="img" aria-label="{{ channel_profile.display_name }} 的預設封面" aria-hidden="{{ 'true' if channel_profile.cover_url else 'false' }}">頻道封面</span>
+    {% if channel_profile.cover_url %}<img data-channel-image src="{{ channel_profile.cover_url }}" alt="{{ channel_profile.display_name }} 的頻道封面" width="1280" height="320">{% endif %}
+  </div>
   <div class="channel-header-content">
-    {% if channel_profile.avatar_url %}<img class="channel-avatar" src="{{ channel_profile.avatar_url }}" alt="{{ channel_profile.display_name }} 的頭像">{% endif %}
+    <span class="channel-avatar channel-image-frame">
+      <span class="channel-image-fallback" role="img" aria-label="{{ channel_profile.display_name }} 的預設頭像" aria-hidden="{{ 'true' if channel_profile.avatar_url else 'false' }}">ST</span>
+      {% if channel_profile.avatar_url %}<img data-channel-image src="{{ channel_profile.avatar_url }}" alt="{{ channel_profile.display_name }} 的頭像" width="80" height="80">{% endif %}
+    </span>
     <div><h2 id="channel-name">{{ channel_profile.display_name }}</h2><p class="muted">{{ channel_profile.host_name }} · {{ categories.get(channel_profile.category, '其他') }} · {{ channel_profile.follower_count }} 人追蹤</p></div>
     <div class="channel-header-actions">
       {% if channel_is_owner %}<a class="button secondary" href="{{ url_for('channel_settings') }}">編輯頻道</a><a class="button" href="{{ url_for('my_studio') }}">我的控制台</a>

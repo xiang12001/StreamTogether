@@ -17,6 +17,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
               "rooms.py", "room_migration.py", "ROOM-ISOLATION.md",
+              "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "CHANNEL-PAGES.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -31,6 +32,7 @@ PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.p
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
                          "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py", "rooms.py",
                          "room_migration.py", "channel_migration.py",
+                         "channel_catalog.py", "channel_pages.py", "channel_page_migration.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
     "README.md", "DEPLOY.md", "package_release.py",
@@ -40,6 +42,11 @@ PRODUCTION_ASSET_FILES = (
     "templates/login.html", "templates/register.html", "templates/logout.html",
     "templates/_account_nav.html", "templates/_chat_panel.html",
     "templates/_poll_panel.html",
+    "templates/directory.html", "templates/channel_settings.html", "templates/channel_error.html",
+    "templates/_channel_card.html", "templates/_channel_profile.html", "templates/_channel_form.html",
+    "templates/_platform_head.html",
+    "static/css/platform.css",
+    "static/js/directory.js", "static/js/channel-settings.js", "static/js/platform.js",
     "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",
     "static/js/app.js", "static/js/chat.js", "static/js/broadcast.js", "static/js/watch.js",
     "static/js/webrtc-common.js", "static/js/gifts.js", "static/js/danmaku.js", "static/js/studio-effects.js",

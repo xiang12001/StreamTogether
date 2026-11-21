@@ -224,7 +224,7 @@ async function withPage(page, options, body) {
   const giftIds = ["gift-layer", "gift-leaderboard", "gift-leaderboard-empty", "tts-toggle", "tts-unlock", "gift-fx-toggle"];
   const elementIds = page === "broadcast" ? [
     "local-video", "broadcast-quality", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic",
-    "broadcast-status", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
+    "broadcast-status", "studio-uptime", "broadcast-error", "broadcast-viewers", "broadcast-audience", "reaction-layer",
     "danmaku-layer", "danmaku-toggle", "stream-title", "stream-title-count", "update-title", "stream-title-status",
     ...giftIds,
     "filter-canvas", "filter-bar", "effects-error", "music-file", "music-name", "music-toggle",
@@ -242,7 +242,7 @@ async function withPage(page, options, body) {
     "gift-message", "gift-message-count", "daily-claim",
     "latency-status", "latency-summary", "latency-results", "latency-error",
     "quality-select", "quality-note", "watch-page", "theater-toggle",
-    "stream-host", "stream-uptime", "host-avatar",
+    "stream-host", "stream-uptime", "host-avatar", "channel-offline",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {

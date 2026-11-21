@@ -7,12 +7,13 @@ from datetime import timedelta
 from pathlib import Path
 
 from dotenv import dotenv_values
-from flask import Flask, abort, g, jsonify, render_template, request
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for
 from flask_socketio import SocketIO
 
 from auth import get_current_user, login_required, register_auth, session_token_hash
 from chat import ChatRateLimiter, PinnedMessage, register_chat_handlers, sync_chat_host
 from database import StorageError, create_store
+from channel_pages import register_channel_pages
 from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
 from latency import register_latency_handlers
@@ -53,6 +54,8 @@ def create_app(test_config=None):
     )
     if test_config is not None:
         app.config.update(test_config)
+    # 功能旗標由唯讀結構檢查決定，不能以環境或測試設定跳過檢查。
+    app.config["CHANNEL_PAGES_ENABLED"] = False
 
     if not app.config["SECRET_KEY"] or not app.config["SECRET_KEY"].strip():
         raise RuntimeError("請依 README 在 .env 或環境變數設定 SECRET_KEY。")
@@ -81,6 +84,15 @@ def create_app(test_config=None):
             raise RuntimeError("請先對隔離 SQLite 完成 channels_v1 與 rooms_v1 明確遷移。") from None
         if not ready:
             raise RuntimeError("請先完成 rooms_v1 遷移。")
+        from channel_page_migration import check as check_pages
+        try:
+            pages_status = check_pages(path)["status"]
+            if pages_status not in {"ready", "migration_needed"}:
+                raise ValueError("未知的 pages_v1 狀態。")
+        except (OSError, ValueError, sqlite3.Error):
+            raise RuntimeError("pages_v1 結構檢查失敗，請檢查隔離 SQLite；啟動不會自動遷移。") from None
+        # 尚未遷移時保留 PR18；部分或遭修改的結構已在建立 store 前拒絕。
+        app.config["CHANNEL_PAGES_ENABLED"] = pages_status == "ready"
     store = create_store(app.config, BASE_DIR)
     app.extensions["db_store"] = store
     app.extensions["chat_store"] = store
@@ -122,6 +134,10 @@ def create_app(test_config=None):
         slug = request.args.get("channel") or app.config["DEFAULT_CHANNEL_SLUG"]
         if slug is None:
             abort(400, "請指定 channel。")
+        return select_http_room(slug)
+
+    def select_http_room(slug):
+        # 固定頻道網址與既有 query 路由共用相同的房間選擇及錯誤處理。
         try:
             context = routed_socketio.registry.get(slug)
             g.selected_room = context
@@ -192,8 +208,12 @@ def create_app(test_config=None):
     @login_required
     def broadcast():
         context = http_room()
-        if context is not None and context.owner_user_id != get_current_user()["id"]:
-            abort(403)
+        if context is not None:
+            user = get_current_user()
+            if user is None:
+                return redirect(url_for("auth.login", next=request.full_path.rstrip("?")))
+            if context.owner_user_id != user["id"]:
+                abort(403)
         return render_template("broadcast.html")
 
     @app.get("/watch")
@@ -212,6 +232,10 @@ def create_app(test_config=None):
     def health():
         # 僅檢查應用程式存活，不回傳環境設定、憑證或資料庫資訊。
         return jsonify(status="ok", service="streamtogether")
+
+    if app.config["CHANNEL_PAGES_ENABLED"]:
+        # 保留既有 index endpoint／URL，只在 readiness 通過時換成頻道目錄。
+        app.view_functions["index"] = register_channel_pages(app, select_http_room)
 
     return app
 

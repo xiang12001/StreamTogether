@@ -98,6 +98,23 @@ class ChannelCatalogTests(unittest.TestCase):
                 self.update(display_name="應維持原名", **changes)
         self.assertEqual(self.store.channel_details(self.a["slug"]), before)
 
+    def test_unicode_names_persist_valid_joined_text_and_emoji(self):
+        for name in ("中文直播", "English Live", "ライブ配信", "می\u200cروم", "👍🏽",
+                     "👨\u200d👩\u200d👧\u200d👦", "👩🏽\u200d💻", "🎮 🎥"):
+            with self.subTest(name=repr(name)):
+                result = self.update(display_name=name)
+                self.assertEqual(result["display_name"], name)
+                self.assertEqual(self.store.channel_details(self.a["slug"])["display_name"], name)
+
+    def test_invisible_names_are_rejected_without_partial_profile_update(self):
+        before = self.store.channel_details(self.a["slug"])
+        for name in (" ", "\u200d", "\u200c\u200d", "\u200b", "\u034f\ufe0f",
+                     "\u115f\u1160", "\u3164", "\u2800", "正常\u200b名稱"):
+            with self.subTest(name=repr(name)):
+                with self.assertRaises(ValueError):
+                    self.update(display_name=name, description="不應寫入", category="music")
+                self.assertEqual(self.store.channel_details(self.a["slug"]), before)
+
     def test_length_boundaries_and_category_list(self):
         for category in CATEGORIES:
             result = validate_details("名" * 80, "介" * 2000, "題" * 40, "文" * 2000,

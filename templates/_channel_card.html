@@ -1,11 +1,18 @@
 <a class="channel-card card" href="{{ item.url }}">
   <div class="channel-card-preview">
-    {% if item.thumbnail_url %}<img src="{{ item.thumbnail_url }}" alt="" loading="lazy">{% else %}<span aria-hidden="true">{{ item.display_name[:1] }}</span>{% endif %}
+    <span class="channel-card-initial channel-image-fallback" role="img" aria-label="{{ item.display_name }} 的預設直播預覽" aria-hidden="{{ 'true' if item.thumbnail_url else 'false' }}">{{ item.display_name[:1] }}</span>
+    {% if item.thumbnail_url %}<img class="channel-card-thumbnail" data-channel-image src="{{ item.thumbnail_url }}" alt="{{ item.display_name }} 的直播預覽" width="640" height="360" loading="lazy">{% endif %}
     <span class="badge{% if item.live %} badge-live is-live{% endif %}">{% if item.live %}LIVE{% else %}離線{% endif %}</span>
   </div>
   <div class="channel-card-body">
     <h2 class="channel-card-title">{{ item.title or item.display_name }}</h2>
-    <p class="channel-name">{{ item.display_name }} · {{ item.host_name }}</p>
+    <div class="channel-card-owner">
+      <span class="channel-avatar channel-card-avatar channel-image-frame">
+        <span class="channel-image-fallback" role="img" aria-label="{{ item.display_name }} 的預設頭像" aria-hidden="{{ 'true' if item.avatar_url else 'false' }}">ST</span>
+        {% if item.avatar_url %}<img data-channel-image src="{{ item.avatar_url }}" alt="{{ item.display_name }} 的頭像" width="32" height="32" loading="lazy">{% endif %}
+      </span>
+      <p class="channel-name">{{ item.display_name }} · {{ item.host_name }}</p>
+    </div>
     <p class="muted">{{ categories.get(item.category, '其他') }} · {{ item.viewers }} 人觀看{% if item.following %} · 已追蹤{% endif %}</p>
     {% if item.tags %}<p class="channel-tags">{% for tag in item.tags %}<span>#{{ tag }}</span>{% endfor %}</p>{% endif %}
   </div>

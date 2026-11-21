@@ -11,10 +11,18 @@ function element(tag = "div") {
     tagName: tag.toUpperCase(), textContent: "", title: "", id: "", className: "", value: "", hidden: false,
     disabled: false, dataset: {}, children: [], attributes: new Map(), listeners: new Map(), focused: false,
     selectionStart: 0, selectionEnd: 0,
-    addEventListener(name, handler) { this.listeners.set(name, handler); },
+    addEventListener(name, handler) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name).add(handler);
+    },
+    removeEventListener(name, handler) {
+      const handlers = this.listeners.get(name);
+      handlers?.delete(handler);
+      if (handlers?.size === 0) this.listeners.delete(name);
+    },
     dispatch(name, extra = {}) {
       const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
-      this.listeners.get(name)?.(event);
+      for (const handler of [...(this.listeners.get(name) || [])]) handler(event);
       return event;
     },
     click() { return this.dispatch("click"); },
@@ -30,10 +38,11 @@ function element(tag = "div") {
 }
 
 function load() {
-  const documentEvents = new Map();
+  const documentEvents = element();
   const document = {
     createElement: (tag) => element(tag),
-    addEventListener: (name, handler) => documentEvents.set(name, handler),
+    addEventListener: (name, handler) => documentEvents.addEventListener(name, handler),
+    removeEventListener: (name, handler) => documentEvents.removeEventListener(name, handler),
   };
   const context = vm.createContext({ document });
   vm.runInContext(source, context, { filename: "static/js/chat-compose.js" });
@@ -156,9 +165,9 @@ test("表情選單：按鈕開關、點表情插入且保持開啟、Esc 關閉�
   assert.equal(closed, 1);
   // 點選單外面關閉；點選單裡面不關。
   toggle.click();
-  documentEvents.get("pointerdown")({ target: first });
+  documentEvents.dispatch("pointerdown", { target: first });
   assert.equal(picker.open, true);
-  documentEvents.get("pointerdown")({ target: element() });
+  documentEvents.dispatch("pointerdown", { target: element() });
   assert.equal(picker.open, false);
   // 按鈕停用（登入失效）時不能打開，也不插入。
   toggle.disabled = true;
@@ -166,6 +175,40 @@ test("表情選單：按鈕開關、點表情插入且保持開啟、Esc 關閉�
   assert.equal(picker.open, false);
   first.click();
   assert.equal(picked.length, 2);
+});
+
+test("表情選單 destroy 清除自己的 listeners，可重新初始化且舊按鈕不再插字", () => {
+  const { compose: local, documentEvents } = load();
+  const toggle = element("button");
+  const panel = element();
+  const picked = [];
+  const picker = new local.EmojiPicker({ toggle, panel, onPick: (emoji) => picked.push(emoji) });
+  const first = panel.children[0];
+  const oldPick = [...first.listeners.get("click")][0];
+  toggle.click();
+  assert.equal(picker.open, true);
+  picker.destroy();
+  picker.destroy();
+  assert.equal(picker.open, false);
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.children.length, 0);
+  assert.equal(toggle.listeners.size, 0);
+  assert.equal(panel.listeners.size, 0);
+  assert.equal(first.listeners.size, 0);
+  assert.equal(documentEvents.listeners.size, 0);
+  toggle.click();
+  first.click();
+  oldPick();
+  assert.deepEqual(picked, []);
+  const replacement = new local.EmojiPicker({ toggle, panel, onPick: (emoji) => picked.push(emoji) });
+  assert.equal(toggle.listeners.get("click").size, 1);
+  assert.equal(panel.listeners.get("keydown").size, 1);
+  assert.equal(documentEvents.listeners.get("pointerdown").size, 1);
+  toggle.click();
+  panel.children[0].click();
+  assert.deepEqual(picked, ["😀"]);
+  replacement.destroy();
+  assert.equal(documentEvents.listeners.size, 0);
 });
 
 test("@提及選單：列出相符的人，上下鍵選擇、Enter／Tab 換成「@名稱 」、Esc 關閉；只有游標前有 @ 才顯示", () => {

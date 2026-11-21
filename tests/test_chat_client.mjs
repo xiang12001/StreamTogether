@@ -8,14 +8,36 @@ const source = await readFile(new URL("../static/js/chat.js", import.meta.url), 
 // 表情選單與 @提及：頁面上在 chat.js 之前載入，測試也放進同一個 context。
 const composeSource = await readFile(new URL("../static/js/chat-compose.js", import.meta.url), "utf8");
 
+function eventTarget() {
+  return {
+    listeners: new Map(),
+    addEventListener(name, handler) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name).add(handler);
+    },
+    removeEventListener(name, handler) {
+      const handlers = this.listeners.get(name);
+      handlers?.delete(handler);
+      if (handlers?.size === 0) this.listeners.delete(name);
+    },
+    dispatch(name, ...args) {
+      // 真實 emitter 以 snapshot 派送；disconnect 內換 listeners 不會重複呼叫新一批。
+      let result;
+      for (const handler of [...(this.listeners.get(name) || [])]) result = handler(...args);
+      return result;
+    },
+  };
+}
+
 function element() {
   const node = {
+    ...eventTarget(),
     value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: {},
-    scrollHeight: 100, scrollTop: 0, clientHeight: 100, children: [], listeners: new Map(),
+    scrollHeight: 100, scrollTop: 0, clientHeight: 100, children: [],
     classes: new Set(), attributes: new Map(),
-    addEventListener(name, handler) { this.listeners.set(name, handler); },
     dispatch(name, extra = {}) {
-      return this.listeners.get(name)?.({ preventDefault() {}, ...extra });
+      extra.preventDefault ??= () => {};
+      return eventTarget().dispatch.call(this, name, extra);
     },
     append(...children) { this.children.push(...children); },
     // chat.js 以 DocumentFragment 整批替換；chat-compose.js 直接傳入多個節點。
@@ -38,7 +60,7 @@ function element() {
 const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "character-count", "chat-login-prompt",
   "emoji-toggle", "emoji-picker", "mention-menu"]);
 
-function withChat({ guest = false, host = false, username, channel } = {}) {
+function withChat({ guest = false, host = false, username, channel, historyBeforeConnect } = {}) {
   const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
     "character-count", "messages", "empty-chat", "chat-login-prompt", "emoji-toggle", "emoji-picker", "mention-menu",
     "chat-pinned"];
@@ -52,39 +74,77 @@ function withChat({ guest = false, host = false, username, channel } = {}) {
   elements.get("chat-form").requestSubmit = () => elements.get("chat-form").dispatch("submit");
   const conversation = element();
   const outgoing = [];
-  const documentEvents = new Map();
+  const documentEvents = eventTarget();
+  const windowEvents = eventTarget();
   const hostPanel = element();
   hostPanel.dataset.username = "Host";
   let ioCalls = 0;
-  const socket = {
-    connected: false, active: true, listeners: new Map(), disconnectCount: 0,
-    on(name, callback) { this.listeners.set(name, callback); return this; },
-    server(name, payload) { this.listeners.get(name)?.(payload); },
-    connect() { this.connected = true; this.server("connect"); },
-    disconnect() {
-      this.disconnectCount += 1;
-      this.connected = false;
-      this.active = false;
-      this.server("disconnect", "io client disconnect");
+  const sockets = [];
+  function createSocket(settings) {
+    const wire = eventTarget();
+    const socket = {
+      connected: false, active: false, listeners: wire.listeners, disconnectCount: 0, connectCount: 0,
+      auth: settings.auth, pendingAcks: new Set(),
+      io: { close() { throw new Error("聊天室不得關閉共用 Manager"); } },
+      on(name, callback) { wire.addEventListener(name, callback); return this; },
+      off(name, callback) { wire.removeEventListener(name, callback); return this; },
+      server(name, payload) { wire.dispatch(name, payload); },
+      connect() {
+        if (this.connected) return this;
+        this.active = this.connected = true;
+        this.id = `chat-${sockets.indexOf(this)}-${++this.connectCount}`;
+        if (historyBeforeConnect) this.server("chat:history", historyBeforeConnect);
+        this.server("connect");
+        return this;
+      },
+      clearAcks() {
+        for (const ack of [...this.pendingAcks]) ack(new Error("test-only disconnected"));
+      },
+      transportClose() {
+        this.connected = false;
+        this.id = undefined;
+        this.server("disconnect", "transport close");
+        this.clearAcks();
+      },
+      disconnect() {
+        this.disconnectCount += 1;
+        const connected = this.connected;
+        this.connected = this.active = false;
+        this.id = undefined;
+        if (connected) this.server("disconnect", "io client disconnect");
+        this.clearAcks();
+        return this;
+      },
+      timeout(milliseconds) {
+        assert.equal(milliseconds, 7000);
+        return { emit: (name, payload, callback) => {
+          const ack = (...args) => { this.pendingAcks.delete(ack); callback(...args); };
+          this.pendingAcks.add(ack);
+          outgoing.push({ name, payload, ack });
+        } };
+      },
+    };
+    sockets.push(socket);
+    return socket;
+  }
+  const document = {
+    body: { dataset: { channel } },
+    getElementById(id) {
+      if (id === "host-chat") return host ? hostPanel : null;
+      return guest && FORM_IDS.has(id) ? null : elements.get(id);
     },
-    timeout(milliseconds) {
-      assert.equal(milliseconds, 7000);
-      return { emit: (name, payload, ack) => outgoing.push({ name, payload, ack }) };
-    },
+    addEventListener: (...args) => documentEvents.addEventListener(...args),
+    removeEventListener: (...args) => documentEvents.removeEventListener(...args),
+    dispatchEvent: (event) => documentEvents.dispatch(event.type, event),
+    querySelector(selector) { assert.equal(selector, ".conversation"); return conversation; },
+    createElement: () => element(),
+    createDocumentFragment: () => Object.assign(element(), { isFragment: true }),
   };
   const context = vm.createContext({
-    document: {
-      body: { dataset: { channel } },
-      getElementById(id) {
-        if (id === "host-chat") return host ? hostPanel : null;
-        return guest && FORM_IDS.has(id) ? null : elements.get(id);
-      },
-      addEventListener: (name, handler) => documentEvents.set(name, handler),
-      dispatchEvent: (event) => documentEvents.get(event.type)?.(event),
-      querySelector(selector) { assert.equal(selector, ".conversation"); return conversation; },
-      createElement: () => element(),
-      createDocumentFragment: () => Object.assign(element(), { isFragment: true }),
-    },
+    document,
+    window: windowEvents,
+    RTCPeerConnection: class { constructor() { throw new Error("聊天室不得建立影音 peer"); } },
+    MediaStream: class { constructor() { throw new Error("聊天室不得建立媒體串流"); } },
     // 主播管理按鈕以 CustomEvent 通知 interactions.js；測試只需要 type 與 detail。
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     io(namespace, settings) {
@@ -92,12 +152,17 @@ function withChat({ guest = false, host = false, username, channel } = {}) {
       assert.equal(namespace, "/chat");
       assert.equal(settings.autoConnect, false);
       assert.deepEqual(settings.auth ? { ...settings.auth } : undefined, channel ? { channel } : undefined);
-      return socket;
+      return createSocket(settings);
     },
   });
   vm.runInContext(composeSource, context, { filename: "static/js/chat-compose.js" });
   vm.runInContext(source, context, { filename: "static/js/chat.js" });
-  return { elements, conversation, outgoing, socket, documentEvents, get ioCalls() { return ioCalls; } };
+  return { elements, conversation, outgoing, sockets, documentEvents, windowEvents, document,
+    get socket() { return sockets.at(-1); }, get ioCalls() { return ioCalls; },
+    runAgain: () => vm.runInContext(source, context, { filename: "static/js/chat.js" }),
+    hide: (persisted = true) => windowEvents.dispatch("pagehide", { persisted }),
+    show: (persisted = true) => windowEvents.dispatch("pageshow", { persisted }),
+  };
 }
 
 const message = (id, content = "測試訊息", nickname = "帳號甲") => ({
@@ -109,6 +174,181 @@ test("聊天室以模板頻道綁定連線，重連仍保持同一頻道", () =>
   context.socket.disconnect();
   context.socket.connect();
   assert.equal(context.ioCalls, 1);
+});
+
+const listenerCount = (target, name) => target.listeners.get(name)?.size || 0;
+
+test("歷史可先於 connect 抵達；重複初始化、pageshow 不重複加入或註冊", () => {
+  const page = withChat({ channel: "ch-room-a", historyBeforeConnect: { messages: [message(1, "buffered")] } });
+  assert.deepEqual(rowKeys(page.elements), ["1"]);
+  assert.equal(page.elements.get("connection-status").dataset.connected, "true");
+  page.runAgain();
+  page.show(false);
+  page.show(true);
+  assert.equal(page.ioCalls, 1);
+  assert.equal(page.socket.connectCount, 1);
+  for (const handlers of page.socket.listeners.values()) assert.equal(handlers.size, 1);
+  assert.equal(listenerCount(page.elements.get("chat-form"), "submit"), 1);
+  assert.equal(listenerCount(page.documentEvents, "pointerdown"), 1);
+  assert.equal(listenerCount(page.windowEvents, "pagehide"), 1);
+});
+
+test("離頁同步禁用發言、撤銷權限、清訊息與選單，僅斷開自己的 chat", () => {
+  const page = withChat({ host: true, username: "Host", channel: "ch-room-a" });
+  const { socket, elements } = page;
+  socket.server("chat:history", { messages: [message(1)], pinned: message(1) });
+  page.documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 0 } });
+  const oldAction = elements.get("messages").children[0].children.at(-1);
+  elements.get("emoji-toggle").dispatch("click");
+  const oldEmoji = elements.get("emoji-picker").children[0];
+  elements.get("content").value = "保留草稿";
+  elements.get("chat-form").dispatch("submit");
+  assert.equal(socket.pendingAcks.size, 1);
+  page.hide();
+  page.hide();
+  assert.equal(socket.disconnectCount, 1);
+  assert.equal(socket.connected, false);
+  assert.equal(socket.pendingAcks.size, 0);
+  assert.equal(socket.listeners.size, 0);
+  assert.equal(elements.get("send-button").disabled, true);
+  assert.equal(elements.get("emoji-toggle").disabled, true);
+  assert.equal(elements.get("connection-status").dataset.connected, "false");
+  assert.deepEqual(rowKeys(elements), []);
+  assert.equal(elements.get("chat-pinned").hidden, true);
+  assert.equal(elements.get("emoji-picker").hidden, true);
+  assert.equal(elements.get("emoji-picker").children.length, 0);
+  assert.equal(listenerCount(oldEmoji, "click"), 0);
+  assert.equal(listenerCount(oldAction, "click"), 0);
+  assert.equal(page.documentEvents.listeners.size, 0);
+  assert.equal(listenerCount(elements.get("content"), "input"), 0);
+  assert.equal(listenerCount(elements.get("chat-form"), "submit"), 0);
+  assert.equal(elements.get("content").value, "保留草稿");
+  // 只有 BFCache 還原所需的固定 listeners 留在目前文件。
+  assert.equal(listenerCount(page.windowEvents, "pageshow"), 1);
+});
+
+test("BFCache 反覆還原只建立一份當前 listeners，用原 canonical 頻道重新取紀錄", () => {
+  const page = withChat({ channel: "ch-room-a", host: true });
+  page.document.body.dataset.channel = "ch-forged-dom";
+  for (let round = 0; round < 3; round++) {
+    const old = page.socket;
+    old.server("chat:history", { messages: [message(round + 1)] });
+    old.server("chat:gift", giftLine(round + 1));
+    page.hide();
+    assert.deepEqual(rowKeys(page.elements), []);
+    page.show();
+    const current = page.socket;
+    assert.notEqual(current, old);
+    assert.deepEqual({ ...current.auth }, { channel: "ch-room-a" });
+    assert.equal(old.listeners.size, 0);
+    assert.equal(current.connectCount, 1);
+    assert.equal(page.elements.get("send-button").disabled, true, "等待本次連線的歷史");
+    current.server("chat:history", { messages: [message(90, "新的歷史")] });
+    assert.deepEqual(rowKeys(page.elements), ["90"]);
+    assert.equal(page.elements.get("messages").children[0].children.length, 2, "還原不保留舊管理權限");
+    for (const handlers of current.listeners.values()) assert.equal(handlers.size, 1);
+    assert.equal(listenerCount(page.elements.get("chat-form"), "submit"), 1);
+    assert.equal(listenerCount(page.elements.get("emoji-toggle"), "click"), 1);
+    assert.equal(listenerCount(page.documentEvents, "pointerdown"), 1);
+    assert.equal(listenerCount(page.documentEvents, "host:permissions"), 1);
+  }
+  assert.equal(page.ioCalls, 4);
+});
+
+test("A 到 B 再返回 A，舊 Socket、history 與 ACK 不會污染目前頻道或清新草稿", () => {
+  const a = withChat({ channel: "ch-room-a" });
+  const old = a.socket;
+  old.server("chat:history", { messages: [message(1, "A 舊紀錄")] });
+  a.elements.get("content").value = "A 送出中";
+  a.elements.get("chat-form").dispatch("submit");
+  const oldAck = a.outgoing[0].ack;
+  const oldHistory = [...old.listeners.get("chat:history")][0];
+  const oldDeleted = [...old.listeners.get("chat:deleted")][0];
+  a.hide();
+  const b = withChat({ channel: "ch-room-b" });
+  b.socket.server("chat:history", { messages: [message(2, "B 紀錄")] });
+  oldHistory({ messages: [message(99, "A 遲到歷史")] });
+  oldAck(null, { ok: true, message: message(99, "A 遲到確認") });
+  assert.deepEqual(rowKeys(a.elements), []);
+  assert.deepEqual(rowKeys(b.elements), ["2"]);
+  b.hide();
+  a.show();
+  a.socket.server("chat:history", { messages: [message(3, "A 最新紀錄")] });
+  a.elements.get("content").value = "返回後的新草稿";
+  a.elements.get("content").dispatch("input");
+  oldHistory({ messages: [message(99, "不能復活")] });
+  oldDeleted({ id: 3 });
+  oldAck(null, { ok: false, code: "AUTH_REQUIRED", error: "舊連線拒絕" });
+  old.server("chat:message", message(100));
+  assert.deepEqual(rowKeys(a.elements), ["3"]);
+  assert.equal(a.elements.get("messages").children[0].children[1].textContent, "A 最新紀錄");
+  assert.equal(a.elements.get("content").value, "返回後的新草稿");
+  assert.equal(a.elements.get("send-button").disabled, false);
+  assert.equal(a.elements.get("chat-login-prompt").hidden, true);
+  assert.equal(b.socket.connected, false);
+});
+
+test("普通 transport 重連使舊 ACK、history callback 失效，保留同房墓碑與最新發言", () => {
+  const page = withChat();
+  const { socket, elements, outgoing } = page;
+  socket.server("chat:history", { messages: [message(1, "私密原文")] });
+  socket.server("chat:deleted", { id: 1 });
+  elements.get("content").value = "第一則";
+  elements.get("chat-form").dispatch("submit");
+  const oldHistory = [...socket.listeners.get("chat:history")][0];
+  socket.transportClose();
+  assert.equal(elements.get("send-button").disabled, true);
+  socket.connect();
+  assert.equal(page.ioCalls, 1);
+  oldHistory({ messages: [message(99, "前一代的歷史")], pinned: message(99) });
+  socket.server("chat:history", { messages: [message(1, "舊快照原文")] });
+  elements.get("content").value = "第二則";
+  elements.get("chat-form").dispatch("submit");
+  assert.equal(outgoing.length, 2);
+  outgoing[0].ack(null, { ok: true, message: message(90, "第一則") });
+  assert.equal(elements.get("send-button").textContent, "正在送出…", "舊 ACK 不解除新送出狀態");
+  assert.deepEqual(rowKeys(elements), ["1"]);
+  assert.equal(elements.get("messages").children[0].children[1].textContent, "此留言已由主播移除");
+  outgoing[1].ack(null, { ok: true, message: message(2, "第二則") });
+  assert.deepEqual(rowKeys(elements), ["1", "2"]);
+  assert.equal(elements.get("content").value, "");
+  assert.equal(listenerCount(socket, "disconnect"), 1);
+});
+
+test("登入已撤銷後 BFCache 返回不重連，舊 ACK 不恢復發言或管理權限", () => {
+  const page = withChat({ host: true });
+  const { socket, elements, outgoing } = page;
+  socket.server("chat:history", { messages: [message(1)] });
+  elements.get("content").value = "未送完";
+  elements.get("chat-form").dispatch("submit");
+  socket.server("chat:auth_required", { error: "已登出" });
+  page.hide();
+  page.show();
+  page.show();
+  outgoing[0].ack(null, { ok: true, message: message(2) });
+  assert.equal(page.ioCalls, 1);
+  assert.equal(socket.connected, false);
+  assert.equal(elements.get("send-button").disabled, true);
+  assert.equal(elements.get("chat-login-prompt").hidden, false);
+  assert.equal(elements.get("content").value, "未送完");
+  assert.match(elements.get("connection-status").textContent, /登入已失效/);
+  assert.deepEqual(rowKeys(elements), []);
+});
+
+test("永久離頁移除還原 listeners，訪客 BFCache 返回仍只讀且不重複訊息", () => {
+  const permanent = withChat();
+  permanent.hide(false);
+  assert.equal(permanent.windowEvents.listeners.size, 0);
+  permanent.show();
+  assert.equal(permanent.ioCalls, 1);
+  const guest = withChat({ guest: true, channel: "ch-room-a" });
+  guest.socket.server("chat:history", { messages: [message(1)] });
+  guest.hide();
+  guest.show();
+  guest.socket.server("chat:history", { messages: [message(1), message(1)] });
+  assert.deepEqual(rowKeys(guest.elements), ["1"]);
+  assert.equal(guest.socket.listeners.has("chat:auth_required"), false);
+  assert.equal(guest.outgoing.length, 0);
 });
 
 test("訪客唯讀：連上聊天室並顯示紀錄、即時訊息與禮物行，但沒有任何送出動作", () => {
@@ -289,7 +529,8 @@ test("刪除事件先於歷史或 ACK 到達也不復活原文，重新連線仍
   const row = elements.get("messages").children[0];
   assert.equal(row.children[1].textContent, "此留言已由主播移除");
   assert.ok(row.classes.has("message-deleted"));
-  socket.server("disconnect");
+  socket.transportClose();
+  socket.connect();
   socket.server("chat:history", { messages: [message(1, "stale snapshot")] });
   assert.equal(elements.get("messages").children[0].children[1].textContent, "此留言已由主播移除");
 });
@@ -299,11 +540,11 @@ test("只有主播管理頁收到有效權限才顯示刪除按鈕，停播立�
   socket.server("chat:history", { messages: [message(1, "viewer"), message(2, "own", "Host")] });
   assert.equal(elements.get("messages").children[0].children.length, 2);
   // afterMessageId: 0 代表這場開播前沒有任何留言，所有觀眾留言都屬於本場。
-  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 0 } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 0 } });
   assert.equal(elements.get("messages").children[0].children[2].textContent, "刪除留言");
   // 自己的留言沒有刪除按鈕（可以置頂，見下方置頂的測試）。
   assert.ok(!elements.get("messages").children[1].children.some((node) => node.textContent === "刪除留言"));
-  documentEvents.get("host:permissions")({ detail: { allowed: false } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: false } });
   assert.equal(elements.get("messages").children[0].children.length, 2);
 });
 
@@ -311,7 +552,7 @@ test("/chat 單獨斷線再連上後，依原本的主播權限恢復刪除按�
   const { socket, elements, documentEvents } = withChat({ host: true });
   const rows = () => elements.get("messages").children;
   socket.server("chat:history", { messages: [message(1, "viewer")] });
-  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 0 } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 0 } });
   assert.equal(rows()[0].children[2].textContent, "刪除留言");
   // 只有 /chat 斷線；投票／管理連線（/webrtc）沒有斷，不會再送一次 host:permissions。
   socket.connected = false;
@@ -323,7 +564,7 @@ test("/chat 單獨斷線再連上後，依原本的主播權限恢復刪除按�
   assert.equal(rows()[0].children[2]?.textContent, "刪除留言");
   assert.equal(rows()[1].children[2]?.textContent, "刪除留言");
   // 權限撤銷（停播、管理連線中斷）仍立即移除按鈕，重新連上也不會恢復。
-  documentEvents.get("host:permissions")({ detail: { allowed: false } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: false } });
   assert.ok(rows().every((row) => row.children.length === 2));
   socket.connected = false;
   socket.server("disconnect", "transport close");
@@ -339,9 +580,9 @@ test("刪除按鈕只出現在本場留言（id 大於起點）；不知道起�
     messages: [message(1, "earlier stream"), message(2, "current stream"), message(3, "own", "Host")],
   });
   const rows = () => elements.get("messages").children;
-  documentEvents.get("host:permissions")({ detail: { allowed: true } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: true } });
   assert.ok(rows().every((row) => row.children.length === 2), "沒有起點時不顯示刪除按鈕");
-  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 1 } });
   assert.equal(rows()[0].children.length, 2, "上一場的留言沒有刪除按鈕");
   assert.equal(rows()[1].children[2].textContent, "刪除留言");
   assert.ok(!rows()[2].children.some((node) => node.textContent === "刪除留言"), "自己的留言沒有刪除按鈕");
@@ -428,7 +669,7 @@ const keyEvent = (key, extra = {}) => ({
   preventDefault() { this.defaultPrevented = true; }, ...extra,
 });
 // 直接把事件物件交給 listener，才看得到 preventDefault 的結果。
-const press = (target, event) => { target.listeners.get("keydown")(event); return event; };
+const press = (target, event) => { target.dispatch("keydown", event); return event; };
 // 模擬打字：改內容、游標移到最後，觸發 input。
 function typeInto(elements, value, caret = value.length) {
   const content = elements.get("content");
@@ -621,25 +862,25 @@ test("置頂訊息被刪除時不再顯示原文", () => {
 test("主播後台：本場留言（含自己的）有「置頂」，置頂中的那則與置頂區有「取消置頂」，權限撤銷就消失", () => {
   const { socket, elements, documentEvents } = withChat({ host: true });
   const dispatched = [];
-  documentEvents.set("host:pin-message", (event) => dispatched.push(["pin", event.detail.id]));
-  documentEvents.set("host:unpin-message", (event) => dispatched.push(["unpin", event.detail.id]));
+  documentEvents.addEventListener("host:pin-message", (event) => dispatched.push(["pin", event.detail.id]));
+  documentEvents.addEventListener("host:unpin-message", (event) => dispatched.push(["unpin", event.detail.id]));
   socket.server("chat:history", { messages: [message(1, "上一場"), message(2, "觀眾"), message(3, "own", "Host")] });
   const rows = () => elements.get("messages").children;
   const buttonOf = (row, text) => row.children.find((node) => node.textContent === text);
   assert.ok(rows().every((row) => !buttonOf(row, "置頂")), "沒有權限時沒有置頂按鈕");
-  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 1 } });
   assert.equal(buttonOf(rows()[0], "置頂"), undefined, "上一場的留言不能置頂");
   assert.equal(rows()[1].children[2].textContent, "刪除留言", "刪除按鈕維持原位");
   assert.equal(rows()[1].children[3].textContent, "置頂");
   assert.ok(buttonOf(rows()[2], "置頂"), "主播自己的留言也可以置頂");
-  buttonOf(rows()[2], "置頂").listeners.get("click")();
+  buttonOf(rows()[2], "置頂").dispatch("click");
   assert.deepEqual(dispatched, [["pin", 3]]);
   socket.server("chat:pinned", { message: message(3, "own", "Host") });
   assert.ok(buttonOf(rows()[2], "取消置頂"));
   assert.equal(buttonOf(rows()[2], "置頂"), undefined);
   const unpin = pinnedParts(elements)[2];
   assert.equal(unpin.textContent, "取消置頂");
-  unpin.listeners.get("click")();
+  unpin.dispatch("click");
   assert.deepEqual(dispatched.at(-1), ["unpin", 3]);
   // 聊天室斷線或權限撤銷：按鈕消失，置頂內容照常顯示。
   socket.connected = false;
@@ -647,11 +888,11 @@ test("主播後台：本場留言（含自己的）有「置頂」，置頂中�
   assert.equal(pinnedParts(elements).length, 2);
   socket.connected = true;
   socket.server("connect");
-  documentEvents.get("host:permissions")({ detail: { allowed: false } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: false } });
   assert.equal(pinnedParts(elements).length, 2);
   assert.ok(rows().every((row) => !buttonOf(row, "置頂") && !buttonOf(row, "取消置頂")));
   // 已移除的留言不能置頂。
-  documentEvents.get("host:permissions")({ detail: { allowed: true, afterMessageId: 1 } });
+  documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 1 } });
   socket.server("chat:deleted", { id: 2 });
   assert.equal(buttonOf(rows()[1], "置頂"), undefined);
 });

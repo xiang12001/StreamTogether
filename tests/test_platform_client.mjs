@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 
 const source = await readFile(new URL("../static/js/platform.js", import.meta.url), "utf8");
 
-function harness({ stored = null, dark = true, blocked = false, legacy = false, mainId = "watch-page" } = {}) {
+function harness({ stored = null, dark = true, blocked = false, legacy = false, mainId = "watch-page", images = [] } = {}) {
   const events = {}, systemEvents = {}, buttonEvents = {}, attributes = {}, writes = [];
   const root = { dataset: {} };
   const main = {
@@ -33,13 +33,23 @@ function harness({ stored = null, dark = true, blocked = false, legacy = false, 
     matchMedia: () => system,
     addEventListener: (name, handler) => { events[name] = handler; },
   };
+  const imageListeners = new Map();
   const document = {
     documentElement: root,
+    querySelectorAll: (selector) => selector === "img[data-channel-image]" ? images : [],
+    addEventListener(name, handler, capture) {
+      assert.equal(capture, true, "圖片事件不冒泡，必須使用 capture");
+      if (!imageListeners.has(name)) imageListeners.set(name, new Set());
+      imageListeners.get(name).add(handler);
+    },
+    dispatch(name, target) { for (const handler of [...(imageListeners.get(name) || [])]) handler({ target }); },
+    listenerCount(name) { return imageListeners.get(name)?.size || 0; },
     getElementById: (id) => id === "theme-toggle" ? button : id === "skip-navigation" ? skip : null,
     querySelector: () => main,
   };
-  runInNewContext(source, { window, document });
-  return { root, button, attributes, writes, events, buttonEvents, system, systemEvents, main };
+  const initialize = () => runInNewContext(source, { window, document });
+  initialize();
+  return { root, button, attributes, writes, events, buttonEvents, system, systemEvents, main, document, images, initialize };
 }
 
 test("主題依系統初始化，切換更新可存取名稱並保存合法值", () => {
@@ -102,4 +112,77 @@ test("舊 Safari 使用 addListener，略過導覽保留播放器 id 或建立�
   page.system.matches = true;
   page.systemEvents.change();
   assert.equal(page.root.dataset.theme, "dark");
+});
+
+function channelImage({ complete = false, naturalWidth = 0, marked = true } = {}) {
+  const placeholder = { attributes: { "aria-hidden": "true" },
+    setAttribute(name, value) { this.attributes[name] = value; } };
+  let sourceWrites = 0;
+  const image = { complete, naturalWidth, hidden: false, alt: "測試頻道的頭像", width: 80, height: 80,
+    matches: (selector) => marked && selector === "img[data-channel-image]",
+    parentElement: { querySelector: (selector) => selector === ".channel-image-fallback" ? placeholder : null },
+    get src() { return "/channels/ch-safe/media/avatar"; },
+    set src(_) { sourceWrites++; throw new Error("圖片備援不得更換來源或重試請求"); },
+  };
+  return { image, placeholder, get sourceWrites() { return sourceWrites; } };
+}
+
+test("正常 SSR 頭像保留 alt、尺寸及來源，文字備援不重複朗讀", () => {
+  const item = channelImage({ complete: true, naturalWidth: 80 });
+  harness({ images: [item.image] });
+  assert.equal(item.image.hidden, false);
+  assert.equal(item.placeholder.attributes["aria-hidden"], "true");
+  assert.equal(item.image.alt, "測試頻道的頭像");
+  assert.deepEqual([item.image.width, item.image.height], [80, 80]);
+  assert.equal(item.sourceWrites, 0);
+});
+
+test("圖片 404 與解碼失敗顯示預設 DOM，重複錯誤不產生備援請求循環", () => {
+  for (const reason of ["404", "decode"]) {
+    const item = channelImage();
+    const page = harness({ images: [item.image] });
+    page.document.dispatch("error", item.image);
+    page.document.dispatch("error", item.image);
+    assert.equal(item.image.hidden, true, reason);
+    assert.equal(item.placeholder.attributes["aria-hidden"], "false", reason);
+    page.document.dispatch("error", item.placeholder);
+    assert.equal(item.sourceWrites, 0);
+    assert.equal("src" in item.placeholder, false, "占位本身不依賴另一張圖片");
+  }
+});
+
+test("SSR 在 defer 程式執行前已載入失敗也會由 complete/naturalWidth 偵測", () => {
+  const item = channelImage({ complete: true, naturalWidth: 0 });
+  harness({ images: [item.image] });
+  assert.equal(item.image.hidden, true);
+  assert.equal(item.placeholder.attributes["aria-hidden"], "false");
+  assert.equal(item.sourceWrites, 0);
+});
+
+test("延後插入的圖片事件仍由同一組 capture listeners 處理", () => {
+  const page = harness();
+  const item = channelImage();
+  page.images.push(item.image);
+  page.document.dispatch("error", item.image);
+  assert.equal(item.image.hidden, true);
+  assert.equal(item.placeholder.attributes["aria-hidden"], "false");
+  item.image.naturalWidth = 80;
+  page.document.dispatch("load", item.image);
+  assert.equal(item.image.hidden, false);
+  assert.equal(item.placeholder.attributes["aria-hidden"], "true");
+});
+
+test("重複初始化不累加圖片 listeners，不干涉未標記的播放器預覽", () => {
+  const item = channelImage({ complete: true, naturalWidth: 0 });
+  const other = channelImage({ marked: false });
+  const page = harness({ images: [item.image] });
+  page.initialize();
+  page.initialize();
+  assert.equal(page.document.listenerCount("error"), 1);
+  assert.equal(page.document.listenerCount("load"), 1);
+  assert.equal(item.image.hidden, true);
+  page.document.dispatch("error", other.image);
+  assert.equal(other.image.hidden, false);
+  assert.equal(other.placeholder.attributes["aria-hidden"], "true");
+  assert.equal(item.sourceWrites, 0);
 });

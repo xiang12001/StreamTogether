@@ -19,7 +19,9 @@
     {% if socket_channel %}
     <a href="{{ url_for('watch', channel=socket_channel) }}"{% if request.endpoint == 'watch' %} aria-current="page"{% endif %}>觀看直播</a>
     {% if current_user %}
+    {% if channel_is_owner %}
     <a href="{{ url_for('broadcast', channel=socket_channel) }}"{% if request.endpoint == 'broadcast' %} aria-current="page"{% endif %}>主播後台</a>
+    {% endif %}
     <a href="{{ url_for('chat', channel=socket_channel) }}"{% if request.endpoint == 'chat' %} aria-current="page"{% endif %}>聊天室</a>
     {% endif %}
     {% endif %}

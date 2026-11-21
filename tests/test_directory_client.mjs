@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { channelPath, DirectoryController, renderChannelCard } from "../static/js/directory.js";
+import { channelPath, DirectoryController, initializeDirectory, renderChannelCard } from "../static/js/directory.js";
 
 const origin = "https://stream.test";
 const settingsSource = await readFile(new URL("../static/js/channel-settings.js", import.meta.url), "utf8");
@@ -35,14 +35,15 @@ function byClass(node, className) { return nodes(node).find((item) => item.class
 
 function directory(fetcher, search = "") {
   const ids = Object.fromEntries(["directory-status", "directory-grid", "directory-empty", "directory-pagination"].map((id) => [id, element()]));
-  const document = { createElement: element, getElementById: (id) => ids[id] };
+  const document = { visibilityState: "visible", createElement: element, getElementById: (id) => ids[id] };
   const timers = new Map(), canceled = [];
   let sequence = 0;
-  const controller = new DirectoryController({ document, location: { origin, search }, fetcher,
+  const options = { document, location: { origin, search }, fetcher,
     schedule(callback, delay) { const id = ++sequence; timers.set(id, { callback, delay }); return id; },
     cancel(id) { canceled.push(id); timers.delete(id); },
-  });
-  return { ids, document, controller, timers, canceled,
+  };
+  const controller = new DirectoryController(options);
+  return { ids, document, controller, timers, canceled, options,
     fire() { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.callback(); },
   };
 }
@@ -185,6 +186,185 @@ test("沒有頻道時顯示空狀態，格式錯誤的回應不覆蓋有效卡�
   page.controller.stop();
 });
 
+// 計數真實的註冊／移除行為，不能用單一 handler 欄位掩蓋重複監聽。
+function eventTarget(target = {}) {
+  const listeners = new Map();
+  return Object.assign(target, {
+    addEventListener(name, handler) {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(handler);
+    },
+    removeEventListener(name, handler) { listeners.get(name)?.delete(handler); },
+    dispatch(name, event = {}) { for (const handler of [...(listeners.get(name) || [])]) handler(event); },
+    listenerCount(name) { return listeners.get(name)?.size || 0; },
+  });
+}
+
+function directoryPage({ visibility = "visible", fetcher = async () => response({ items: [], total: 0, page: 1, pages: 1 }), search = "" } = {}) {
+  const page = directory(fetcher, search);
+  eventTarget(page.document);
+  page.document.visibilityState = visibility;
+  // 刻意不與 visibilityState 同步，確認正式程式使用標準的狀態值。
+  page.document.hidden = false;
+  const window = eventTarget({ location: page.options.location });
+  return { ...page, window,
+    initialize: () => initializeDirectory({ ...page.options, window }),
+    visibility(value) { page.document.visibilityState = value; page.document.dispatch("visibilitychange"); },
+  };
+}
+
+test("目錄初始 visible 只排一個輪詢，初始 hidden 不啟動任何請求", async () => {
+  let calls = 0;
+  const visible = directoryPage({ fetcher: async () => { calls++; return response({ items: [], total: 0, page: 1, pages: 1 }); } });
+  const first = visible.initialize();
+  assert.equal(visible.timers.size, 1);
+  assert.equal(calls, 0, "保留伺服器初始卡片，第一次由輪詢更新");
+  visible.fire();
+  await turn();
+  assert.equal(calls, 1);
+  assert.equal(visible.timers.size, 1);
+  first.dispose();
+  assert.equal(visible.timers.size, 0);
+
+  const hidden = directoryPage({ visibility: "hidden", fetcher: async () => { calls++; return response({ items: [], total: 0, page: 1, pages: 1 }); } });
+  const second = hidden.initialize();
+  assert.equal(hidden.timers.size, 0);
+  await second.controller.refresh();
+  assert.equal(calls, 1);
+  hidden.visibility("visible");
+  await turn();
+  assert.equal(calls, 2);
+  assert.equal(hidden.timers.size, 1);
+  second.dispose();
+});
+
+test("目錄反覆初始化、快速前背景切換不累積 timer、請求或 listeners", async () => {
+  const jobs = [], requests = [];
+  const page = directoryPage({ fetcher: (_url, options) => {
+    const job = deferred(); jobs.push(job); requests.push(options.signal); return job.promise;
+  } });
+  const instance = page.initialize();
+  assert.equal(page.initialize(), instance);
+  assert.equal(page.initialize(), instance);
+  assert.equal(page.document.listenerCount("visibilitychange"), 1);
+  assert.equal(page.window.listenerCount("pagehide"), 1);
+  assert.equal(page.window.listenerCount("pageshow"), 1);
+  assert.equal(page.timers.size, 1);
+  for (let index = 0; index < 10; index++) {
+    page.visibility("hidden");
+    assert.equal(page.timers.size, 0);
+    assert.equal(requests.filter((signal) => !signal.aborted).length, 0);
+    page.visibility("visible");
+    page.visibility("visible");
+    assert.equal(requests.length, index + 1);
+    assert.equal(requests.filter((signal) => !signal.aborted).length, 1);
+    assert.equal(page.timers.size, 0, "請求進行中不另排輪詢");
+  }
+  assert.equal(page.document.listenerCount("visibilitychange"), 1);
+  instance.dispose();
+  for (const job of jobs) job.resolve(response({ items: [], total: 0, page: 1, pages: 1 }));
+  await turn();
+  assert.equal(page.timers.size, 0);
+  assert.equal(requests.filter((signal) => !signal.aborted).length, 0);
+  assert.equal(page.document.listenerCount("visibilitychange"), 0);
+  assert.equal(page.window.listenerCount("pagehide"), 0);
+  assert.equal(page.window.listenerCount("pageshow"), 0);
+});
+
+test("目錄完整離頁會移除所有生命週期 listeners，遲到事件不重啟", async () => {
+  let calls = 0;
+  const page = directoryPage({ fetcher: async () => { calls++; return response({ items: [], total: 0, page: 1, pages: 1 }); } });
+  const instance = page.initialize();
+  page.window.dispatch("pagehide", { persisted: false });
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.document.listenerCount("visibilitychange"), 0);
+  assert.equal(page.window.listenerCount("pagehide"), 0);
+  assert.equal(page.window.listenerCount("pageshow"), 0);
+  page.visibility("visible");
+  page.window.dispatch("pageshow", { persisted: true });
+  await turn();
+  assert.equal(calls, 0);
+  assert.equal(page.timers.size, 0);
+  instance.dispose();
+});
+
+test("目錄 BFCache 僅保留單一恢復入口，隱藏還原不輪詢、可見還原只更新一次", async () => {
+  let calls = 0;
+  const page = directoryPage({ fetcher: async () => { calls++; return response({ items: [], total: 0, page: 1, pages: 1 }); } });
+  const instance = page.initialize();
+  for (const visibility of ["hidden", "visible", "visible"]) {
+    page.window.dispatch("pagehide", { persisted: true });
+    assert.equal(page.timers.size, 0);
+    assert.equal(page.document.listenerCount("visibilitychange"), 0);
+    assert.equal(page.window.listenerCount("pagehide"), 0);
+    assert.equal(page.window.listenerCount("pageshow"), 1);
+    page.document.visibilityState = visibility;
+    const before = calls;
+    page.window.dispatch("pageshow", { persisted: true });
+    page.window.dispatch("pageshow", { persisted: true });
+    await turn();
+    assert.equal(calls, before + (visibility === "visible" ? 1 : 0));
+    assert.equal(page.timers.size, visibility === "visible" ? 1 : 0);
+    assert.equal(page.document.listenerCount("visibilitychange"), 1);
+    assert.equal(page.window.listenerCount("pagehide"), 1);
+    assert.equal(page.window.listenerCount("pageshow"), 1);
+    assert.equal(page.initialize(), instance);
+  }
+  page.window.dispatch("pagehide", { persisted: false });
+  assert.equal(page.window.listenerCount("pageshow"), 0);
+});
+
+test("停止後重新啟動的舊 fetch 錯誤不覆蓋新狀態或干擾新請求", async () => {
+  const old = deferred(), current = deferred();
+  let count = 0;
+  const page = directory(() => (++count === 1 ? old.promise : current.promise));
+  page.controller.start();
+  const oldJob = page.controller.refresh();
+  page.controller.stop();
+  page.controller.start();
+  const newJob = page.controller.refresh();
+  const newRequest = page.controller.pending;
+  page.ids["directory-status"].textContent = "新請求處理中";
+  old.reject(new Error("遲到的舊網路錯誤"));
+  await oldJob;
+  assert.equal(page.controller.pending, newRequest);
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.ids["directory-status"].textContent, "新請求處理中");
+  current.resolve(response({ items: [sample({ slug: "ch-new" })], total: 1, page: 1, pages: 1 }));
+  await newJob;
+  assert.equal(page.ids["directory-grid"].children[0].href, "/channels/ch-new");
+  assert.equal(page.timers.size, 1);
+  page.controller.stop();
+});
+
+test("舊 response 的延遲 JSON 不覆寫新卡片、分頁或替換新 timer", async () => {
+  const json = deferred();
+  let count = 0;
+  const page = directory(async () => ++count === 1
+    ? { ok: true, json: () => json.promise }
+    : response({ items: [sample({ slug: "ch-new" })], total: 1, page: 2, pages: 3 }), "?q=中文&category=music&sort=name&view=all&page=2");
+  page.controller.start();
+  const oldJob = page.controller.refresh();
+  await turn();
+  page.controller.stop();
+  page.controller.start();
+  await page.controller.refresh();
+  const timerIds = [...page.timers.keys()];
+  const pagination = page.ids["directory-pagination"].children;
+  json.resolve({ items: [sample({ slug: "ch-old" })], total: 99, page: 1, pages: 9 });
+  await oldJob;
+  assert.equal(page.ids["directory-grid"].children[0].href, "/channels/ch-new");
+  assert.equal(page.ids["directory-status"].textContent, "共 1 個頻道 · 每頁最多 24 個");
+  assert.equal(page.ids["directory-pagination"].children, pagination);
+  assert.deepEqual([...page.timers.keys()], timerIds);
+  const previous = new URL(pagination[0].href, origin);
+  assert.equal(previous.searchParams.get("q"), "中文");
+  assert.equal(previous.searchParams.get("category"), "music");
+  assert.equal(previous.searchParams.get("sort"), "name");
+  assert.equal(previous.searchParams.get("view"), "all");
+  page.controller.stop();
+});
+
 function settings(fetcher) {
   const handlers = {}, windowEvents = {}, requests = [];
   const status = { textContent: "", dataset: {}, set innerHTML(_) { throw new Error("不得插入 HTML"); } };
@@ -262,4 +442,60 @@ test("離開控制台會中止尚未完成的儲存，Abort不顯示假錯誤", 
   await job;
   assert.equal(page.status.dataset.error, "false");
   assert.equal(page.button.disabled, false);
+});
+
+test("動態卡片頭像只接受同來源同頻道圖片，缺少或不合法來源維持文字備援", () => {
+  for (const avatar_url of [undefined, "https://evil.test/channels/ch-safe/media/avatar", "javascript:alert(1)",
+    "//evil.test/channels/ch-safe/media/avatar", "/channels/ch-other/media/avatar", "/channels/ch-safe/media/cover",
+    "/channels/ch-safe/media/avatar?other=1", "/channels/ch-safe/media/avatar#bad", "/channels/ch-safe%2Fother/media/avatar"]) {
+    const card = renderChannelCard({ createElement: element }, sample({ avatar_url }), origin);
+    assert.equal(nodes(card).some((node) => node.tag === "img"), false, String(avatar_url));
+    assert.equal(byClass(card, "channel-card-avatar").children[0].textContent, "ST");
+    assert.equal(byClass(card, "channel-name").textContent, "測試頻道 · 測試主播");
+  }
+});
+
+test("動態頭像與縮圖 404／解碼失敗只顯示 DOM 備援，不換網址或建立重試圖片", () => {
+  const card = renderChannelCard({ createElement: element }, sample({
+    avatar_url: origin + "/channels/ch-safe/media/avatar", thumbnail_url: "/api/live/thumbnail?channel=ch-safe&v=safe",
+  }), origin);
+  const images = nodes(card).filter((node) => node.tag === "img");
+  assert.equal(images.length, 2);
+  for (const image of images) {
+    const source = image.src;
+    assert.match(image.alt, /測試頻道/);
+    assert.equal(image.attributes["data-channel-image"], "");
+    image.naturalWidth = image.width;
+    image.events.load();
+    assert.equal(image.hidden, false);
+    image.events.error();
+    image.events.error();
+    assert.equal(image.hidden, true);
+    assert.equal(image.src, source);
+    image.naturalWidth = 0;
+    image.events.load();
+    assert.equal(image.hidden, true, "解碼沒有尺寸時不能蓋住備援");
+  }
+  assert.equal(nodes(card).filter((node) => node.tag === "img").length, 2);
+  assert.equal(byClass(card, "channel-card-initial").attributes["aria-hidden"], "false");
+  assert.equal(byClass(card, "channel-card-avatar").children[0].attributes["aria-hidden"], "false");
+});
+
+test("動態卡片在插入前已快取失敗的圖片會立即顯示占位", () => {
+  const document = { createElement: (tag) => Object.assign(element(tag), tag === "img" ? { complete: true, naturalWidth: 0 } : {}) };
+  const card = renderChannelCard(document, sample({ avatar_url: "/channels/ch-safe/media/avatar",
+    thumbnail_url: "/api/live/thumbnail?channel=ch-safe&v=safe" }), origin);
+  const images = nodes(card).filter((node) => node.tag === "img");
+  assert.equal(images.length, 2);
+  assert.ok(images.every((image) => image.hidden));
+  assert.equal(byClass(card, "channel-card-initial").textContent, "測");
+  assert.equal(byClass(card, "channel-card-avatar").children[0].textContent, "ST");
+});
+
+test("頭像備援不依賴頻道名稱第一個字元是否可見", () => {
+  for (const display_name of ["‍中文頻道", "️直播", "ㅤ頻道"]) {
+    const card = renderChannelCard({ createElement: element }, sample({ display_name }), origin);
+    assert.equal(byClass(card, "channel-card-avatar").children[0].textContent, "ST");
+    assert.equal(nodes(card).some((node) => node.tag === "img"), false);
+  }
 });

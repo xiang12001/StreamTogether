@@ -30,6 +30,44 @@ class ChannelIdentityTests(unittest.TestCase):
             with self.subTest(value=repr(value)), self.assertRaises(ValueError):
                 validate_display_name(value)
 
+    def test_visible_names_preserve_languages_joiners_and_emoji_sequences(self):
+        examples = [
+            "中文直播", "Stream Together", "ライブ配信", "بث مباشر",
+            "می\u200cروم", "क्\u200dष", "文字\u200d組合",
+            "😀", "🎮 🎥 🎵", "👍🏽", "👨\u200d👩\u200d👧\u200d👦",
+            "👩🏽\u200d💻", "🏳️\u200d🌈", "1️⃣",
+            "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+        ]
+        for name in examples:
+            with self.subTest(name=repr(name)):
+                self.assertEqual(validate_display_name(name), name)
+
+    def test_invisible_only_names_are_rejected(self):
+        examples = [
+            " ", "\u3000\u00a0", "\u200d", "\u200d" * 80, "\u200c",
+            "\u200b", "\u2060", "\ufeff", "\u034f", "\ufe0f",
+            "\U000e0100", "\U000e0067\U000e007f", "\u115f\u1160",
+            "\u3164", "\uffa0", "\u2800", "\u0301",
+            " \u200c\u200d\u034f\ufe0f \u3000",
+        ]
+        for name in examples:
+            with self.subTest(name=repr(name)), self.assertRaises(ValueError):
+                validate_display_name(name)
+
+    def test_mixed_zero_width_names_keep_joiners_but_reject_hidden_controls(self):
+        self.assertEqual(validate_display_name("  中文\u200d  Live  "), "中文\u200d Live")
+        self.assertEqual(validate_display_name("می\u200cروم"), "می\u200cروم")
+        for name in ("正常\u200b名稱", "Live\ufeff", "Live\u2060", "Live\u202e",
+                     "Live\ufff9", "Live\ufffa", "Live\ufffb"):
+            with self.subTest(name=repr(name)), self.assertRaises(ValueError):
+                validate_display_name(name)
+
+    def test_visible_check_preserves_nfc_and_original_codepoint_length_limit(self):
+        self.assertEqual(validate_display_name("e\u0301" * 80), "é" * 80)
+        self.assertEqual(validate_display_name("A" * 80), "A" * 80)
+        with self.assertRaises(ValueError):
+            validate_display_name("A" * 80 + "\u200d")
+
     def test_defaults_are_valid_opaque_and_unique(self):
         slugs = {new_channel_slug() for _ in range(100)}
         self.assertEqual(len(slugs), 100)

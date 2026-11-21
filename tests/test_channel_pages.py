@@ -2,13 +2,18 @@
 
 from contextlib import closing
 from io import BytesIO
+from html.parser import HTMLParser
+import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from app import create_app, socketio
+from auth import get_current_user
+from database import SQLiteStore
 import channel_migration
 import channel_page_migration
 import room_migration
@@ -23,6 +28,130 @@ PRIVATE_KEYS = {"id", "owner_user_id", "channel_id", "user_id", "token_hash", "l
 PUBLIC_KEYS = {"slug", "display_name", "description", "host_name", "stream_title", "stream_description",
                "category", "tags", "following", "follower_count", "avatar_url", "cover_url", "url", "live",
                "title", "viewers", "elapsed_ms", "thumbnail_url"}
+
+
+class ChannelPageReadinessTests(unittest.TestCase):
+    """啟動檢查只使用 TemporaryDirectory，不接觸既有 instance 或 MySQL。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.path = self.folder / "readiness.sqlite3"
+        self.store = SQLiteStore(self.path)
+        self.store.initialize(Path(__file__).resolve().parents[1] / "schema.sql")
+        host = self.store.create_user("ReadinessHost", "readinesshost", "dummy-test-only-hash")
+        self.store.create_login_session(host["id"], "h" * 64, 9999999999)
+        self.config = {"TESTING": True, "SECRET_KEY": "readiness-test-only-dummy-key",
+                       "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(self.path),
+                       "MULTIROOM_ENABLED": False, "DEFAULT_CHANNEL_SLUG": None,
+                       "WEBRTC_STUN_URLS": "", "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
+
+    def migrate(self, *, pages=False):
+        migrations = [channel_migration, room_migration]
+        if pages:
+            migrations.append(channel_page_migration)
+        for index, migration in enumerate(migrations):
+            migration.apply(self.path, plan=migration.check(self.path)["plan"],
+                            backup=self.folder / f"before-{index}.sqlite3")
+
+    def table_names(self, path=None):
+        with closing(sqlite3.connect(path or self.path)) as connection:
+            return {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
+
+    def assert_refused_before_store(self, **overrides):
+        path = Path(overrides.get("SQLITE_PATH", self.path))
+        before = path.read_bytes() if path.exists() else None
+        with patch("app.create_store") as factory:
+            with self.assertRaises(RuntimeError):
+                create_app({**self.config, "MULTIROOM_ENABLED": True, **overrides})
+            factory.assert_not_called()
+        self.assertEqual(path.read_bytes() if path.exists() else None, before)
+
+    def test_new_single_room_database_keeps_legacy_pages_without_migration(self):
+        fresh = self.folder / "fresh.sqlite3"
+        app = create_app({**self.config, "SQLITE_PATH": str(fresh), "CHANNEL_PAGES_ENABLED": True})
+        self.assertFalse(app.config["CHANNEL_PAGES_ENABLED"])
+        self.assertEqual(app.test_client().get("/").status_code, 200)
+        self.assertEqual(app.test_client().get("/api/channels").status_code, 404)
+        self.assertNotIn("channel_profiles", self.table_names(fresh))
+        self.assertNotIn("channels", self.table_names(fresh))
+
+    def test_rooms_ready_without_pages_keeps_pr18_and_cannot_force_flag(self):
+        self.migrate()
+        before = self.table_names()
+        app = create_app({**self.config, "MULTIROOM_ENABLED": True, "CHANNEL_PAGES_ENABLED": True})
+        self.assertFalse(app.config["CHANNEL_PAGES_ENABLED"])
+        slug = self.store.own_channel("h" * 64)["slug"]
+        client = app.test_client()
+        self.assertEqual(client.get("/").status_code, 400)
+        self.assertEqual(client.get("/watch?channel=" + slug).status_code, 200)
+        self.assertEqual(client.get("/api/channels").status_code, 404)
+        self.assertEqual(self.table_names(), before)
+        self.assertEqual(channel_page_migration.check(self.path)["status"], "migration_needed")
+
+    def test_ready_pages_enable_routes_and_bind_canonical_room(self):
+        self.migrate(pages=True)
+        app = create_app({**self.config, "MULTIROOM_ENABLED": True})
+        self.assertTrue(app.config["CHANNEL_PAGES_ENABLED"])
+        slug = self.store.own_channel("h" * 64)["slug"]
+        client = app.test_client()
+        self.assertEqual(client.get("/").status_code, 200)
+        self.assertEqual(client.get("/api/channels").status_code, 200)
+        # query 不能蓋過固定頻道網址所選的房間。
+        page = client.get("/channels/" + slug + "?channel=missing-channel")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(('data-channel="' + slug + '"').encode(), page.data)
+        self.assertEqual(client.get("/studio").status_code, 302)
+        self.assertEqual(client.get("/settings/channel").status_code, 302)
+        self.assertEqual(client.get("/broadcast?channel=" + slug).status_code, 302)
+
+    def test_pages_ready_but_multiroom_disabled_keeps_single_room(self):
+        self.migrate(pages=True)
+        app = create_app({**self.config, "CHANNEL_PAGES_ENABLED": True})
+        self.assertFalse(app.config["CHANNEL_PAGES_ENABLED"])
+        self.assertEqual(app.test_client().get("/").status_code, 200)
+        self.assertEqual(app.test_client().get("/api/channels").status_code, 404)
+
+    def test_missing_database_refuses_before_store_and_does_not_create_file(self):
+        self.assert_refused_before_store(SQLITE_PATH=str(self.folder / "missing.sqlite3"))
+
+    def test_unmigrated_rooms_refuse_before_store(self):
+        self.assert_refused_before_store()
+
+    def test_partial_pages_refuse_before_store_without_writing(self):
+        self.migrate()
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute(channel_page_migration.OBJECTS[0][1])
+            connection.commit()
+        self.assert_refused_before_store()
+
+    def test_missing_pages_index_refuses_before_store_without_writing(self):
+        self.migrate(pages=True)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("DROP INDEX idx_channel_follows_channel")
+            connection.commit()
+        self.assert_refused_before_store()
+
+    def test_tampered_version_or_digest_refuses_before_store_without_writing(self):
+        self.migrate(pages=True)
+        for statement in ("UPDATE page_schema_migrations SET version = 'pages_future'",
+                          "UPDATE page_schema_migrations SET version = 'pages_v1', schema_digest = 'tampered'"):
+            with self.subTest(statement=statement):
+                with closing(sqlite3.connect(self.path)) as connection:
+                    connection.execute(statement)
+                    connection.commit()
+                self.assert_refused_before_store()
+
+    def test_unknown_readiness_status_refuses_before_store(self):
+        self.migrate()
+        with patch("channel_page_migration.check", return_value={"status": "unknown"}):
+            self.assert_refused_before_store()
+
+    def test_multiroom_mysql_refuses_without_opening_connection(self):
+        with patch("database.pymysql.connect") as mysql:
+            self.assert_refused_before_store(DATABASE_BACKEND="mysql")
+            mysql.assert_not_called()
 
 
 class ChannelPagesTests(unittest.TestCase):
@@ -57,6 +186,17 @@ class ChannelPagesTests(unittest.TestCase):
     def token(self, client):
         with client.session_transaction() as state:
             return state["csrf_token"]
+
+    def login_hash(self, client):
+        with client.session_transaction() as state:
+            return hashlib.sha256(state["login_token"].encode("ascii")).hexdigest()
+
+    def post_media(self, path, *, data):
+        response = self.http[0].post(path, data=data)
+        # Werkzeug 大型 multipart 的 input stream 可能是暫存檔，需與 response 一起釋放。
+        self.addCleanup(response.close)
+        self.addCleanup(response.request.input_stream.close)
+        return response
 
     def profile_data(self, user=0, **changes):
         return {"slug": self.channels[user], "display_name": "測試頻道 " + str(user),
@@ -201,6 +341,53 @@ class ChannelPagesTests(unittest.TestCase):
             with self.subTest(slug=slug):
                 self.assertIn(self.guest.get("/channels/" + slug).status_code, (400, 404))
 
+    def test_channel_navigation_limits_current_studio_to_the_owner(self):
+        for client, username, room, owner in (
+            (self.guest, "guest", 0, False),
+            (self.http[2], "viewer", 0, False),
+            (self.http[0], "current owner", 0, True),
+            (self.http[1], "another owner", 0, False),
+            (self.http[1], "another owner at own channel", 1, True),
+        ):
+            with self.subTest(username=username, room=room):
+                response = client.get("/channels/" + self.channels[room])
+                self.assertEqual(response.status_code, 200)
+                html = response.get_data(as_text=True)
+                navigation = html.split('<nav class="account-nav"', 1)[1].split("</nav>", 1)[0]
+                studio = 'href="/broadcast?channel=' + self.channels[room] + '"'
+                self.assertEqual(studio in navigation, owner)
+                self.assertIn('href="/watch?channel=' + self.channels[room] + '"', navigation)
+                if client is self.guest:
+                    self.assertNotIn('href="/studio"', navigation)
+                    self.assertNotIn('href="/settings/channel"', navigation)
+                    self.assertIn("/login?", navigation)
+                    self.assertIn("/register?", navigation)
+                else:
+                    self.assertIn('href="/studio"', navigation)
+                    self.assertIn('href="/settings/channel"', navigation)
+                    self.assertIn('href="/chat?channel=' + self.channels[room] + '"', navigation)
+
+    def test_channel_navigation_keeps_own_settings_and_studio_destinations(self):
+        for user in (0, 1, 2):
+            with self.subTest(user=user):
+                response = self.http[user].get("/studio")
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers["Location"], "/broadcast?channel=" + self.channels[user])
+                self.assertEqual(self.http[user].get(response.headers["Location"]).status_code, 200)
+                self.assertEqual(self.http[user].get("/settings/channel").status_code, 200)
+
+    def test_hidden_studio_link_does_not_replace_backend_ownership_checks(self):
+        path = "/broadcast?channel=" + self.channels[0]
+        for user in (1, 2):
+            with self.subTest(user=user):
+                self.assertEqual(self.http[user].get(path).status_code, 403)
+                # 控制台沒有 POST 入口；更改 HTTP 方法不能取得權限。
+                self.assertEqual(self.http[user].post(path, data={"channel": self.channels[user]}).status_code, 405)
+        guest = self.guest.get(path)
+        self.assertEqual(guest.status_code, 302)
+        self.assertIn("/login?", guest.headers["Location"])
+        self.assertEqual(self.http[0].get(path).status_code, 200)
+
     def test_channel_and_studio_keep_existing_chat_poll_gift_and_media_controls(self):
         html = self.http[2].get("/channels/" + self.channels[0]).get_data(as_text=True)
         for element in ("remote-video", "chat-form", "poll-panel", "gift-bar", "gift-leaderboard"):
@@ -315,10 +502,185 @@ class ChannelPagesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login", response.headers["Location"])
 
+    def test_public_channel_reuses_one_template_login_snapshot(self):
+        for client in (self.guest, self.http[0]):
+            with self.subTest(logged_in=client is not self.guest):
+                with patch("channel_pages.get_current_user", wraps=get_current_user) as lookup:
+                    response = client.get("/channels/" + self.channels[0])
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(lookup.call_count, 1)
+                html = response.get_data(as_text=True)
+                self.assertEqual('href="/broadcast?channel=' + self.channels[0] + '"' in html,
+                                 client is not self.guest)
+
+    def test_session_revoked_between_template_reads_does_not_crash_or_authorize_writes(self):
+        store = self.app.extensions["db_store"]
+        resolve = store.resolve_login_session
+        revoked = []
+        original = store.channel_details(self.channels[0])
+
+        def revoke_after_snapshot(token_hash):
+            user = resolve(token_hash)
+            if user is not None and not revoked:
+                store.revoke_login_session(token_hash)
+                revoked.append(token_hash)
+            return user
+
+        with patch.object(store, "resolve_login_session", side_effect=revoke_after_snapshot):
+            response = self.http[0].get("/channels/" + self.channels[0])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(revoked, [self.login_hash(self.http[0])])
+        self.assertIn("PageHostA", response.get_data(as_text=True))
+        self.assertIsNone(resolve(revoked[0]))
+        for path in ("/studio", "/settings/channel", "/broadcast?channel=" + self.channels[0]):
+            denied = self.http[0].get(path)
+            self.assertEqual(denied.status_code, 302)
+            self.assertIn("/login", denied.headers["Location"])
+        denied = self.http[0].post("/settings/channel", data=self.profile_data(display_name="Must not save"))
+        self.assertEqual(denied.status_code, 302)
+        self.assertEqual(store.channel_details(self.channels[0]), original)
+
+    def test_expired_and_revoked_sessions_render_public_page_as_guest(self):
+        store = self.app.extensions["db_store"]
+        for user, reason in ((0, "expired"), (1, "revoked")):
+            with self.subTest(reason=reason):
+                token_hash = self.login_hash(self.http[user])
+                if reason == "expired":
+                    with closing(sqlite3.connect(self.path)) as connection:
+                        connection.execute("UPDATE auth_sessions SET expires_at = 0 WHERE token_hash = ?",
+                                           (token_hash,))
+                        connection.commit()
+                else:
+                    store.revoke_login_session(token_hash)
+                original = store.channel_details(self.channels[user])
+                response = self.http[user].get("/channels/" + self.channels[user])
+                self.assertEqual(response.status_code, 200)
+                navigation = response.get_data(as_text=True).split('<nav class="account-nav"', 1)[1].split("</nav>", 1)[0]
+                self.assertNotIn('href="/broadcast?', navigation)
+                self.assertNotIn('href="/settings/channel"', navigation)
+                self.assertIn("/login?", navigation)
+                denied = self.http[user].post("/settings/channel", data=self.profile_data(user, display_name="Denied"))
+                self.assertEqual(denied.status_code, 302)
+                self.assertEqual(store.channel_details(self.channels[user]), original)
+
+    def test_template_snapshot_does_not_cross_requests_in_one_app_context(self):
+        store = self.app.extensions["db_store"]
+        token_hash = self.login_hash(self.http[0])
+        path = "/channels/" + self.channels[0]
+        owner_link = 'href="/broadcast?channel=' + self.channels[0] + '"'
+        with self.app.app_context(), patch("channel_pages.get_current_user", wraps=get_current_user) as lookup:
+            guest = self.guest.get(path)
+            self.assertEqual(guest.status_code, 200)
+            self.assertNotIn(owner_link, guest.get_data(as_text=True))
+            owner = self.http[0].get(path)
+            self.assertEqual(owner.status_code, 200)
+            self.assertIn(owner_link, owner.get_data(as_text=True))
+            store.revoke_login_session(token_hash)
+            revoked = self.http[0].get(path)
+            self.assertEqual(revoked.status_code, 200)
+            self.assertNotIn(owner_link, revoked.get_data(as_text=True))
+            self.assertEqual(lookup.call_count, 3)
+
+    def test_broadcast_revoked_between_decorator_and_owner_check_redirects(self):
+        store = self.app.extensions["db_store"]
+        resolve = store.resolve_login_session
+        revoked = []
+
+        def revoke_after_first_lookup(token_hash):
+            user = resolve(token_hash)
+            if user is not None and not revoked:
+                store.revoke_login_session(token_hash)
+                revoked.append(token_hash)
+            return user
+
+        with patch.object(store, "resolve_login_session", side_effect=revoke_after_first_lookup):
+            response = self.http[0].get("/broadcast?channel=" + self.channels[0])
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login?", response.headers["Location"])
+        self.assertEqual(revoked, [self.login_hash(self.http[0])])
+        self.assertIsNone(resolve(revoked[0]))
+
+    def test_profile_write_rechecks_login_after_initial_route_authorization(self):
+        store = self.app.extensions["db_store"]
+        original = store.channel_details(self.channels[0])
+        token_hash = self.login_hash(self.http[0])
+
+        def revoke_before_form_check():
+            store.revoke_login_session(token_hash)
+            return get_current_user()
+
+        with patch("channel_pages.get_current_user", side_effect=revoke_before_form_check):
+            response = self.http[0].post("/settings/channel", data=self.profile_data(display_name="Denied"))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(store.channel_details(self.channels[0]), original)
+
+    def test_profile_write_rechecks_session_inside_database_transaction(self):
+        store = self.app.extensions["db_store"]
+        update = store.update_channel_details
+        token_hash = self.login_hash(self.http[0])
+        original = store.channel_details(self.channels[0])
+
+        def revoke_before_transaction(*args, **kwargs):
+            store.revoke_login_session(token_hash)
+            return update(*args, **kwargs)
+
+        with patch.object(store, "update_channel_details", side_effect=revoke_before_transaction):
+            response = self.http[0].post("/settings/channel", data=self.profile_data(display_name="Denied"))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(store.channel_details(self.channels[0]), original)
+
+    def test_media_fallbacks_render_on_directory_profile_and_settings_after_upload_and_remove(self):
+        class Markup(HTMLParser):
+            def __init__(self, html):
+                super().__init__()
+                self.images = []
+                self.fallbacks = []
+                self.feed(html)
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "img":
+                    self.images.append(attrs)
+                if "channel-image-fallback" in attrs.get("class", "").split():
+                    self.fallbacks.append(attrs)
+
+        slug = self.channels[0]
+        media = {kind: "/channels/" + slug + "/media/" + kind for kind in ("avatar", "cover")}
+        pages = [(self.guest, "/?view=all", ("avatar",)),
+                 (self.guest, "/channels/" + slug, ("avatar", "cover")),
+                 (self.http[0], "/settings/channel", ("avatar", "cover"))]
+
+        def verify(uploaded):
+            for client, url, kinds in pages:
+                with self.subTest(uploaded=uploaded, url=url):
+                    response = client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    markup = Markup(response.get_data(as_text=True))
+                    self.assertGreaterEqual(len(markup.fallbacks), len(kinds))
+                    for kind in kinds:
+                        matches = [attrs for attrs in markup.images if attrs.get("src") == media[kind]]
+                        self.assertEqual(len(matches), int(uploaded))
+                        for attrs in matches:
+                            self.assertIn("data-channel-image", attrs)
+                            self.assertTrue(attrs.get("alt", "").strip())
+                            self.assertNotIn("onerror", attrs)
+
+        verify(False)
+        for kind in media:
+            response = self.post_media("/settings/channel/media/" + kind, data={
+                "csrf_token": self.token(self.http[0]), "image": (BytesIO(jpeg()), "photo.jpg", "image/jpeg")})
+            self.assertEqual(response.status_code, 302)
+        verify(True)
+        for kind in media:
+            response = self.post_media("/settings/channel/media/" + kind,
+                                       data={"csrf_token": self.token(self.http[0]), "remove": "1"})
+            self.assertEqual(response.status_code, 302)
+        verify(False)
+
     def test_media_upload_scopes_asset_and_strips_metadata(self):
         for kind in ("avatar", "cover"):
             with self.subTest(kind=kind):
-                response = self.http[0].post("/settings/channel/media/" + kind, data={
+                response = self.post_media("/settings/channel/media/" + kind, data={
                     "csrf_token": self.token(self.http[0]), "image": (BytesIO(jpeg()), "photo.jpg", "image/jpeg")})
                 self.assertEqual(response.status_code, 302)
                 response = self.guest.get("/channels/" + self.channels[0] + "/media/" + kind)
@@ -328,7 +690,7 @@ class ChannelPagesTests(unittest.TestCase):
                 self.assertNotIn(b"GPSLatitude", response.data)
                 self.assertNotIn(b"Exif", response.data)
                 self.assertEqual(self.guest.get("/channels/" + self.channels[1] + "/media/" + kind).status_code, 404)
-                response = self.http[0].post("/settings/channel/media/" + kind,
+                response = self.post_media("/settings/channel/media/" + kind,
                                            data={"csrf_token": self.token(self.http[0]), "remove": "1"})
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(self.guest.get("/channels/" + self.channels[0] + "/media/" + kind).status_code, 404)
@@ -340,17 +702,17 @@ class ChannelPagesTests(unittest.TestCase):
                                     (jpeg(), "photo.svg", "image/svg+xml"),
                                     (b"x" * (2 * 1024 * 1024), "huge.jpg", "image/jpeg")):
             with self.subTest(name=name):
-                response = self.http[0].post(path, data={"csrf_token": self.token(self.http[0]),
+                response = self.post_media(path, data={"csrf_token": self.token(self.http[0]),
                                                        "image": (BytesIO(content), name, mime)})
                 self.assertIn(response.status_code, (400, 413))
-        response = self.http[0].post(path, data={"csrf_token": "forged", "image": (BytesIO(jpeg()), "photo.jpg")})
+        response = self.post_media(path, data={"csrf_token": "forged", "image": (BytesIO(jpeg()), "photo.jpg")})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.guest.get("/channels/" + self.channels[0] + "/media/avatar").status_code, 404)
-        self.assertEqual(self.http[0].post("/settings/channel/media/svg",
+        self.assertEqual(self.post_media("/settings/channel/media/svg",
                                          data={"csrf_token": self.token(self.http[0])}).status_code, 404)
 
     def test_media_upload_rejects_another_channel_slug_even_with_valid_owner_session(self):
-        response = self.http[0].post("/settings/channel/media/avatar", data={
+        response = self.post_media("/settings/channel/media/avatar", data={
             "csrf_token": self.token(self.http[0]), "slug": self.channels[1],
             "image": (BytesIO(jpeg()), "photo.jpg", "image/jpeg")})
         self.assertEqual(response.status_code, 403)

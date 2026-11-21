@@ -350,3 +350,27 @@ textarea { resize: vertical; }
   .live-card:hover { transform: none; }
   html { scroll-behavior: auto; }
 }
+
+/* 頭像／封面保留原尺寸；文字與漸層占位不依賴外部預設圖片。 */
+.channel-image-frame { position: relative; overflow: hidden; isolation: isolate; }
+.channel-image-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--accent-text);
+  font-weight: 800;
+  line-height: 1;
+}
+.channel-image-frame > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+[data-channel-image][hidden], .channel-image-frame > img[hidden], .channel-card-preview > img[hidden] { display: none; }
+.channel-cover > .channel-image-fallback { font-size: var(--fs-sm); font-weight: 600; }
+.channel-card-owner { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.channel-card-owner .channel-name { min-width: 0; }
+.channel-card-avatar { width: 2rem; height: 2rem; border-width: 1px; font-size: 1rem; }

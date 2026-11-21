@@ -28,6 +28,13 @@ def register_channel_pages(app, select_room):
         if not app.config.get("CHANNEL_PAGES_ENABLED"):
             abort(404)
 
+    def template_user():
+        # 只供本次 HTTP 頁面顯示使用；表單、Socket 與資料庫授權仍須即時驗證。
+        key = "streamtogether.channel_template_user"
+        if key not in request.environ:
+            request.environ[key] = get_current_user()
+        return request.environ[key]
+
     def slug_value(slug):
         try:
             return canonicalize_slug(slug)
@@ -148,9 +155,9 @@ def register_channel_pages(app, select_room):
         room = context.extensions["webrtc_room"]
         with room.lock:
             live = public_live_info(room)
-        return render_template("watch.html", channel_profile=public(row, live),
-                               channel_is_owner=get_current_user() is not None
-                               and get_current_user()["id"] == row["owner_user_id"],
+        user = template_user()
+        return render_template("watch.html", channel_profile=public(row, live), current_user=user,
+                               channel_is_owner=user is not None and user["id"] == row["owner_user_id"],
                                categories=CATEGORY_LABELS)
 
     @app.get("/studio")
@@ -249,11 +256,11 @@ def register_channel_pages(app, select_room):
         if app.config.get("CHANNEL_PAGES_ENABLED") and context is not None:
             row = store.channel_details(context.slug, session_token_hash())
             if row is not None:
-                user = get_current_user()
+                user = template_user()
                 room = context.extensions["webrtc_room"]
                 with room.lock:
                     live = public_live_info(room)
-                return {"channel_profile": public(row, live), "profile": row,
+                return {"channel_profile": public(row, live), "profile": row, "current_user": user,
                         "channel_is_owner": user is not None and user["id"] == row["owner_user_id"],
                         "categories": CATEGORY_LABELS}
         return {}

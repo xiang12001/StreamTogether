@@ -16,7 +16,10 @@
         <section class="profile-form card"><h2>頻道與直播資訊</h2>{% include '_channel_form.html' %}</section>
         <section class="profile-form card"><h2>頭像與封面</h2><p class="muted">JPEG，每張最多 256 KB、1280 × 720；會移除 EXIF 等中繼資料。建議頭像使用正方形、封面使用橫幅。</p>
           {% for kind, label in [('avatar', '頭像'), ('cover', '封面')] %}
-          {% if profile['has_' + kind] %}<img class="{{ 'channel-avatar' if kind == 'avatar' else 'channel-cover' }}" src="{{ url_for('channel_media', slug=profile.slug, kind=kind) }}" alt="目前{{ label }}">{% endif %}
+          <span class="{{ 'channel-avatar' if kind == 'avatar' else 'channel-cover' }} channel-image-frame">
+            <span class="channel-image-fallback" role="img" aria-label="{{ label }}預覽暫無圖片" aria-hidden="{{ 'true' if profile['has_' + kind] else 'false' }}">{{ 'ST' if kind == 'avatar' else '封面預覽' }}</span>
+            {% if profile['has_' + kind] %}<img data-channel-image src="{{ url_for('channel_media', slug=profile.slug, kind=kind) }}" alt="目前{{ label }}" width="{{ 80 if kind == 'avatar' else 1280 }}" height="{{ 80 if kind == 'avatar' else 320 }}">{% endif %}
+          </span>
           <form class="channel-form" method="post" enctype="multipart/form-data" action="{{ url_for('update_channel_media', kind=kind) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="slug" value="{{ profile.slug }}"><label>{{ label }}圖片<input type="file" name="image" accept="image/jpeg" required></label><button type="submit">上傳{{ label }}</button></form>
           {% if profile['has_' + kind] %}<form method="post" action="{{ url_for('update_channel_media', kind=kind) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="slug" value="{{ profile.slug }}"><input type="hidden" name="remove" value="1"><button class="secondary-button" type="submit">移除{{ label }}</button></form>{% endif %}
           {% endfor %}

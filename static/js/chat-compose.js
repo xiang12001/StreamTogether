@@ -97,6 +97,9 @@
       this.panel = panel;
       this.onPick = onPick;
       this.onClose = onClose;
+      this.document = documentRef;
+      this.destroyed = false;
+      this.buttonListeners = [];
       this.open = false;
       this.buttons = EMOJIS.map((item) => {
         const button = documentRef.createElement("button");
@@ -106,29 +109,34 @@
         button.title = item.label;
         button.setAttribute("aria-label", `插入表情：${item.label}`);
         button.dataset.emoji = item.emoji;
-        button.addEventListener("click", () => { if (!this.toggle.disabled) this.onPick?.(item.emoji); });
+        const pick = () => { if (!this.destroyed && !this.toggle.disabled) this.onPick?.(item.emoji); };
+        button.addEventListener("click", pick);
+        this.buttonListeners.push([button, pick]);
         return button;
       });
       panel.replaceChildren(...this.buttons);
       panel.hidden = true;
       toggle.setAttribute("aria-expanded", "false");
-      toggle.addEventListener("click", () => this.setOpen(!this.open, { focus: true }));
-      panel.addEventListener("keydown", (event) => this.handleKey(event));
+      this.onToggle = () => this.setOpen(!this.open, { focus: true });
+      this.onPanelKey = (event) => this.handleKey(event);
+      toggle.addEventListener("click", this.onToggle);
+      panel.addEventListener("keydown", this.onPanelKey);
       // 點選單與按鈕以外的地方就關閉；不攔截那次點擊。
-      documentRef.addEventListener?.("pointerdown", (event) => {
+      this.onPointerDown = (event) => {
         if (this.open && !contains(this.panel, event.target) && !contains(this.toggle, event.target)) this.setOpen(false);
-      });
+      };
+      documentRef.addEventListener?.("pointerdown", this.onPointerDown);
     }
 
     setOpen(open, { focus = false } = {}) {
-      this.open = !!open && !this.toggle.disabled;
+      this.open = !this.destroyed && !!open && !this.toggle.disabled;
       this.panel.hidden = !this.open;
       this.toggle.setAttribute("aria-expanded", String(this.open));
       if (this.open && focus) this.buttons[0]?.focus?.();
     }
 
     handleKey(event) {
-      if (!this.open || !event) return false;
+      if (this.destroyed || !this.open || !event) return false;
       if (event.key === "Escape") {
         event.preventDefault?.();
         // 不讓劇場模式也收到這次 Esc（theater.js 會略過 defaultPrevented 的按鍵）。
@@ -144,6 +152,22 @@
       event.preventDefault?.();
       this.buttons[next].focus?.();
       return true;
+    }
+
+    // chat.js 離頁時清理選單自己建立的 listeners；BFCache 還原後建立新的選單。
+    destroy() {
+      if (this.destroyed) return;
+      this.setOpen(false);
+      this.destroyed = true;
+      this.toggle.removeEventListener("click", this.onToggle);
+      this.panel.removeEventListener("keydown", this.onPanelKey);
+      this.document.removeEventListener?.("pointerdown", this.onPointerDown);
+      for (const [button, handler] of this.buttonListeners) button.removeEventListener("click", handler);
+      this.buttonListeners = [];
+      this.buttons = [];
+      this.panel.replaceChildren();
+      this.onPick = null;
+      this.onClose = null;
     }
   }
 
