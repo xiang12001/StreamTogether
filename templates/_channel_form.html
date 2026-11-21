@@ -1,0 +1,14 @@
+<form class="channel-form" data-channel-details method="post" action="{{ url_for('channel_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="slug" value="{{ profile.slug }}">
+  {% if request.endpoint == 'broadcast' %}<input type="hidden" name="return_to" value="studio">{% endif %}
+  <label>頻道名稱<input name="display_name" required maxlength="80" value="{{ profile.display_name }}"></label>
+  <label>頻道簡介<textarea name="description" maxlength="2000" rows="4">{{ profile.description }}</textarea></label>
+  <label>下次開播的預設標題<input name="stream_title" maxlength="40" value="{{ profile.stream_title }}"></label>
+  <label>直播描述<textarea name="stream_description" maxlength="2000" rows="3">{{ profile.stream_description }}</textarea></label>
+  <label>直播分類<select name="category">{% for key, label in categories.items() %}<option value="{{ key }}"{% if profile.category == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>標籤<input name="tags" maxlength="104" value="{{ profile.tags | join(', ') }}" aria-describedby="tag-help"></label>
+  <p id="tag-help" class="muted">逗號分隔，最多 5 個，每個 20 字。分享網址固定，不隨頻道名稱改變。</p>
+  <button type="submit">儲存頻道資料</button>
+  <p class="form-status channel-save-status" role="status"></p>
+</form>

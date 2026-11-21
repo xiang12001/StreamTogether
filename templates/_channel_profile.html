@@ -1,0 +1,19 @@
+{% if channel_profile %}
+<section class="channel-header card" aria-labelledby="channel-name">
+  {% if channel_profile.cover_url %}<img class="channel-cover" src="{{ channel_profile.cover_url }}" alt="頻道封面">{% endif %}
+  <div class="channel-header-content">
+    {% if channel_profile.avatar_url %}<img class="channel-avatar" src="{{ channel_profile.avatar_url }}" alt="{{ channel_profile.display_name }} 的頭像">{% endif %}
+    <div><h2 id="channel-name">{{ channel_profile.display_name }}</h2><p class="muted">{{ channel_profile.host_name }} · {{ categories.get(channel_profile.category, '其他') }} · {{ channel_profile.follower_count }} 人追蹤</p></div>
+    <div class="channel-header-actions">
+      {% if channel_is_owner %}<a class="button secondary" href="{{ url_for('channel_settings') }}">編輯頻道</a><a class="button" href="{{ url_for('my_studio') }}">我的控制台</a>
+      {% elif current_user %}<form method="post" action="{{ url_for('channel_follow', slug=channel_profile.slug) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="{{ 'unfollow' if channel_profile.following else 'follow' }}"><button type="submit">{{ '取消追蹤' if channel_profile.following else '追蹤頻道' }}</button></form>
+      {% else %}<a class="button" href="{{ url_for('auth.login', next=url_for('channel_page', slug=channel_profile.slug)) }}">登入以追蹤</a>{% endif %}
+      <a class="button secondary" href="{{ url_for('channel_page', slug=channel_profile.slug) }}">頻道固定網址</a>
+    </div>
+  </div>
+  {% if channel_profile.tags %}<p class="channel-tags">{% for tag in channel_profile.tags %}<span>#{{ tag }}</span>{% endfor %}</p>{% endif %}
+  {% if channel_profile.description %}<p class="channel-bio">{{ channel_profile.description }}</p>{% endif %}
+  {% if channel_profile.stream_description %}<p class="channel-bio">{{ channel_profile.stream_description }}</p>{% endif %}
+  <label class="share-field">分享頻道<input aria-label="頻道分享網址" readonly value="{{ url_for('channel_page', slug=channel_profile.slug, _external=True) }}"></label>
+</section>
+{% endif %}

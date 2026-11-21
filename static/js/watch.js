@@ -29,6 +29,7 @@ let serverOffset = 0;
 // 主播分享螢幕時顯示的標籤；依伺服器的 stream:state 切換，不影響影音連線。
 const screenBadge = document.getElementById("screen-badge");
 const status = document.getElementById("watch-status");
+const offlineBanner = document.getElementById("channel-offline");
 const error = document.getElementById("watch-error");
 const mediaState = document.getElementById("media-state");
 const play = document.getElementById("play-media");
@@ -699,6 +700,7 @@ function signal(event, value, payload) {
 }
 
 socket.on("stream:state", (state) => {
+  if (offlineBanner) offlineBanner.hidden = state.live === true;
   const changed = state.stream_id !== roomState.stream_id;
   roomState = state;
   if (!state.live || changed) {

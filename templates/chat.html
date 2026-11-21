@@ -11,6 +11,7 @@
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
+    {% include '_platform_head.html' %}
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}

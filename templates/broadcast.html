@@ -14,6 +14,8 @@
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
+    {% include '_platform_head.html' %}
+    <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
@@ -25,7 +27,7 @@
           <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
         </div>
         {# 另開分頁：離開這一頁會結束直播。 #}
-        <a class="button secondary" href="{{ url_for('watch') }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
+        <a class="button secondary" href="{{ url_for('channel_page', slug=socket_channel) if config.get('CHANNEL_PAGES_ENABLED') else url_for('watch', channel=socket_channel or none) }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
       </header>
 
       <div class="studio-layout">
@@ -71,7 +73,7 @@
                 <label for="stream-title">直播標題</label>
                 <span class="muted">選填；直播中修改後按「更新標題」，觀眾立即看到</span>
               </div>
-              <input id="stream-title" name="stream-title" type="text" autocomplete="off" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count stream-title-status">
+              <input id="stream-title" name="stream-title" type="text" autocomplete="off" value="{{ profile.stream_title if profile else '' }}" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count stream-title-status">
               <output id="stream-title-count" class="title-count" for="stream-title">0 / 40 字</output>
               <button id="update-title" class="secondary-button update-title" type="button" disabled>更新標題</button>
               <p id="stream-title-status" class="stats-note title-status" aria-live="polite"></p>
@@ -177,6 +179,7 @@
         </div>
 
         <aside class="studio-side" aria-label="直播概況">
+          {% if profile %}<section class="profile-form card" aria-labelledby="channel-settings-heading"><h2 id="channel-settings-heading">我的頻道資訊</h2><p class="muted">分類、標籤與介紹會顯示在目錄及頻道頁。儲存資料不會中斷直播；直播中的標題請使用預覽下方的「更新標題」。</p><a class="button secondary" href="{{ url_for('channel_settings') }}" target="_blank" rel="noopener">另開頻道與圖片設定</a><details><summary>編輯頻道與開播資訊</summary>{% include '_channel_form.html' %}</details></section>{% endif %}
           {% include '_poll_panel.html' %}
           <section id="host-chat" class="host-chat card" data-username="{{ current_user.username }}" aria-labelledby="host-chat-heading">
             <h2 id="host-chat-heading" class="card-title">聊天室管理</h2>
@@ -198,6 +201,7 @@
           </div>
           <section class="card" aria-labelledby="status-heading">
             <h2 id="status-heading" class="card-title">直播狀態</h2>
+            <p>已直播 <strong id="studio-uptime">—</strong></p>
             <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
           </section>
           <section class="gift-board card" aria-labelledby="gift-board-heading">

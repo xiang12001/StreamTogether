@@ -1,0 +1,12 @@
+<a class="channel-card card" href="{{ item.url }}">
+  <div class="channel-card-preview">
+    {% if item.thumbnail_url %}<img src="{{ item.thumbnail_url }}" alt="" loading="lazy">{% else %}<span aria-hidden="true">{{ item.display_name[:1] }}</span>{% endif %}
+    <span class="badge{% if item.live %} badge-live is-live{% endif %}">{% if item.live %}LIVE{% else %}離線{% endif %}</span>
+  </div>
+  <div class="channel-card-body">
+    <h2 class="channel-card-title">{{ item.title or item.display_name }}</h2>
+    <p class="channel-name">{{ item.display_name }} · {{ item.host_name }}</p>
+    <p class="muted">{{ categories.get(item.category, '其他') }} · {{ item.viewers }} 人觀看{% if item.following %} · 已追蹤{% endif %}</p>
+    {% if item.tags %}<p class="channel-tags">{% for tag in item.tags %}<span>#{{ tag }}</span>{% endfor %}</p>{% endif %}
+  </div>
+</a>

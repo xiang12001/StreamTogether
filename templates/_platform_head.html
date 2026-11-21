@@ -1,0 +1,3 @@
+{# 放在頁面其他樣式之後；共用設計與主題不載入外部資源。 #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/platform.css') }}">
+<script src="{{ url_for('static', filename='js/platform.js') }}" defer></script>

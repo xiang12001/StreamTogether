@@ -14,16 +14,19 @@
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
+    {% include '_platform_head.html' %}
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
     {# 桌面：影片、直播資訊列與下方資訊在左，聊天室在右；手機：影片 → 直播資訊列 → 聊天室 → 其他資訊上下排列。
        劇場模式由 theater.js 在這裡加上 theater-mode：隱藏頂部導覽、影片放大、聊天室貼在旁邊（手機改成影片在上、聊天室在下）。 #}
     <main id="watch-page" class="live-page watch-page">
+      {% include '_channel_profile.html' %}
       <div class="watch-layout">
         <section class="watch-player" aria-labelledby="watch-heading">
           <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
           <div class="video-stage">
+            {% if channel_profile %}<div id="channel-offline" class="offline-banner" role="status"{% if channel_profile.live %} hidden{% endif %}><strong>主播目前未開播</strong><span>可以先聊天或探索其他頻道；開播後會自動連線。</span><a href="{{ url_for('index') }}">探索直播</a></div>{% endif %}
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
             {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。
                禮物特效只是這一頁的 DOM 圖層，不在影片串流裡；一次播一則，由 gifts.js 的 GiftAlerts 排隊。 #}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>頻道設定 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    {% include '_platform_head.html' %}
+    <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
+  </head>
+  <body>{% include '_account_nav.html' %}
+    <main id="main-content" class="directory-page">
+      <header class="directory-heading"><div><p class="eyebrow">我的頻道</p><h1>讓觀眾認識你</h1></div><a class="button secondary" href="{{ url_for('channel_page', slug=profile.slug) }}">查看頻道</a></header>
+      {% if error %}<p class="media-error" role="alert">{{ error }}</p>{% endif %}
+      {% if saved %}<p class="form-status" role="status">頻道設定已儲存。</p>{% endif %}
+      <div class="profile-layout">
+        <section class="profile-form card"><h2>頻道與直播資訊</h2>{% include '_channel_form.html' %}</section>
+        <section class="profile-form card"><h2>頭像與封面</h2><p class="muted">JPEG，每張最多 256 KB、1280 × 720；會移除 EXIF 等中繼資料。建議頭像使用正方形、封面使用橫幅。</p>
+          {% for kind, label in [('avatar', '頭像'), ('cover', '封面')] %}
+          {% if profile['has_' + kind] %}<img class="{{ 'channel-avatar' if kind == 'avatar' else 'channel-cover' }}" src="{{ url_for('channel_media', slug=profile.slug, kind=kind) }}" alt="目前{{ label }}">{% endif %}
+          <form class="channel-form" method="post" enctype="multipart/form-data" action="{{ url_for('update_channel_media', kind=kind) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="slug" value="{{ profile.slug }}"><label>{{ label }}圖片<input type="file" name="image" accept="image/jpeg" required></label><button type="submit">上傳{{ label }}</button></form>
+          {% if profile['has_' + kind] %}<form method="post" action="{{ url_for('update_channel_media', kind=kind) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="slug" value="{{ profile.slug }}"><input type="hidden" name="remove" value="1"><button class="secondary-button" type="submit">移除{{ label }}</button></form>{% endif %}
+          {% endfor %}
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

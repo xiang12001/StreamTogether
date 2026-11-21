@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>探索直播 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    {% include '_platform_head.html' %}
+    <script type="module" src="{{ url_for('static', filename='js/directory.js') }}"></script>
+  </head>
+  <body>
+    {% include '_account_nav.html' %}
+    <main id="main-content" class="directory-page">
+      <header class="directory-heading">
+        <div><p class="eyebrow">即時分享，一起參與</p><h1>找到你的直播時刻</h1>
+        <p class="muted">探索正在發生的故事，或回到你追蹤的頻道。</p></div>
+        <a class="button" href="{{ url_for('my_studio') }}">開始我的直播</a>
+      </header>
+      <form class="directory-toolbar card" method="get" role="search" aria-label="搜尋與篩選頻道">
+        <label>搜尋<input type="search" name="q" maxlength="80" value="{{ filters.q }}" placeholder="頻道、主播、標題或標籤"></label>
+        <label>分類<select name="category"><option value="">所有分類</option>{% for key, label in categories.items() %}<option value="{{ key }}"{% if filters.category == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <label>顯示<select name="view"><option value="live"{% if filters.view == 'live' %} selected{% endif %}>正在直播</option><option value="all"{% if filters.view == 'all' %} selected{% endif %}>所有頻道</option><option value="following"{% if filters.view == 'following' %} selected{% endif %}>我的追蹤</option></select></label>
+        <label>排序<select name="sort"><option value="recent"{% if filters.sort == 'recent' %} selected{% endif %}>最新直播</option><option value="viewers"{% if filters.sort == 'viewers' %} selected{% endif %}>最多觀眾</option><option value="name"{% if filters.sort == 'name' %} selected{% endif %}>頻道名稱</option></select></label>
+        <button type="submit">套用篩選</button>
+      </form>
+      <p id="directory-status" class="muted" role="status">共 {{ total }} 個頻道 · 每頁最多 24 個</p>
+      <div id="directory-grid" class="directory-grid">
+        {% for item in items %}{% include '_channel_card.html' %}{% endfor %}
+      </div>
+      <section id="directory-empty" class="empty-state card"{% if items %} hidden{% endif %}>
+        <h2>{% if filters.view == 'following' %}還沒有符合的追蹤頻道{% else %}目前沒有符合的直播{% endif %}</h2>
+        <p>試試其他分類或搜尋條件，也可以探索離線頻道，先追蹤喜歡的主播。</p>
+        {% if filters.view == 'following' and not current_user %}<p><a href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}">登入後查看我的追蹤</a></p>{% endif %}
+        <a class="button secondary" href="{{ url_for('index', view='all') }}">探索所有頻道</a>
+      </section>
+      <nav id="directory-pagination" class="home-actions" aria-label="頻道列表分頁">
+        {% if page > 1 %}<a class="button secondary" href="{{ url_for('index', page=page-1, **filters) }}">上一頁</a>{% endif %}
+        <span>第 {{ page }} / {{ pages }} 頁</span>
+        {% if page < pages %}<a class="button secondary" href="{{ url_for('index', page=page+1, **filters) }}">下一頁</a>{% endif %}
+      </nav>
+    </main>
+  </body>
+</html>

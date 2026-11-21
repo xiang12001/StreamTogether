@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/home.js') }}"></script>
+    {% include '_platform_head.html' %}
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}

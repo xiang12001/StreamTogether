@@ -14,6 +14,7 @@ import {
 } from "./studio-effects.js";
 import { LatencySchedule, drawMarker, syncClock } from "./latency-test.js";
 import { AUTO_QUALITY, isQuality, normalizeQuality, qualityLimits } from "./viewer-quality.js";
+import { UptimeClock, elapsedSince } from "./live-info.js";
 import {
   AUTO_MODE, FIXED_MODE, UPLOAD_MODE, ThumbnailController, encodeImageFile, encodeThumbnail,
 } from "./thumbnail.js";
@@ -25,6 +26,7 @@ const stop = document.getElementById("stop-broadcast");
 const camera = document.getElementById("toggle-camera");
 const mic = document.getElementById("toggle-mic");
 const status = document.getElementById("broadcast-status");
+const studioUptime = new UptimeClock(document.getElementById("studio-uptime"));
 const error = document.getElementById("broadcast-error");
 const viewerCount = document.getElementById("broadcast-viewers");
 // 伺服器推送的觀看人數（含等待開播的觀眾），與本頁的影音連線數分開顯示。
@@ -1079,6 +1081,7 @@ musicMonitor.addEventListener("change", () => {
 });
 
 function releaseMedia() {
+  studioUptime.stop();
   for (const viewerId of [...peers.keys()]) closePeer(viewerId, { rebalance: false });
   waitingViewers.clear();
   // 延遲測試跟著直播結束（伺服器停播時也會清除）；沒有測試時清掉上一場的說明。
@@ -1352,6 +1355,8 @@ mic.addEventListener("click", () => toggleTracks("audio"));
 
 socket.on("stream:state", (state) => {
   roomState = state;
+  if (state.live) studioUptime.start(elapsedSince(state.started_at));
+  else studioUptime.stop();
   if (streamId && (!state.live || state.broadcaster_id !== socket.id)) {
     ++generation;
     releaseMedia();
