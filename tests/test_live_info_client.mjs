@@ -5,7 +5,15 @@ import test from "node:test";
 import {
   UptimeClock, elapsedSince, formatElapsed, formatViewers, hostInitial, hostNameOf,
 } from "../static/js/live-info.js";
-import { LiveCard, LiveCardUpdater, REFRESH_MS, normalizeLiveInfo, thumbnailUrl } from "../static/js/home.js";
+import { LiveCard, LiveCardUpdater, REFRESH_MS, channelUrl, normalizeLiveInfo, thumbnailUrl } from "../static/js/home.js";
+
+test("頻道資訊與縮圖網址保留同一個頻道，舊單房間網址相容", () => {
+  assert.equal(channelUrl("/api/live", "ch-room-a"), "/api/live?channel=ch-room-a");
+  assert.equal(channelUrl("/api/live"), "/api/live");
+  assert.equal(thumbnailUrl({ live: true, thumbnail: "version123" }, "ch-room-b"),
+    "/api/live/thumbnail?v=version123&channel=ch-room-b");
+  assert.throws(() => channelUrl("/api/live", "bad&channel=other"));
+});
 
 // 與 tests/test_live_info.py 的 ELAPSED_SAMPLES 相同：前後端格式必須一致。
 const ELAPSED_SAMPLES = [

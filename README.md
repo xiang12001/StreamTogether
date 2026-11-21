@@ -1,11 +1,17 @@
 # StreamTogether
 
-## 下一階段：多直播間資料基礎（本機開發）
+## PR18：多直播間事件隔離（本機開發）
+
+`feature/multiroom-isolation` 以尚未合併的 PR17 為基礎，新增每頻道 Socket.IO／WebRTC／聊天／互動狀態隔離及 rooms_v1 安全遷移。
+預設維持單房間，只有明確遷移的隔離 SQLite 才可設 `MULTIROOM_ENABLED=1`；不連 Azure／正式 MySQL，不自動升級既有庫。
+Windows 使用方法、測試、堆疊合併順序與 PR19 頁面計畫見 [ROOM-ISOLATION.md](ROOM-ISOLATION.md)。
+
+## PR17：多直播間資料基礎（本機開發）
 
 2026/11/21 從最新 `origin/main`（`02c0df6`）建立 `feature/channel-schema-migration`。
 第一批新增頻道識別／資料層及 SQLite 的 check、記憶體預演、計畫核對、先備份再交易套用。
-網站啟動不會自動升級頻道；既有帳號／聊天／點數原欄位保留。**網站目前仍為單房間**，
-多主播、頻道頁與 Socket.IO 房間隔離尚未開放。既有本機庫未套用，Azure／正式 MySQL 未操作。
+網站啟動不會自動升級頻道；既有帳號／聊天／點數原欄位保留。PR17 本身維持單房間；
+多主播與事件隔離由上方 PR18 接續，完整頻道頁由 PR19 規劃。既有本機庫未套用，Azure／正式 MySQL 未操作。
 功能盤點、資料歸屬、Windows 指令及 PR2～PR4 驗收設計見 [MULTIROOM.md](MULTIROOM.md)。
 
 ## 新增：置頂訊息、首頁直播縮圖（本機開發）

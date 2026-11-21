@@ -18,6 +18,7 @@ from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
 from database import StorageError
+from rooms import extension
 from interactions import SlidingWindowLimiter
 from webrtc import WEBRTC_NAMESPACE
 
@@ -96,10 +97,10 @@ def register_latency_handlers(socketio):
     app.extensions["latency"] = LatencyState()
 
     def state():
-        return current_app.extensions["latency"]
+        return extension("latency")
 
     def room():
-        return current_app.extensions["webrtc_room"]
+        return extension("webrtc_room")
 
     def emit(event, payload):
         socketio.emit(event, payload, namespace=WEBRTC_NAMESPACE)

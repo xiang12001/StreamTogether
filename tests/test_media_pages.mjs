@@ -398,6 +398,7 @@ async function withPage(page, options, body) {
 
   try {
     install("document", {
+      body: { dataset: { channel: options.channel } },
       getElementById(id) { assert.ok(elements.has(id), `未知 DOM id: ${id}`); return elements.get(id); },
       createElement,
     });
@@ -417,6 +418,7 @@ async function withPage(page, options, body) {
     install("io", (namespace, settings) => {
       assert.equal(namespace, "/webrtc");
       assert.equal(settings.autoConnect, false);
+      assert.deepEqual(settings.auth, options.channel ? { channel: options.channel } : undefined);
       return socket;
     });
     install("RTCPeerConnection", FakePeerConnection);
@@ -486,6 +488,16 @@ async function startHost(context, stream) {
   await settle();
   assert.equal(context.elements.get("local-video").srcObject, stream);
 }
+
+test("主播與觀眾的影音 Socket 綁定各自模板頻道，離頁斷線釋放", async () => {
+  for (const page of ["broadcast", "watch"]) {
+    await withPage(page, { channel: `ch-${page}-room` }, async ({ socket, windowListeners }) => {
+      assert.equal(socket.connectCount, 1);
+      windowListeners.get("pagehide")();
+      assert.equal(socket.connected, false);
+    });
+  }
+});
 
 test("主播取消未完成 getUserMedia，遲到的 tracks 被停止且不會註冊直播", async () => {
   const capture = deferred();

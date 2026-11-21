@@ -34,6 +34,7 @@ from chat import (CHAT_NAMESPACE, CHAT_ROOM, clean_text, clear_pinned_message, p
 from database import StorageError
 from interaction_store import InteractionError
 from webrtc import WEBRTC_NAMESPACE
+from rooms import active_room, extension, using_room
 
 
 # 照表情反應的做法：每個連線、每種同步事件各自一個滑動視窗，只記錄放行的請求。
@@ -123,6 +124,7 @@ class PollChangeNotifier:
         self.socketio = socketio
         self.app = app
         self.delay = delay
+        self.scope = active_room()
         self._pending = False
         self._lock = Lock()
 
@@ -152,9 +154,9 @@ class PollChangeNotifier:
             if not self._pending:
                 return False
             self._pending = False
-        with self.app.app_context():
+        with self.app.app_context(), using_room(self.scope):
             try:
-                poll = self.app.extensions["db_store"].public_poll()
+                poll = extension("db_store").public_poll()
             except StorageError:
                 self.app.logger.error("未能讀取投票結果；各頁可按「重新讀取投票與權限」。")
                 return False
@@ -204,13 +206,13 @@ def register_interaction_handlers(socketio):
     app.extensions["poll_change_notifier"] = interactions.notifier
 
     def state():
-        return current_app.extensions["interactions"]
+        return extension("interactions")
 
     def store():
-        return current_app.extensions["db_store"]
+        return extension("db_store")
 
     def live_snapshot():
-        live_room = current_app.extensions["webrtc_room"]
+        live_room = extension("webrtc_room")
         with live_room.lock:
             return LiveSnapshot(live_room.broadcaster_id, live_room.stream_id,
                                 live_room.broadcaster_user_id, live_room.broadcaster_session_id)
@@ -334,7 +336,7 @@ def register_interaction_handlers(socketio):
             if message_id <= after_message_id:
                 raise InteractionError("NOT_CURRENT_STREAM", "只能刪除本場直播的留言。")
             # 與聊天寫入／廣播共用鎖，避免先刪除才收到原始訊息。
-            with current_app.extensions["chat_message_lock"]:
+            with extension("chat_message_lock"):
                 result = store().moderate_message(token_hash, user["id"], message_id)
                 socketio.emit("chat:deleted", result, to=CHAT_ROOM, namespace=CHAT_NAMESPACE)
                 socketio.emit("moderation:deleted", result, namespace=WEBRTC_NAMESPACE)
@@ -361,7 +363,7 @@ def register_interaction_handlers(socketio):
             if message_id <= after_message_id:
                 raise InteractionError("NOT_CURRENT_STREAM", "只能置頂本場直播的留言。")
             # 與刪留言、聊天存檔共用鎖：讀到的一定是最新狀態，刪除後不會再被置頂。
-            with current_app.extensions["chat_message_lock"]:
+            with extension("chat_message_lock"):
                 message = public_message(store().pinnable_message(message_id))
                 changed = set_pinned_message(message)
         return {"ok": True, "message": message, "changed": changed}
@@ -393,8 +395,8 @@ def register_interaction_handlers(socketio):
 
     def retry_stale_polls():
         """背景執行：以目前場次再結束一次舊投票；成功結束題目時排一次公開結果廣播。"""
-        current = app.extensions["interactions"]
         with app.app_context():
+            current = state()
             with current.write_lock:
                 if not current.stale_polls_pending:
                     return
@@ -464,7 +466,10 @@ def register_interaction_handlers(socketio):
 
     app.extensions["interaction_stream_changed"] = stream_changed
     app.extensions["interaction_connection_closed"] = connection_closed
-    store().close_stale_polls()
+    if app.config["MULTIROOM_ENABLED"]:
+        store().close_stale_polls(all_channels=True)
+    else:
+        store().close_stale_polls()
     for event, handler in {
         "moderation:sync": rate_limited("moderation:sync", moderation_sync),
         "poll:sync": rate_limited("poll:sync", poll_sync),

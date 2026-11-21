@@ -1,17 +1,18 @@
 """StreamTogether 本機網站、即時聊天室與 WebRTC signaling。"""
 
 import os
+import sqlite3
 from threading import RLock
 from datetime import timedelta
 from pathlib import Path
 
 from dotenv import dotenv_values
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, abort, g, jsonify, render_template, request
 from flask_socketio import SocketIO
 
-from auth import login_required, register_auth
+from auth import get_current_user, login_required, register_auth, session_token_hash
 from chat import ChatRateLimiter, PinnedMessage, register_chat_handlers, sync_chat_host
-from database import create_store
+from database import StorageError, create_store
 from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
 from latency import register_latency_handlers
@@ -19,6 +20,7 @@ from live_info import format_elapsed, public_live_info, register_live_info_handl
 from quality import register_quality_handlers
 from thumbnail import register_thumbnail_handlers, thumbnail_data
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
+from rooms import RoomSocketIO, RoomUnavailable, using_room
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -46,6 +48,8 @@ def create_app(test_config=None):
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=settings.get("SESSION_COOKIE_SECURE", "0") == "1",
         WEBRTC_STUN_URLS=settings.get("WEBRTC_STUN_URLS", DEFAULT_STUN_URLS),
+        MULTIROOM_ENABLED=settings.get("MULTIROOM_ENABLED", "0") == "1",
+        DEFAULT_CHANNEL_SLUG=settings.get("DEFAULT_CHANNEL_SLUG") or None,
     )
     if test_config is not None:
         app.config.update(test_config)
@@ -63,36 +67,91 @@ def create_app(test_config=None):
     app.extensions["chat_message_lock"] = RLock()
     # 置頂訊息只在記憶體、只屬於目前這一場；由 interactions.py 的主播管理設定，停播時清除。
     app.extensions["chat_pinned"] = PinnedMessage()
+    if app.config["MULTIROOM_ENABLED"]:
+        # 必須在 create_store 之前拒絕 MySQL／未遷移的庫，避免啟動順便補結構。
+        if str(app.config["DATABASE_BACKEND"]).strip().lower() != "sqlite":
+            raise RuntimeError("多房間本階段僅支援明確遷移的本機 SQLite。")
+        from room_migration import check
+        path = Path(app.config["SQLITE_PATH"])
+        if not path.is_absolute():
+            path = BASE_DIR / path
+        try:
+            ready = check(path)["status"] == "ready"
+        except (OSError, ValueError, sqlite3.Error):
+            raise RuntimeError("請先對隔離 SQLite 完成 channels_v1 與 rooms_v1 明確遷移。") from None
+        if not ready:
+            raise RuntimeError("請先完成 rooms_v1 遷移。")
     store = create_store(app.config, BASE_DIR)
     app.extensions["db_store"] = store
     app.extensions["chat_store"] = store
     register_auth(app)
 
     socketio.init_app(app)
-    revoke_chat = register_chat_handlers(socketio)
+    routed_socketio = RoomSocketIO(socketio, app)
+    app.extensions["room_socketio"] = routed_socketio
+    app.extensions["room_registry"] = routed_socketio.registry
+    revoke_chat = register_chat_handlers(routed_socketio)
     # 開播、停播時通知聊天室目前的主播代號，用來顯示主播徽章（不存資料庫）。
     app.extensions["chat_host_changed"] = sync_chat_host
-    revoke_broadcast = register_webrtc_handlers(socketio)
-    register_gift_handlers(socketio)
+    revoke_broadcast = register_webrtc_handlers(routed_socketio)
     with app.app_context():
-        register_interaction_handlers(socketio)
-        register_latency_handlers(socketio)
-        register_quality_handlers(socketio)
-        register_live_info_handlers(socketio)
-        register_thumbnail_handlers(socketio)
+        register_gift_handlers(routed_socketio)
+        register_interaction_handlers(routed_socketio)
+        register_latency_handlers(routed_socketio)
+        register_quality_handlers(routed_socketio)
+        register_live_info_handlers(routed_socketio)
+        register_thumbnail_handlers(routed_socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
         revoke_chat(token_hash)
-        revoke_broadcast(token_hash)
+        if app.config["MULTIROOM_ENABLED"]:
+            for context in routed_socketio.registry.snapshot():
+                with using_room(context):
+                    revoke_broadcast(token_hash)
+        else:
+            revoke_broadcast(token_hash)
 
     app.extensions["auth_revoked_callback"] = revoke_live_connections
     # 首頁直播卡片的「已直播時間」在 JavaScript 載入前先由伺服器排好格式。
     app.jinja_env.filters["elapsed"] = format_elapsed
 
+    def http_room():
+        if not app.config["MULTIROOM_ENABLED"]:
+            return None
+        slug = request.args.get("channel") or app.config["DEFAULT_CHANNEL_SLUG"]
+        if slug is None:
+            abort(400, "請指定 channel。")
+        try:
+            context = routed_socketio.registry.get(slug)
+            g.selected_room = context
+            return context
+        except RoomUnavailable:
+            abort(404)
+        except StorageError:
+            abort(503)
+
+    @app.context_processor
+    def room_template_context():
+        context = getattr(g, "selected_room", None)
+        return {"socket_channel": context.slug if context is not None else ""}
+
+    @app.get("/api/channel/me")
+    @login_required
+    def my_channel():
+        if not app.config["MULTIROOM_ENABLED"]:
+            abort(404)
+        channel = store.own_channel(session_token_hash())
+        if channel is None:
+            abort(404)
+        response = jsonify(slug=channel["slug"], display_name=channel["display_name"])
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     def live_snapshot():
         # 直播卡片的公開資料：狀態、標題、主播名稱、觀看人數、已直播時間；不含帳號 id 或連線資訊。
-        live_room = app.extensions["webrtc_room"]
+        context = http_room()
+        live_room = context.extensions["webrtc_room"] if context else app.extensions["webrtc_room"]
         with live_room.lock:
             return public_live_info(live_room)
 
@@ -111,7 +170,8 @@ def create_app(test_config=None):
     def live_thumbnail():
         # 首頁直播卡片的縮圖（thumbnail.py）：只讀記憶體。版本必須是這一場的最新版本，換圖或停播後舊網址回 404。
         # 不留在瀏覽器或代理的快取裡；固定以 JPEG 回應，不讓瀏覽器猜測內容類型。
-        live_room = app.extensions["webrtc_room"]
+        context = http_room()
+        live_room = context.extensions["webrtc_room"] if context else app.extensions["webrtc_room"]
         with live_room.lock:
             data = thumbnail_data(live_room, request.args.get("v"))
         if data is None:
@@ -125,15 +185,20 @@ def create_app(test_config=None):
     @app.get("/chat")
     @login_required
     def chat():
+        http_room()
         return render_template("chat.html")
 
     @app.get("/broadcast")
     @login_required
     def broadcast():
+        context = http_room()
+        if context is not None and context.owner_user_id != get_current_user()["id"]:
+            abort(403)
         return render_template("broadcast.html")
 
     @app.get("/watch")
     def watch():
+        http_room()
         return render_template("watch.html")
 
     @app.get("/api/ice")

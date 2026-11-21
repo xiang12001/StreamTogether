@@ -192,7 +192,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 (int(time.time()), token_hash),
             )
 
-    def recent_messages(self):
+    def recent_messages(self, *, channel_id=None):
         """最近 50 則，由舊到新；user_id 只給伺服器算名字顏色與徽章（chat.public_message），不直接廣播。"""
         with self._connection() as connection, self._cursor(connection) as cursor:
             self._execute(
@@ -200,8 +200,10 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 "SELECT m.id, m.user_id, m.nickname, "
                 "CASE WHEN d.message_id IS NULL THEN m.content ELSE ? END AS content, "
                 "m.created_at, d.message_id AS deleted_id FROM messages AS m "
-                "LEFT JOIN message_moderations AS d ON d.message_id = m.id ORDER BY m.id DESC LIMIT ?",
-                (REMOVED_MESSAGE, HISTORY_LIMIT),
+                "LEFT JOIN message_moderations AS d ON d.message_id = m.id "
+                + ("WHERE m.channel_id = ? " if channel_id is not None else "")
+                + "ORDER BY m.id DESC LIMIT ?",
+                (REMOVED_MESSAGE,) + ((channel_id,) if channel_id is not None else ()) + (HISTORY_LIMIT,),
             )
             rows = cursor.fetchall()
             result = []
@@ -212,7 +214,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 result.append(message)
             return result
 
-    def save_message(self, token_hash, content):
+    def save_message(self, token_hash, content, *, channel_id=None):
         """以資料庫驗證有效登入，再原子寫入帳號名稱，避免登出後沿用舊 socket。"""
         if not token_hash:
             return None
@@ -220,11 +222,14 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             self._execute(
                 cursor,
-                "INSERT INTO messages (user_id, nickname, content, created_at) "
-                "SELECT u.id, u.username, ?, ? FROM auth_sessions AS s "
+                "INSERT INTO messages (user_id, nickname, content, created_at"
+                + (", channel_id" if channel_id is not None else "") + ") "
+                "SELECT u.id, u.username, ?, ?" + (", ?" if channel_id is not None else "")
+                + " FROM auth_sessions AS s "
                 "JOIN users AS u ON u.id = s.user_id "
                 "WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
-                (content, created_at, token_hash, int(time.time())),
+                (content, created_at) + ((channel_id,) if channel_id is not None else ())
+                + (token_hash, int(time.time())),
             )
             if cursor.rowcount == 0:
                 return None
@@ -325,7 +330,8 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 "balance": balance, "created_at": created_at,
             }
 
-    def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, message=None, now=None):
+    def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, message=None, now=None,
+                  channel_id=None):
         """同一筆交易內：驗證登入 → 條件式扣點 → 寫入送禮紀錄（含留言），只 commit 一次。
 
         任何一步失敗（含 GiftError）都整筆回滾，不會只扣點沒紀錄。price 由呼叫端的
@@ -347,6 +353,11 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 return None
             if receiver_id is not None and sender["id"] == receiver_id:
                 raise GiftError("SELF_GIFT", "主播不能送禮給自己。", sender["points"])
+            if channel_id is not None:
+                self._execute(cursor, "SELECT id FROM channels WHERE id = ? AND owner_user_id = ?",
+                              (channel_id, receiver_id))
+                if cursor.fetchone() is None:
+                    raise GiftError("CHANNEL_MISMATCH", "收禮者不屬於此頻道。", sender["points"])
             # 條件式扣點：餘額不足時影響 0 列，同時保證點數不會變成負數。
             self._execute(
                 cursor,
@@ -360,8 +371,10 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
             self._execute(
                 cursor,
                 "INSERT INTO gift_transactions (stream_id, sender_id, receiver_id, gift_code, "
-                "price, balance_after, created_at, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at, message),
+                "price, balance_after, created_at, message" + (", channel_id" if channel_id is not None else "")
+                + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?" + (", ?" if channel_id is not None else "") + ")",
+                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at, message)
+                + ((channel_id,) if channel_id is not None else ()),
             )
             return {
                 "id": cursor.lastrowid, "sender_id": sender["id"], "username": sender["username"],
@@ -369,7 +382,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 "balance": balance, "created_at": created_at, "message": message,
             }
 
-    def gift_leaderboard(self, stream_id, limit=LEADERBOARD_LIMIT):
+    def gift_leaderboard(self, stream_id, limit=LEADERBOARD_LIMIT, *, channel_id=None):
         """本場直播依送禮總點數排名；同分時先達到該總額的人排前面。"""
         if not stream_id:
             return {"stream_id": None, "version": 0, "entries": []}
@@ -378,15 +391,17 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
                 cursor,
                 "SELECT u.username AS username, SUM(g.price) AS gift_total, MAX(g.id) AS last_id "
                 "FROM gift_transactions AS g JOIN users AS u ON u.id = g.sender_id "
-                "WHERE g.stream_id = ? GROUP BY g.sender_id, u.username "
+                "WHERE g.stream_id = ? " + ("AND g.channel_id = ? " if channel_id is not None else "")
+                + "GROUP BY g.sender_id, u.username "
                 "ORDER BY gift_total DESC, last_id ASC LIMIT ?",
-                (stream_id, int(limit)),
+                (stream_id,) + ((channel_id,) if channel_id is not None else ()) + (int(limit),),
             )
             rows = cursor.fetchall()
             # version 是本場最新一筆紀錄 id；前端只套用不比目前舊的排行榜。
             self._execute(
-                cursor, "SELECT MAX(id) AS version FROM gift_transactions WHERE stream_id = ?",
-                (stream_id,),
+                cursor, "SELECT MAX(id) AS version FROM gift_transactions WHERE stream_id = ?"
+                + (" AND channel_id = ?" if channel_id is not None else ""),
+                (stream_id,) + ((channel_id,) if channel_id is not None else ()),
             )
             version = cursor.fetchone()["version"]
         # MySQL 的 SUM 回傳 Decimal，轉成 int 才能放進 Socket.IO 的 JSON。

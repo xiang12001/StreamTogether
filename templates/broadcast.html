@@ -15,7 +15,7 @@
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
   </head>
-  <body>
+  <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
     <main class="live-page studio-page">
       {# LIVE 徽章由 media.css 依攝影機按鈕是否啟用切換：broadcast.js 只在開播成功後啟用它。 #}

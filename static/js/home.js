@@ -15,9 +15,16 @@ export const THUMBNAIL_PATH = "/api/live/thumbnail";
 const THUMBNAIL_VERSION = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** 直播中且有縮圖時回傳讀圖網址（帶版本），否則 null。 */
-export function thumbnailUrl(value) {
+export function channelUrl(path, channel = "") {
+  if (!channel) return path;
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(channel)) throw new Error("頻道網址格式不正確");
+  return `${path}${path.includes("?") ? "&" : "?"}channel=${encodeURIComponent(channel)}`;
+}
+
+export function thumbnailUrl(value, channel = "") {
   const version = value?.live === true ? value.thumbnail : null;
-  return typeof version === "string" && THUMBNAIL_VERSION.test(version) ? `${THUMBNAIL_PATH}?v=${version}` : null;
+  return typeof version === "string" && THUMBNAIL_VERSION.test(version)
+    ? channelUrl(`${THUMBNAIL_PATH}?v=${version}`, channel) : null;
 }
 
 // 伺服器資料的最小檢查：格式不符的欄位當作沒有，不讓錯誤資料蓋掉畫面。
@@ -33,8 +40,9 @@ export function normalizeLiveInfo(value) {
 }
 
 export class LiveCard {
-  constructor(elements, { now } = {}) {
+  constructor(elements, { now, channel = "" } = {}) {
     this.elements = elements;
+    this.channel = channel;
     this.uptime = new UptimeClock(elements.uptime, now ? { now } : undefined);
     const { thumb, dot } = elements;
     // 伺服器版面已經放好的縮圖網址；同一張不重新載入。
@@ -65,7 +73,7 @@ export class LiveCard {
     card.classList.toggle("is-live", info.live);
     badge.classList.toggle("is-live", info.live);
     dot.textContent = info.live ? "●" : "◌";
-    this.showThumbnail(thumbnailUrl(value));
+    this.showThumbnail(thumbnailUrl(value, this.channel));
     heading.textContent = info.live ? info.title || "主播正在直播" : "目前沒有直播";
     heading.classList.toggle("live-card-title", info.live && !!info.title);
     meta.hidden = !info.live;
@@ -124,7 +132,7 @@ export class LiveCardUpdater {
 }
 
 async function fetchLive() {
-  const response = await fetch("/api/live", { cache: "no-store" });
+  const response = await fetch(channelUrl("/api/live", document.body?.dataset?.channel || ""), { cache: "no-store" });
   if (!response.ok) throw new Error("直播資訊暫時無法讀取");
   return response.json();
 }
@@ -137,7 +145,7 @@ if (cardElement) {
     thumb: byId("live-card-thumb"), dot: byId("live-card-dot"),
     heading: byId("live-card-heading"), meta: byId("live-card-meta"), host: byId("live-card-host"),
     viewers: byId("live-card-viewers"), uptime: byId("live-card-uptime"), summary: byId("live-card-summary"),
-  });
+  }, { channel: document.body?.dataset?.channel || "" });
   const updater = new LiveCardUpdater(card, {
     fetchLive, isVisible: () => document.visibilityState !== "hidden",
   });

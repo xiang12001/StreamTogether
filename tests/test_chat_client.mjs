@@ -38,7 +38,7 @@ function element() {
 const FORM_IDS = new Set(["chat-form", "content", "send-button", "chat-error", "character-count", "chat-login-prompt",
   "emoji-toggle", "emoji-picker", "mention-menu"]);
 
-function withChat({ guest = false, host = false, username } = {}) {
+function withChat({ guest = false, host = false, username, channel } = {}) {
   const ids = ["chat-form", "content", "send-button", "connection-status", "chat-error",
     "character-count", "messages", "empty-chat", "chat-login-prompt", "emoji-toggle", "emoji-picker", "mention-menu",
     "chat-pinned"];
@@ -74,6 +74,7 @@ function withChat({ guest = false, host = false, username } = {}) {
   };
   const context = vm.createContext({
     document: {
+      body: { dataset: { channel } },
       getElementById(id) {
         if (id === "host-chat") return host ? hostPanel : null;
         return guest && FORM_IDS.has(id) ? null : elements.get(id);
@@ -90,6 +91,7 @@ function withChat({ guest = false, host = false, username } = {}) {
       ioCalls += 1;
       assert.equal(namespace, "/chat");
       assert.equal(settings.autoConnect, false);
+      assert.deepEqual(settings.auth ? { ...settings.auth } : undefined, channel ? { channel } : undefined);
       return socket;
     },
   });
@@ -100,6 +102,13 @@ function withChat({ guest = false, host = false, username } = {}) {
 
 const message = (id, content = "測試訊息", nickname = "帳號甲") => ({
   id, nickname, content, created_at: "2026-11-09T00:00:00.000+00:00",
+});
+
+test("聊天室以模板頻道綁定連線，重連仍保持同一頻道", () => {
+  const context = withChat({ channel: "ch-test-room-a" });
+  context.socket.disconnect();
+  context.socket.connect();
+  assert.equal(context.ioCalls, 1);
 });
 
 test("訪客唯讀：連上聊天室並顯示紀錄、即時訊息與禮物行，但沒有任何送出動作", () => {

@@ -12,6 +12,7 @@ from flask_socketio import emit, join_room
 from auth import get_current_user, session_token_hash
 from database import StorageError
 from webrtc import WEBRTC_NAMESPACE
+from rooms import chat_room, extension, room_extensions
 
 
 CHAT_NAMESPACE = "/chat"
@@ -75,7 +76,7 @@ def sync_chat_host(live_room):
     順序固定，新連線不會先收到新主播、再被較舊的歷史紀錄蓋回去。
     """
     host = live_host_key(live_room)
-    extensions = current_app.extensions
+    extensions = room_extensions()
     if extensions.get("chat_host") == host:
         return
     extensions["chat_host"] = host
@@ -97,13 +98,13 @@ class PinnedMessage:
 
 
 def _emit_pinned(message):
-    current_app.extensions["socketio"].emit("chat:pinned", {"message": message}, to=CHAT_ROOM,
+    extension("socketio").emit("chat:pinned", {"message": message}, to=CHAT_ROOM,
                                             namespace=CHAT_NAMESPACE)
 
 
 def set_pinned_message(message):
     """置頂一則訊息（public_message 格式）；已經是同一則時不重送，回傳是否改變。"""
-    pinned = current_app.extensions["chat_pinned"]
+    pinned = extension("chat_pinned")
     with pinned.lock:
         if pinned.message is not None and pinned.message["id"] == message["id"]:
             return False
@@ -114,7 +115,7 @@ def set_pinned_message(message):
 
 def clear_pinned_message(message_id=None):
     """取消置頂；給 message_id 時只在置頂的正是那一則時清除。回傳是否改變。"""
-    pinned = current_app.extensions["chat_pinned"]
+    pinned = extension("chat_pinned")
     with pinned.lock:
         if pinned.message is None or (message_id is not None and pinned.message["id"] != message_id):
             return False
@@ -196,19 +197,17 @@ def register_chat_handlers(socketio):
 
     def connect(auth=None):
         try:
-            with lock:
-                if get_current_user() is not None:
+            if get_current_user() is not None:
+                with lock:
                     connections[request.sid] = session_token_hash()
-                # 訪客也加入房間以接收即時訊息。先加入廣播再讀取歷史；前端依資料庫 id 去重，避免連線時漏訊息。
-                join_room(CHAT_ROOM)
-                messages = [public_message(item) for item in current_app.extensions["chat_store"].recent_messages()]
-                # 資料庫讀取在 room.lock 外；只在鎖內讀主播代號並送出，與 sync_chat_host 的 chat:host 依序送達。
-                # 置頂訊息同理：在置頂的鎖內讀取並送出，與 chat:pinned 廣播依序送達。
-                live_room = current_app.extensions["webrtc_room"]
-                pinned = current_app.extensions["chat_pinned"]
-                with live_room.lock, pinned.lock:
-                    emit("chat:history", {"messages": messages, "host": live_host_key(live_room),
-                                          "pinned": pinned.message})
+            # 索引鎖不涵蓋 DB／房間鎖，避免跨房等待與 logout 鎖順序反轉。
+            join_room(chat_room())
+            messages = [public_message(item) for item in extension("chat_store").recent_messages()]
+            live_room = extension("webrtc_room")
+            pinned = extension("chat_pinned")
+            with live_room.lock, pinned.lock:
+                emit("chat:history", {"messages": messages, "host": live_host_key(live_room),
+                                      "pinned": pinned.message})
         except StorageError:
             with lock:
                 connections.pop(request.sid, None)
@@ -220,11 +219,11 @@ def register_chat_handlers(socketio):
             connections.pop(request.sid, None)
 
     def send_message(data=None):
-        with current_app.extensions["chat_message_lock"]:
+        with extension("chat_message_lock"):
             return save_and_broadcast(data)
 
     def save_and_broadcast(data=None):
-        limiter = current_app.extensions["chat_rate_limiter"]
+        limiter = extension("chat_rate_limiter")
         user_id = stamp = None
         try:
             user = get_current_user()
@@ -237,7 +236,7 @@ def register_chat_handlers(socketio):
             if stamp is None:
                 return {"ok": False, "code": "RATE_LIMITED", "error": RATE_LIMITED_MESSAGE}
             # SQL 同時檢查登入有效期並取得真正帳號，避免檢查與寫入間的登出競爭。
-            saved = current_app.extensions["chat_store"].save_message(session_token_hash(), content)
+            saved = extension("chat_store").save_message(session_token_hash(), content)
             if saved is None:
                 limiter.release(user_id, stamp)
                 return {"ok": False, "code": "AUTH_REQUIRED", "error": "請重新登入後聊天。"}
@@ -258,11 +257,14 @@ def register_chat_handlers(socketio):
 
     def revoke_connections(token_hash):
         with lock:
-            for sid, active_token in list(connections.items()):
-                if active_token == token_hash:
-                    socketio.emit("chat:auth_required", {"error": "已登出，請重新登入後聊天。"},
-                                  to=sid, namespace=CHAT_NAMESPACE)
-                    socketio.server.disconnect(sid, namespace=CHAT_NAMESPACE)
+            revoked = [sid for sid, active_token in connections.items() if active_token == token_hash]
+        for sid in revoked:
+            # HTTP 登出跨房撤銷：僅依已驗證 token 索引定向通知，不作廣播。
+            socketio.raw.emit("chat:auth_required", {"error": "已登出，請重新登入後聊天。"},
+                             to=sid, namespace=CHAT_NAMESPACE)
+            socketio.server.disconnect(sid, namespace=CHAT_NAMESPACE)
+            with lock:
+                if connections.get(sid) == token_hash:
                     connections.pop(sid, None)
 
     socketio.on_event("connect", connect, namespace=CHAT_NAMESPACE)

@@ -16,6 +16,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
+              "rooms.py", "room_migration.py", "ROOM-ISOLATION.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -28,7 +29,8 @@ DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile"
 # 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
 PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.py", "webrtc.py",
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
-                         "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py",
+                         "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py", "rooms.py",
+                         "room_migration.py", "channel_migration.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
     "README.md", "DEPLOY.md", "package_release.py",
