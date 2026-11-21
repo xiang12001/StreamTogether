@@ -19,6 +19,7 @@ from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
 from database import StorageError
+from rooms import extension
 from interactions import SlidingWindowLimiter
 from webrtc import AUTO_QUALITY, WEBRTC_NAMESPACE
 
@@ -58,10 +59,10 @@ def register_quality_handlers(socketio):
     app.extensions["viewer_quality"] = QualityState()
 
     def state():
-        return current_app.extensions["viewer_quality"]
+        return extension("viewer_quality")
 
     def room():
-        return current_app.extensions["webrtc_room"]
+        return extension("webrtc_room")
 
     def emit(event, payload, target):
         socketio.emit(event, payload, to=target, namespace=WEBRTC_NAMESPACE)

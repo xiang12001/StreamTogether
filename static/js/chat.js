@@ -60,7 +60,9 @@
     return;
   }
 
-  const socket = io("/chat", { autoConnect: false });
+  const socket = io("/chat", { autoConnect: false,
+    ...(document.body?.dataset?.channel ? { auth: { channel: document.body.dataset.channel } } : {}),
+  });
 
   function canModerate() {
     return moderationGranted && socket.connected;

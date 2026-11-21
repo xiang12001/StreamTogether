@@ -13,6 +13,7 @@ from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
 from database import StorageError
+from rooms import active_room, extension
 
 
 WEBRTC_NAMESPACE = "/webrtc"
@@ -209,7 +210,7 @@ def register_webrtc_handlers(socketio):
     """只傳送已配對的 signaling；SID 以伺服器 request.sid 為準。"""
 
     def room():
-        return current_app.extensions["webrtc_room"]
+        return extension("webrtc_room")
 
     def emit(event, payload, target=None):
         socketio.emit(event, payload, to=target, namespace=WEBRTC_NAMESPACE)
@@ -280,6 +281,9 @@ def register_webrtc_handlers(socketio):
             if live_room.broadcaster_id == request.sid:
                 stop(live_room)
             return {"ok": False, "code": "AUTH_REQUIRED", "error": "請登入後開始直播。"}, None
+        context = active_room()
+        if context is not None and user["id"] != context.owner_user_id:
+            return {"ok": False, "code": "CHANNEL_OWNER_REQUIRED", "error": "只能管理自己的頻道。"}, None
         return None, user
 
     def connect(auth=None):

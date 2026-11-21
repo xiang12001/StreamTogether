@@ -13,6 +13,7 @@ from database import (
     DAILY_CLAIM_POINTS, GIFT_MESSAGE_MAX_LENGTH, GiftError, PointsClaimError, StorageError,
 )
 from webrtc import WEBRTC_NAMESPACE
+from rooms import extension
 
 
 # 台灣自 1979 年起不實施夏令時間，固定 UTC+8 即可；不依賴 Windows 需另裝 tzdata 的 zoneinfo。
@@ -93,13 +94,13 @@ def register_gift_handlers(socketio):
     """在 /webrtc 註冊 gift:sync、gift:send 與 points:claim；送禮後同時通知影音頁與聊天室。"""
     # 正式環境固定 1 個 worker：把「交易 → 查排行榜 → 廣播」串在一起，
     # 讓廣播順序與資料庫 commit 順序一致，排行榜不會被較舊的結果覆蓋。
-    gift_lock = RLock()
+    current_app.extensions["gift_lock"] = RLock()
 
     def store():
-        return current_app.extensions["db_store"]
+        return extension("db_store")
 
     def room():
-        return current_app.extensions["webrtc_room"]
+        return extension("webrtc_room")
 
     def sync(data=None):
         # 訪客也能看排行榜；balance 與 daily 只回給有效登入，訪客為 None。
@@ -109,7 +110,7 @@ def register_gift_handlers(socketio):
         now = time.time()
         try:
             status = store().get_points_status(session_token_hash(), taiwan_today(now))
-            with gift_lock:
+            with extension("gift_lock"):
                 leaderboard = store().gift_leaderboard(stream_id)
         except StorageError:
             current_app.logger.error("無法讀取禮物點數或排行榜。")
@@ -159,7 +160,7 @@ def register_gift_handlers(socketio):
         token_hash = session_token_hash()
         if token_hash is None:
             return _failure("AUTH_REQUIRED", "請登入後送禮。")
-        with gift_lock:
+        with extension("gift_lock"):
             try:
                 # 交易內重新驗證登入、條件式扣點並寫入紀錄（含留言）；點數不足或送給自己會整筆回滾。
                 record = store().send_gift(

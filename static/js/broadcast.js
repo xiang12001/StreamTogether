@@ -85,7 +85,9 @@ const screenToggle = document.getElementById("toggle-screen");
 const screenPip = document.getElementById("screen-pip");
 const screenAudio = document.getElementById("screen-audio");
 const screenNote = document.getElementById("screen-note");
-const socket = io("/webrtc", { autoConnect: false });
+const socket = io("/webrtc", { autoConnect: false,
+  ...(document.body?.dataset?.channel ? { auth: { channel: document.body.dataset.channel } } : {}),
+});
 const peers = new Map();
 const waitingViewers = new Map();
 let configuration;

@@ -1,5 +1,7 @@
 # 多直播間開發盤點與 PR1 驗收
 
+以下保留 PR17 完成時的盤點。PR18 已新增可選用的 SQLite 多房間事件隔離、投票遷移及自動化驗收；最新實作與限制見 [ROOM-ISOLATION.md](ROOM-ISOLATION.md)，完整頻道介面仍由 PR19 接續。
+
 日期：2026/11/21。fetch 後確認遠端 main 為 `02c0df6`（PR #16）。本機原 main 為 `4d9fd04`；由最新 origin/main 建立 `feature/channel-schema-migration`，未移動 main、改寫歷史或合併。新增測試全部使用 TemporaryDirectory 中的 SQLite，沒有對既有 `instance/streamtogether.sqlite3` 套用遷移，沒有連線 Azure／正式 MySQL。
 
 本批交付 **PR1 的 SQLite 頻道基礎、安全遷移及資料層**。網站維持原單房間，尚未啟用多房間觀看網址、雙主播或跨房間隔離。MySQL 只有結構設計，沒有可執行的 MySQL 遷移，不以 SQLite 結果推定 MySQL 通過。

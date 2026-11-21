@@ -24,6 +24,7 @@ from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
 from database import StorageError
+from rooms import extension
 from interactions import SlidingWindowLimiter
 from webrtc import WEBRTC_NAMESPACE
 
@@ -172,10 +173,10 @@ def register_thumbnail_handlers(socketio):
     app.extensions["thumbnail"] = ThumbnailState()
 
     def state():
-        return current_app.extensions["thumbnail"]
+        return extension("thumbnail")
 
     def room():
-        return current_app.extensions["webrtc_room"]
+        return extension("webrtc_room")
 
     def is_current_host(live_room, user, token_hash, stream_id):
         # 呼叫端須持有 room.lock：必須是目前主播的這條連線、這次登入，而且是同一場直播。

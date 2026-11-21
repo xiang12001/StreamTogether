@@ -12,7 +12,7 @@
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
   </head>
-  <body>
+  <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
     <main class="chat-page">
       <header class="chat-header">

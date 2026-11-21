@@ -9,7 +9,7 @@
     <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/home.js') }}"></script>
   </head>
-  <body>
+  <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
     <main class="home-page">
       <section class="home-hero" aria-labelledby="home-heading">
@@ -18,17 +18,17 @@
           <h1 id="home-heading">Stream<span>Together</span></h1>
           <p class="home-lead">低延遲 WebRTC 直播，邊看邊聊，送出表情與禮物替主播加油。</p>
           <div class="home-actions">
-            <a class="button large" href="{{ url_for('watch') }}">▶ 進入直播間</a>
-            <a class="button large secondary" href="{{ url_for('broadcast') }}">開始直播</a>
+            <a class="button large" href="{{ url_for('watch', channel=socket_channel or none) }}">▶ 進入直播間</a>
+            <a class="button large secondary" href="{{ url_for('broadcast', channel=socket_channel or none) }}">開始直播</a>
           </div>
         </div>
         {# 直播卡片：先以載入當下的狀態顯示；home.js 每 15 秒向 /api/live 更新，已直播時間每秒往上加。
            標題與主播名稱由使用者輸入，Jinja 自動跳脫、home.js 以 textContent 寫入，都只當作文字顯示。 #}
-        <a id="live-card" class="live-card card{% if live.live %} is-live{% endif %}" href="{{ url_for('watch') }}" aria-labelledby="live-card-heading"{% if live.live %} aria-describedby="live-card-meta"{% endif %}>
+        <a id="live-card" class="live-card card{% if live.live %} is-live{% endif %}" href="{{ url_for('watch', channel=socket_channel or none) }}" aria-labelledby="live-card-heading"{% if live.live %} aria-describedby="live-card-meta"{% endif %}>
           {# 縮圖：主播在後台選的首頁縮圖（自動／固定畫面／上傳圖片），只在這一場有效；沒有縮圖或讀不到時顯示圓點。
              網址帶目前的版本，換圖或停播後舊網址就讀不到。 #}
           <div id="live-card-preview" class="live-card-preview" aria-hidden="true">
-            <img id="live-card-thumb" class="live-card-thumb" alt=""{% if live.thumbnail %} src="{{ url_for('live_thumbnail', v=live.thumbnail) }}"{% else %} hidden{% endif %}>
+            <img id="live-card-thumb" class="live-card-thumb" alt=""{% if live.thumbnail %} src="{{ url_for('live_thumbnail', v=live.thumbnail, channel=socket_channel or none) }}"{% else %} hidden{% endif %}>
             <span id="live-card-dot"{% if live.thumbnail %} hidden{% endif %}>{% if live.live %}●{% else %}◌{% endif %}</span>
           </div>
           <span id="live-card-badge" class="badge badge-live{% if live.live %} is-live{% endif %}">
@@ -70,7 +70,7 @@
 
       <footer class="home-footer">
         <p id="service-status" role="status">正在檢查本機服務…</p>
-        <p><a href="{{ url_for('chat') }}">聊天室</a> · <a href="{{ url_for('health') }}">查看健康檢查結果</a></p>
+        <p><a href="{{ url_for('chat', channel=socket_channel or none) }}">聊天室</a> · <a href="{{ url_for('health') }}">查看健康檢查結果</a></p>
       </footer>
     </main>
   </body>

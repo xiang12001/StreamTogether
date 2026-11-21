@@ -94,7 +94,9 @@ const danmaku = new DanmakuLayer(document.getElementById("danmaku-layer"));
 const danmakuToggle = document.getElementById("danmaku-toggle");
 const DANMAKU_PREFERENCE_KEY = "streamtogether.danmaku";
 const STATS_INTERVAL_MS = 1000;
-const socket = io("/webrtc", { autoConnect: false });
+const socket = io("/webrtc", { autoConnect: false,
+  ...(document.body?.dataset?.channel ? { auth: { channel: document.body.dataset.channel } } : {}),
+});
 let configuration;
 let roomState = { live: false };
 let peer = null;

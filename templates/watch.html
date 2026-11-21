@@ -15,7 +15,7 @@
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
   </head>
-  <body>
+  <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
     {# 桌面：影片、直播資訊列與下方資訊在左，聊天室在右；手機：影片 → 直播資訊列 → 聊天室 → 其他資訊上下排列。
        劇場模式由 theater.js 在這裡加上 theater-mode：隱藏頂部導覽、影片放大、聊天室貼在旁邊（手機改成影片在上、聊天室在下）。 #}

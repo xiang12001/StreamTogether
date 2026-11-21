@@ -316,7 +316,9 @@ export function createInteractions(doc, socket, {
 }
 
 if (typeof document !== "undefined" && document.getElementById("poll-panel")) {
-  const socket = io("/webrtc", { autoConnect: false });
+  const socket = io("/webrtc", { autoConnect: false,
+    ...(document.body?.dataset?.channel ? { auth: { channel: document.body.dataset.channel } } : {}),
+  });
   createInteractions(document, socket);
   window.addEventListener("pagehide", () => socket.disconnect());
   window.addEventListener("pageshow", (event) => { if (event.persisted) socket.connect(); });

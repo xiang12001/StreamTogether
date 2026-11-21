@@ -38,6 +38,7 @@ Python 測試使用隔離 SQLite；預設不執行真實 MySQL 整合測試：
 
 ```powershell
 $env:STREAMTOGETHER_TEST_MYSQL = '0'
+$env:MULTIROOM_ENABLED = '0'  # 舊版回歸維持單房間；多房間測試自行明確啟用
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe -m pip check
 ```
