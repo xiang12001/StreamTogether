@@ -1,5 +1,13 @@
 # StreamTogether
 
+## 下一階段：多直播間資料基礎（本機開發）
+
+2026/11/21 從最新 `origin/main`（`02c0df6`）建立 `feature/channel-schema-migration`。
+第一批新增頻道識別／資料層及 SQLite 的 check、記憶體預演、計畫核對、先備份再交易套用。
+網站啟動不會自動升級頻道；既有帳號／聊天／點數原欄位保留。**網站目前仍為單房間**，
+多主播、頻道頁與 Socket.IO 房間隔離尚未開放。既有本機庫未套用，Azure／正式 MySQL 未操作。
+功能盤點、資料歸屬、Windows 指令及 PR2～PR4 驗收設計見 [MULTIROOM.md](MULTIROOM.md)。
+
 ## 新增：置頂訊息、首頁直播縮圖（本機開發）
 
 分支 `feature/pinned-thumbnail`，由合併 #11～#15 後的 main 開出。

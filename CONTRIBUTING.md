@@ -48,6 +48,8 @@ $env:STREAMTOGETHER_TEST_MYSQL = '0'
 node --test tests/test_chat_client.mjs tests/test_media_pages.mjs tests/test_webrtc_client.mjs tests/test_gifts_client.mjs tests/test_danmaku_client.mjs tests/test_studio_effects_client.mjs tests/test_speech_client.mjs tests/test_superchat_client.mjs tests/test_interactions_client.mjs tests/test_latency_client.mjs tests/test_viewer_quality_client.mjs tests/test_theater_client.mjs tests/test_live_info_client.mjs tests/test_chat_compose_client.mjs tests/test_thumbnail_client.mjs
 ```
 
+頻道資料遷移測試為 `python -m unittest tests.test_channel_identity tests.test_channel_migration -v`，只使用暫存 SQLite；新遷移不在啟動時自動執行，詳見 [MULTIROOM.md](MULTIROOM.md)。完整前端回歸須包含所有 `tests/*.mjs`，保留 PR #10～#16 的測試。
+
 檢查待提交清單與忽略規則；不要把完整真實設定或帶有秘密的差異貼進聊天：
 
 ```powershell

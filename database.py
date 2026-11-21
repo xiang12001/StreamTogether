@@ -9,6 +9,7 @@ import time
 import pymysql
 
 from interaction_store import InteractionStoreMixin, REMOVED_MESSAGE
+from channel_store import ChannelStoreMixin
 
 
 HISTORY_LIMIT = 50
@@ -78,7 +79,7 @@ def _statements(path):
         raise StorageError("資料庫結構檔案包含不完整的 SQL。")
 
 
-class DatabaseStore(InteractionStoreMixin):
+class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin):
     """每次操作獨立連線，不在 Flask 執行緒間共用連線。"""
 
     placeholder = "?"
