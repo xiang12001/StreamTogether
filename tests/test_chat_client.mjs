@@ -896,3 +896,130 @@ test("主播後台：本場留言（含自己的）有「置頂」，置頂中�
   socket.server("chat:deleted", { id: 2 });
   assert.equal(buttonOf(rows()[1], "置頂"), undefined);
 });
+
+test("PR20 兩主播四觀眾的獨立聊天室 VM：訊息、禮物、置頂及管理權限交錯不共用狀態", () => {
+  const createRoom = (channel) => [
+    withChat({ channel, host: true, username: "Host" }),
+    withChat({ channel, username: `${channel}-viewer-1` }),
+    withChat({ channel, username: `${channel}-viewer-2` }),
+  ];
+  const a = createRoom("ch-room-a");
+  const b = createRoom("ch-room-b");
+  const all = [...a, ...b];
+  try {
+    // 房間識別由連線綁定；這裡明確派送各房事件，後端分流另由 Socket.IO 整合測試驗證。
+    for (const [room, label] of [[a, "A"], [b, "B"]]) {
+      for (const page of room) {
+        page.socket.server("chat:history", { messages: [message(1, `${label} 的紀錄`)] });
+        page.socket.server("chat:pinned", { message: message(1, `${label} 的公告`) });
+        page.socket.server("chat:gift", { ...giftLine(1), message: `${label} 的禮物留言` });
+      }
+      room[0].documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 0 } });
+    }
+    for (const [room, label] of [[a, "A"], [b, "B"]]) {
+      for (const page of room) {
+        assert.deepEqual(rowKeys(page.elements), ["1", "gift-1"]);
+        assert.equal(page.elements.get("messages").children[0].children[1].textContent, `${label} 的紀錄`);
+        assert.equal(pinnedItem(page.elements).children[1].textContent, `${label} 的公告`);
+        assert.equal(page.elements.get("messages").children[1].children[2].textContent, `${label} 的禮物留言`);
+      }
+      assert.ok(room[0].elements.get("messages").children[0].children.some((node) => node.textContent === "刪除留言"));
+      for (const viewer of room.slice(1)) assert.equal(viewer.elements.get("messages").children[0].children.length, 2);
+    }
+    // 同時保有兩個房間的送出中 ACK，A 停播／撤銷管理權限時不能解除 B 的送出狀態。
+    for (const [viewer, text] of [[a[1], "A 新訊息"], [b[1], "B 新訊息"]]) {
+      viewer.elements.get("content").value = text;
+      viewer.elements.get("chat-form").dispatch("submit");
+      assert.equal(viewer.socket.pendingAcks.size, 1);
+    }
+    for (const page of a) {
+      page.socket.server("chat:deleted", { id: 1 });
+      page.socket.server("chat:pinned", { message: null });
+      page.socket.server("chat:host", { host: null });
+    }
+    a[0].documentEvents.dispatch("host:permissions", { detail: { allowed: false } });
+    a[1].socket.server("chat:auth_required", { error: "A 已登出" });
+    a[1].outgoing[0].ack(null, { ok: true, message: message(2, "遲到的 A ACK") });
+    for (const page of a) {
+      assert.equal(page.elements.get("messages").children[0].children[1].textContent, "此留言已由主播移除");
+      assert.equal(page.elements.get("chat-pinned").hidden, true);
+    }
+    for (const page of b) {
+      assert.equal(page.socket.connected, true);
+      assert.equal(page.elements.get("messages").children[0].children[1].textContent, "B 的紀錄");
+      assert.equal(page.elements.get("chat-pinned").hidden, false);
+      assert.equal(pinnedItem(page.elements).children[1].textContent, "B 的公告");
+      assert.equal(page.socket.connectCount, 1);
+    }
+    assert.equal(b[1].elements.get("send-button").textContent, "正在送出…");
+    assert.equal(b[1].socket.pendingAcks.size, 1);
+    assert.ok(b[0].elements.get("messages").children[0].children.some((node) => node.textContent === "刪除留言"));
+    b[1].outgoing[0].ack(null, { ok: true, message: message(2, "B 新訊息") });
+    assert.equal(b[1].elements.get("content").value, "");
+    assert.deepEqual(rowKeys(b[1].elements), ["1", "gift-1", "2"]);
+    assert.deepEqual(rowKeys(b[2].elements), ["1", "gift-1"], "ACK 只更新發送者，其他觀眾等待各自伺服器事件");
+    b[2].socket.server("chat:message", message(2, "B 新訊息"));
+    assert.deepEqual(rowKeys(b[2].elements), ["1", "gift-1", "2"]);
+  } finally {
+    for (const page of all) page.hide(false);
+  }
+  for (const page of all) {
+    assert.equal(page.socket.connected, false);
+    assert.equal(page.socket.pendingAcks.size, 0);
+    assert.equal(page.socket.listeners.size, 0);
+    assert.equal(page.windowEvents.listeners.size, 0);
+    assert.equal(page.documentEvents.listeners.size, 0);
+  }
+});
+
+test("PR20 A 觀眾反覆 BFCache 與 transport 重連，四個其他分頁不重連、不失去草稿或管理權限", () => {
+  const a = withChat({ channel: "ch-room-a", username: "A1" });
+  const others = [
+    withChat({ channel: "ch-room-a", username: "A2" }),
+    withChat({ channel: "ch-room-b", host: true, username: "Host" }),
+    withChat({ channel: "ch-room-b", username: "B1" }),
+    withChat({ channel: "ch-room-b", username: "B2" }),
+  ];
+  const all = [a, ...others];
+  try {
+    for (const [index, page] of all.entries()) {
+      page.socket.server("chat:history", { messages: [message(1, `page-${index}`)] });
+      page.elements.get("content").value = `draft-${index}`;
+    }
+    const otherHost = others[1];
+    otherHost.documentEvents.dispatch("host:permissions", { detail: { allowed: true, afterMessageId: 0 } });
+    for (let round = 0; round < 4; round += 1) {
+      const previous = a.socket;
+      const staleHistory = [...previous.listeners.get("chat:history")][0];
+      a.hide();
+      a.show();
+      a.show();
+      staleHistory({ messages: [message(999, "舊歷史")], pinned: message(999) });
+      a.socket.server("chat:history", { messages: [message(100 + round, "A 的當前歷史")] });
+      a.socket.transportClose();
+      a.socket.connect();
+      a.socket.server("chat:history", { messages: [message(100 + round, "A 的重連歷史")] });
+      assert.deepEqual(rowKeys(a.elements), [String(100 + round)]);
+      assert.equal(a.elements.get("content").value, "draft-0");
+      assert.equal(listenerCount(a.elements.get("chat-form"), "submit"), 1);
+      assert.equal(a.socket.connectCount, 2);
+      for (const [index, page] of others.entries()) {
+        assert.equal(page.ioCalls, 1);
+        assert.equal(page.socket.connectCount, 1);
+        assert.equal(page.socket.connected, true);
+        assert.equal(page.elements.get("content").value, `draft-${index + 1}`);
+        assert.deepEqual(rowKeys(page.elements), ["1"]);
+        assert.equal(listenerCount(page.elements.get("chat-form"), "submit"), 1);
+      }
+      assert.ok(otherHost.elements.get("messages").children[0].children.some((node) => node.textContent === "刪除留言"));
+    }
+    assert.equal(a.ioCalls, 5);
+    for (const old of a.sockets.slice(0, -1)) {
+      assert.equal(old.connected, false);
+      assert.equal(old.listeners.size, 0);
+      assert.equal(old.pendingAcks.size, 0);
+    }
+  } finally {
+    for (const page of all) page.hide(false);
+  }
+});
