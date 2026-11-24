@@ -18,6 +18,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
               "rooms.py", "room_migration.py", "ROOM-ISOLATION.md",
               "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "CHANNEL-PAGES.md",
+              "captions.py", "CAPTIONS.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -32,7 +33,7 @@ PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.p
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
                          "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py", "rooms.py",
                          "room_migration.py", "channel_migration.py",
-                         "channel_catalog.py", "channel_pages.py", "channel_page_migration.py",
+                         "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "captions.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
     "README.md", "DEPLOY.md", "package_release.py",
@@ -59,6 +60,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/home.js",
     "static/js/chat-compose.js",
     "static/js/thumbnail.js",
+    "static/js/captions.js", "static/css/captions.css",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )
