@@ -1,5 +1,13 @@
 # StreamTogether
 
+## 期末 Demo 準備（獨立本機工具）
+
+六角色全新 SQLite 初始化、可重複驗證、localhost 安全啟停、人工結果紀錄、離線延遲帳本及有上限的應用層 smoke，見 [Demo 本機操作](DEMO-LOCAL.md)。來源快照與每階段遷移備份保留在本輪新 TEMP，不使用既有資料庫、不讀正式 `.env`、不連正式 MySQL。測試密碼每次隨機產生，只由本機 `roles` 命令顯示，不提交 Git。
+
+既有5050可保留，新環境用 `python -I -B tools/joint_acceptance.py init --port 5051` 建立，所有URL／網路guard與Session Cookie名稱依該環境設定。`tools/demo_http_acceptance.py --workspace ...` 可驗真HTTP及Socket.IO polling；媒體旗標為模擬，實際Camera／Mic與瀏覽器仍須另驗。
+
+課程依據、功能完整性、15 分鐘展示腳本及 11/30～12/21 里程碑見 [Demo 技術證據](DEMO-EVIDENCE.md)。這批工具沒有修改 WebRTC 核心或部署；模擬 Socket／DOM 通過、初始化成功都不代表實體影音、RTLab1／RTLab2 或 Safari 已驗收。
+
 ## PR20：雙主播、四觀眾整合驗收（本機開發）
 
 沿用 PR17～PR19 的多房間架構，補上完整 `pages_v1` 應用的六身分整合、配對信號、即時投票、虛擬交易、停重播與資源清理回歸。自動測試使用全新 TEMP SQLite，不接正式 MySQL；不新增 Schema 或影音傳輸架構。
