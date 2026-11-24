@@ -1,6 +1,6 @@
 # 本輪 Demo 工具交付紀錄
 
-日期：2026/11/24（Asia/Taipei）。開發分支 `test/final-demo-readiness`，基於 PR20 分支最新 `dd7f640064c51795219cd63f8e51cb6bbe2cc60b`；遠端 main 仍是 `a7c16da`。GitHub [Draft PR #19](https://github.com/xiang12001/StreamTogether/pull/19)尚未合併；其實際編號與內部 PR20 階段名稱不同。本輪未 Commit、Push、Merge 或部署。
+日期：2026/11/24（Asia/Taipei）。工具驗證時的Git基準為 `test/final-demo-readiness`／PR20分支 `dd7f640064c51795219cd63f8e51cb6bbe2cc60b`，遠端main為 `a7c16da`；既有[Draft PR #19](https://github.com/xiang12001/StreamTogether/pull/19)尚未合併。後續已獲授權保存至新[Draft PR #37](https://github.com/xiang12001/StreamTogether/pull/37)，實際發布SHA與接手方式見[AI-HANDOFF.md](AI-HANDOFF.md)。沒有Merge或部署。
 
 **最新狀態：使用者已回報下列本機 Chrome／Edge 真人驗收結果。後文的5050阻擋及「真人影音未驗」段落保留為當時歷史；本節明列的項目以最新回報為準，沒有據此擴大其驗收範圍。**
 
