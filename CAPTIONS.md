@@ -185,10 +185,11 @@ node --test $files
     - 不碰資料庫。
   - 多房間另外測：A 頻道的字幕不會到 B 頻道、每個頻道各自的狀態與外層上限。
   - 頁面：字幕圖層、開關、字幕區塊與隱私提示、載入順序、封裝清單。
-- `tests/test_captions_client.mjs`（21 個）：
+- `tests/test_captions_client.mjs`（22 個）：
   - 支援偵測、裝置端／雲端的選擇、暫時文字節流。
   - 自動重啟與退避、各種錯誤、pause／resume／stop。
-  - seq 與長度、觀眾端圖層（兩行、淡出、順序、開關記憶、localStorage 丟出例外）。
+  - seq 與長度。
+  - 觀眾端圖層：兩行、淡出、順序、暫時文字更新時不重寫定稿那一行（aria-live 不重念）、開關記憶、localStorage 丟出例外。
   - 主播頁區塊、頁面掛勾，以及 captions.js 用到的 id 都在 template。
 
 結果：
@@ -200,7 +201,7 @@ node --test $files
 | Python 修改前基準（a7c16da） | 488 | 483 | 0 | 0 | 5 |
 | Python 修改後 | 511 | 506 | 0 | 0 | 5 |
 | JS 修改前基準（17 個檔案） | 297 | 297 | 0 | 0 | 0 |
-| JS 修改後（18 個檔案） | 318 | 318 | 0 | 0 | 0 |
+| JS 修改後（18 個檔案） | 319 | 319 | 0 | 0 | 0 |
 
 - 新測試在實作前：
   - `tests/test_captions.py`：23 個全部失敗（22 FAIL、1 ERROR）。

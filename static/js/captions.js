@@ -461,10 +461,11 @@ export class CaptionOverlay {
   render() {
     if (!this.layer) return;
     const { finalLine, interimLine } = this.lines();
-    finalLine.textContent = this.finalText;
-    finalLine.hidden = !this.finalText;
-    interimLine.textContent = this.interimText;
-    interimLine.hidden = !this.interimText;
+    // 圖層是 aria-live 區域：只有內容真的改變才寫入，暫時文字每 250 ms 更新時不會讓螢幕閱讀器重念同一句定稿。
+    for (const [line, text] of [[finalLine, this.finalText], [interimLine, this.interimText]]) {
+      if (line.textContent !== text) line.textContent = text;
+      if (line.hidden !== !text) line.hidden = !text;
+    }
     const showing = this.enabled && !!(this.finalText || this.interimText);
     this.layer.classList.toggle("is-visible", showing);
     this.clearFade();

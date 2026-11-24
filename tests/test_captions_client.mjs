@@ -447,6 +447,23 @@ test("CaptionOverlay：晚到的舊訊息只補上定稿行；清除字幕、換
   assert.equal(clock.timers.size, 0, "clear 取消淡出計時器");
 });
 
+test("CaptionOverlay：暫時文字更新時不重寫定稿那一行，aria-live 不會重念同一句", () => {
+  const clock = makeClock();
+  const layer = makeLayer();
+  const overlay = new CaptionOverlay(layer, { storage: () => fakeStorage(), setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  overlay.setStream("stream-a");
+  overlay.show(caption(1, "大家好。", true));
+  const finalLine = layer.children[0].children[0];
+  let text = finalLine.textContent;
+  let writes = 0;
+  Object.defineProperty(finalLine, "textContent", { get: () => text, set: (value) => { writes += 1; text = value; } });
+  for (let seq = 2; seq < 6; seq += 1) overlay.show(caption(seq, "今天".repeat(seq), false));
+  assert.equal(writes, 0);
+  overlay.show(caption(6, "今天天氣很好。", true));
+  assert.equal(writes, 1);
+  assert.equal(text, "今天天氣很好。");
+});
+
 test("CaptionOverlay：最後一次更新 5 秒後淡出，之後的新字幕不帶舊的定稿", () => {
   const clock = makeClock();
   const layer = makeLayer();
