@@ -8,7 +8,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
+    {# 即時字幕（captions.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCaptions，broadcast.js 只經這個掛勾告知直播狀態。 #}
+    <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -169,6 +172,29 @@
                 <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
               </div>
             </div>
+          </section>
+
+          {# 即時字幕：主播的瀏覽器語音辨識轉成文字，經伺服器轉送給同一頻道的觀眾，不存檔。直播中才能開啟；麥克風靜音時暫停，
+             停播或離開頁面時停止並清除觀眾頁的字幕。按鈕、狀態與預覽由 captions.js 的 StudioCaptions 設定。 #}
+          <section id="caption-panel" class="caption-panel card" aria-labelledby="caption-heading">
+            <h2 id="caption-heading" class="card-title">即時字幕<span class="muted">直播中才能開啟，觀眾可自行關閉</span></h2>
+            <div class="caption-controls">
+              <button id="caption-start" class="secondary-button caption-start" type="button" aria-pressed="false" disabled>開始字幕</button>
+              <div class="quality-field caption-lang-field">
+                <label for="caption-lang">辨識語言</label>
+                <select id="caption-lang">
+                  <option value="zh-TW" selected>中文（台灣）</option>
+                  <option value="en-US">English</option>
+                </select>
+              </div>
+              <button id="caption-clear" class="secondary-button" type="button" disabled>清除字幕</button>
+            </div>
+            <p id="caption-status" class="stats-note caption-status" aria-live="polite">開播後才能開始字幕。</p>
+            <div class="caption-preview-box">
+              <span class="section-label">目前字幕</span>
+              <p id="caption-preview" class="caption-preview"></p>
+            </div>
+            <p class="stats-note">字幕使用瀏覽器的語音辨識。雲端辨識時，Chrome 會把語音送到 Google、Edge 送到微軟處理；裝置端辨識不外送。字幕不會存檔。唱歌時建議關閉字幕。</p>
           </section>
 
           <section class="card" aria-labelledby="quality-heading">

@@ -8,10 +8,13 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
+    {# 即時字幕（captions.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherCaptions，watch.js 只經這個掛勾轉交字幕。 #}
+    <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {% include '_platform_head.html' %}
@@ -31,6 +34,9 @@
             {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。
                禮物特效只是這一頁的 DOM 圖層，不在影片串流裡；一次播一則，由 gifts.js 的 GiftAlerts 排隊。 #}
             <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
+            {# 即時字幕：影片底部置中，由 captions.js 的 CaptionOverlay 以 textContent 寫入（最多兩行，5 秒沒更新就淡出）。
+               只有定稿的句子給螢幕閱讀器朗讀；原生全螢幕看不到這個圖層（與彈幕相同）。 #}
+            <div id="caption-layer" class="caption-layer" aria-live="polite"></div>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
@@ -65,6 +71,8 @@
             <div class="chat-header-tools">
               {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
               <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
+              {# 即時字幕：主播開啟字幕時才有內容；偏好只存在這個瀏覽器（預設開啟），文字與 aria-pressed 由 captions.js 設定。 #}
+              <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
               {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
               <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
               {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
