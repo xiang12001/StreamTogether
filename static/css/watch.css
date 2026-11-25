@@ -651,7 +651,8 @@ body:has(.watch-page.theater-mode) .app-shell {
   min-height: 44px;
 }
 
-.cohost-self {
+/* 蓋過 .live-page video 的滿版寬度：自己的預覽只要小小一格。 */
+.live-page .cohost-self {
   width: min(100%, 320px);
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm);
