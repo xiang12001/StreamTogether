@@ -6,7 +6,7 @@ import {
   FILTERS, ORIGINAL_FILTER, findFilter, frameIntervalMs, FrameTicker, FilterPipeline,
   supportsContextFilter, RESUME_RETRY_MS,
   AudioMixer, audioMixingSupported, clampVolume, DEFAULT_MUSIC_VOLUME,
-  fitOutputSize, pipLayout, setContentHint, DEFAULT_PIP_RING_COLOR,
+  fitOutputSize, fallbackPipLayout, setContentHint,
   screenShareSupported, screenCaptureOptions, captureScreen, screenShareErrorMessage, SCREEN_UNSUPPORTED_MESSAGE,
 } from "../static/js/studio-effects.js";
 
@@ -370,7 +370,7 @@ test("FilterPipeline.setMarker：延遲測試標記畫在濾鏡、色調與小�
       });
       await pipeline.start("warm");
       assert.equal(calls.length, 1, "第一格就畫標記");
-      assert.deepEqual(calls[0].after, ["main", "overlay", "ring"], "畫在主畫面與小視窗之後");
+      assert.deepEqual(calls[0].after, ["main", "overlay"], "畫在主畫面與小視窗之後");
       assert.equal(calls[0].fills, 1, "在暖色色調之後");
       assert.equal(calls[0].operation, "source-over");
       assert.equal(calls[0].alpha, 1);
@@ -560,38 +560,36 @@ test("clampVolume 限制在 0～1，非數字時使用預設值", () => {
 });
 
 // ===== 螢幕分享 =====
-test("fitOutputSize 超過 1920×1080 時等比縮小，範圍內不變；pipLayout 把圓形小視窗放在右下角", () => {
+test("fitOutputSize 超過 1920×1080 時等比縮小，範圍內不變；沒有小視窗設定時是右下角的圓形", () => {
   assert.deepEqual(fitOutputSize(1280, 720), { width: 1280, height: 720 }, "鏡頭 720p 不受影響");
   assert.deepEqual(fitOutputSize(1920, 1080), { width: 1920, height: 1080 });
   assert.deepEqual(fitOutputSize(2560, 1440), { width: 1920, height: 1080 });
   assert.deepEqual(fitOutputSize(3840, 1600), { width: 1920, height: 800 }, "超寬螢幕依寬度縮");
   assert.deepEqual(fitOutputSize(1080, 1920), { width: 608, height: 1080 }, "直立螢幕依高度縮");
   // 直徑為短邊 26%，邊距 3.5%，四捨五入到整數像素。
-  assert.deepEqual(pipLayout(1920, 1080), { x: 1741.5, y: 901.5, radius: 140.5, diameter: 281, ringWidth: 8 });
-  assert.deepEqual(pipLayout(1280, 720), { x: 1161.5, y: 601.5, radius: 93.5, diameter: 187, ringWidth: 6 });
+  assert.deepEqual(fallbackPipLayout(1920, 1080), { x: 1601, y: 761, width: 281, height: 281 });
+  assert.deepEqual(fallbackPipLayout(1280, 720), { x: 1068, y: 508, width: 187, height: 187 });
 });
 
-test("FilterPipeline 合成螢幕與圓形鏡頭小視窗：先畫螢幕再把鏡頭中央裁成圓形疊在右下，外圈描邊", async () => {
+test("FilterPipeline 合成螢幕與圓形鏡頭小視窗：先畫螢幕再把鏡頭中央裁成圓形疊在右下，不描邊", async () => {
   await withFakeTimers(async ({ tick }) => {
     const screen = { videoWidth: 2560, videoHeight: 1440 };
     const camera = { videoWidth: 1280, videoHeight: 720 };
     const canvas = makeCanvas();
-    const pipeline = new FilterPipeline(screen, canvas, { createWorker: noWorker, overlay: camera, ringColor: "#7c3aed" });
+    const pipeline = new FilterPipeline(screen, canvas, { createWorker: noWorker, overlay: camera });
     const track = await pipeline.start(ORIGINAL_FILTER);
     assert.equal(track, canvas.captures[0].track);
     assert.deepEqual([canvas.width, canvas.height], [1920, 1080], "螢幕超過 1080p 時等比縮小");
     assert.deepEqual(canvas.ctx.draws, [{ source: screen, filter: "none", operation: "source-over", x: 0, y: 0, width: 1920, height: 1080 }]);
-    assert.deepEqual(canvas.ctx.ops, ["main", "overlay", "ring"], "小視窗畫在螢幕之上");
+    assert.deepEqual(canvas.ctx.ops, ["main", "overlay"], "小視窗畫在螢幕之上，沒有外框");
     const [overlay] = canvas.ctx.overlays;
     assert.equal(overlay.source, camera);
     assert.equal(overlay.clipped, true, "先裁成圓形再畫");
     assert.equal(overlay.filter, "none", "小視窗不套濾鏡");
     // 取鏡頭中央 720×720 的正方形，畫到圓心 (1741.5, 901.5)、直徑 281 的範圍。
     assert.deepEqual(overlay.args, [280, 0, 720, 720, 1601, 761, 281, 281]);
-    assert.deepEqual(canvas.ctx.arcs.map(({ x, y, radius }) => ({ x, y, radius })), [
-      { x: 1741.5, y: 901.5, radius: 140.5 }, { x: 1741.5, y: 901.5, radius: 140.5 },
-    ]);
-    assert.deepEqual(canvas.ctx.strokes, [{ style: "#7c3aed", width: 8 }]);
+    assert.deepEqual(canvas.ctx.arcs.map(({ x, y, radius }) => ({ x, y, radius })), [{ x: 1741.5, y: 901.5, radius: 140.5 }]);
+    assert.deepEqual(canvas.ctx.strokes, []);
     assert.equal(canvas.ctx.depth, 0, "save／restore 成對，裁切不影響下一格");
 
     // 主播關閉攝影機：只隱藏小視窗，螢幕照常。
@@ -623,13 +621,12 @@ test("FilterPipeline 合成螢幕與圓形鏡頭小視窗：先畫螢幕再把�
   });
 });
 
-test("FilterPipeline 沒指定外圈顏色時用白色；setContentHint 在不支援時略過", async () => {
+test("FilterPipeline 輸出軌預設偏好流暢；setContentHint 在不支援時略過", async () => {
   await withFakeTimers(async () => {
     const canvas = makeCanvas();
     const camera = { videoWidth: 640, videoHeight: 480 };
     const pipeline = new FilterPipeline({ videoWidth: 1280, videoHeight: 720 }, canvas, { createWorker: noWorker, overlay: camera });
     const track = await pipeline.start(ORIGINAL_FILTER);
-    assert.equal(canvas.ctx.strokes[0].style, DEFAULT_PIP_RING_COLOR);
     assert.equal(track.contentHint, "motion", "預設和鏡頭一樣偏好流暢");
     assert.equal(setContentHint(track, "detail"), true);
     assert.equal(track.contentHint, "detail");

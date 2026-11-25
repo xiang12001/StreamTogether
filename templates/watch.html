@@ -22,6 +22,8 @@
     {# 版面輔助：左側欄與浮動控制列，不碰播放與連線。 #}
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch-ui.js') }}"></script>
+    {# 聲音位元率：沿用 watch.js 的 getStats 報告。 #}
+    <script type="module" src="{{ url_for('static', filename='js/audio-stats.js') }}"></script>
     {% include '_platform_head.html' %}
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
@@ -214,6 +216,7 @@
               <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>
               <div><dt>影格率</dt><dd id="stat-fps">—</dd></div>
               <div><dt>接收位元率（含聲音）</dt><dd id="stat-bitrate">—</dd></div>
+              <div><dt>聲音位元率</dt><dd id="stat-audio">—</dd></div>
               <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
             </dl>
             <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>

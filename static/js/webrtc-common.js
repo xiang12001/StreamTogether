@@ -97,13 +97,16 @@ export const FALLBACK_MEDIA_CONSTRAINTS = { video: true, audio: true };
 // 只有「裝置無法套用設定」類錯誤才退回瀏覽器預設；拒絕權限或找不到裝置時重試也沒有用。
 const FALLBACK_ERRORS = new Set(["OverconstrainedError", "NotReadableError"]);
 
-export async function captureMedia(mediaDevices, { isCancelled = () => false } = {}) {
+// audio（演出模式，performance.js）：{ preferred, fallback } 取代預設的聲音設定；沒給時與原本相同。
+export async function captureMedia(mediaDevices, { isCancelled = () => false, audio = null } = {}) {
+  const preferred = audio ? { ...PREFERRED_MEDIA_CONSTRAINTS, audio: audio.preferred } : PREFERRED_MEDIA_CONSTRAINTS;
+  const fallback = audio ? { ...FALLBACK_MEDIA_CONSTRAINTS, audio: audio.fallback } : FALLBACK_MEDIA_CONSTRAINTS;
   try {
-    return { stream: await mediaDevices.getUserMedia(PREFERRED_MEDIA_CONSTRAINTS), fallback: false };
+    return { stream: await mediaDevices.getUserMedia(preferred), fallback: false };
   } catch (failure) {
     // 使用者已按停止時不再重試，交回呼叫端依原本流程清理。
     if (isCancelled() || !FALLBACK_ERRORS.has(failure?.name)) throw failure;
-    return { stream: await mediaDevices.getUserMedia(FALLBACK_MEDIA_CONSTRAINTS), fallback: true };
+    return { stream: await mediaDevices.getUserMedia(fallback), fallback: true };
   }
 }
 
@@ -474,6 +477,29 @@ export class PeerSession {
         if (!await applySenderLimit(sender, maxBitrate, degradationPreference, scale)) applied = false;
       }
       return applied;
+    }).then((result) => result === true, () => false);
+  }
+
+  // 聲音的位元率上限（演出模式）：null 代表拿掉上限，回到瀏覽器預設。排在 SDP 佇列之後，不重新協商；
+  // 瀏覽器拒絕時回傳 false，聲音照原本的位元率送出。
+  limitAudio(maxBitrate) {
+    return this.enqueue(async () => {
+      if (typeof this.pc.getSenders !== "function") return false;
+      const senders = this.pc.getSenders().filter((sender) => (
+        sender?.track?.kind === "audio" && typeof sender.getParameters === "function" && typeof sender.setParameters === "function"
+      ));
+      if (!senders.length) return false;
+      for (const sender of senders) {
+        if (this.closed) return false;
+        const parameters = sender.getParameters();
+        if (!parameters?.encodings?.length) return false;
+        for (const encoding of parameters.encodings) {
+          if (maxBitrate === null) delete encoding.maxBitrate;
+          else encoding.maxBitrate = maxBitrate;
+        }
+        await sender.setParameters(parameters);
+      }
+      return true;
     }).then((result) => result === true, () => false);
   }
 
