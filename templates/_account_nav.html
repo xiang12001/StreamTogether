@@ -1,11 +1,11 @@
-{# 全站頂部導覽列；aria-current 標出目前頁面。 #}
+{# 全站頂部導覽列；aria-current 標出目前頁面。單房間沒有頻道目錄與搜尋，相關連結只在頻道頁啟用時出現。 #}
 {% macro nav_link(endpoint, label, channel=none) -%}
 <a href="{{ url_for(endpoint, channel=channel) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
 {%- endmacro %}
 <a id="skip-navigation" class="skip-link" href="#main-content">跳至主要內容</a>
 <nav class="account-nav" aria-label="帳號與主要頁面">
   <a class="brand" href="{{ url_for('index') }}" aria-label="StreamTogether 首頁">
-    <span class="brand-mark" aria-hidden="true">ST</span>
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" focusable="false"><path d="M8 5.5v13l11-6.5z"></path></svg></span>
     <span class="brand-name">StreamTogether</span>
   </a>
   <div class="nav-links">
@@ -29,20 +29,40 @@
     {{ nav_link('index', '首頁') }}
     {{ nav_link('watch', '觀看直播', socket_channel or none) }}
     {% if current_user %}
-    {{ nav_link('broadcast', '主播後台', socket_channel or none) }}
     {{ nav_link('chat', '聊天室', socket_channel or none) }}
     {% endif %}
     {% endif %}
   </div>
+  {% if config.get('CHANNEL_PAGES_ENABLED') %}
+  <form class="nav-search" role="search" action="{{ url_for('index') }}" method="get">
+    <label class="visually-hidden" for="nav-search-input">搜尋頻道</label>
+    <input id="nav-search-input" type="search" name="q" maxlength="80" placeholder="搜尋頻道、主播或標題" autocomplete="off">
+    <input type="hidden" name="view" value="all">
+    <button class="secondary-button" type="submit">搜尋</button>
+  </form>
+  {% endif %}
   <div class="nav-account">
-    <button id="theme-toggle" class="secondary-button theme-toggle" type="button" aria-label="切換色彩模式" aria-pressed="false" hidden>切換色彩</button>
     {% if current_user %}
-    <span>登入帳號：<strong>{{ current_user.username }}</strong></span>
-    <form action="{{ url_for('auth.logout') }}" method="post">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="secondary-button" type="submit">登出</button>
-    </form>
+    {# 單房間直接進主播後台；多房間由 my_studio 轉到自己的控制台。主播後台本身已有「開始直播」按鈕，這裡不重複。 #}
+    {% if request.endpoint != 'broadcast' %}
+    <a class="button nav-golive" href="{% if config.get('CHANNEL_PAGES_ENABLED') %}{{ url_for('my_studio') }}{% else %}{{ url_for('broadcast', channel=socket_channel or none) }}{% endif %}">開始直播</a>
+    {% endif %}
+    <details class="account-menu" data-popover>
+      <summary aria-label="帳號選單：{{ current_user.username }}">
+        <span class="account-avatar" aria-hidden="true">{{ current_user.username[:1] | upper }}</span>
+        <span class="account-name">{{ current_user.username }}</span>
+      </summary>
+      <div class="account-panel">
+        <p>登入帳號：<strong>{{ current_user.username }}</strong></p>
+        <button id="theme-toggle" class="secondary-button theme-toggle" type="button" aria-label="切換色彩模式" aria-pressed="false" hidden>切換色彩</button>
+        <form action="{{ url_for('auth.logout') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="secondary-button" type="submit">登出</button>
+        </form>
+      </div>
+    </details>
     {% else %}
+    <button id="theme-toggle" class="secondary-button theme-toggle" type="button" aria-label="切換色彩模式" aria-pressed="false" hidden>切換色彩</button>
     <a class="button secondary" href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}">登入</a>
     <a class="button" href="{{ url_for('auth.register', next=request.full_path.rstrip('?')) }}">註冊</a>
     {% endif %}

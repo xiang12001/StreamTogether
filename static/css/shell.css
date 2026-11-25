@@ -1,0 +1,395 @@
+/* 全站外框：頂部導覽列與左側欄。顏色取自 style.css／platform.css 的變數，深淺主題共用。 */
+:root {
+  --sidebar-w: 240px;
+  --sidebar-rail: 68px;
+}
+
+/* ===== 頂部導覽列 ===== */
+.account-nav {
+  padding: 0.35rem clamp(0.75rem, 1.5vw, 1.25rem);
+}
+
+/* 品牌：紫色圓角方塊加播放圖示 */
+.brand {
+  min-height: 2.75rem;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--accent);
+}
+
+.brand-mark svg {
+  fill: currentColor;
+}
+
+/* 選單展開時要能超出導覽列；連結列自己的橫向捲動不受影響。 */
+.nav-account {
+  margin-left: auto;
+}
+
+.nav-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 26rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.account-nav .nav-search {
+  display: flex;
+}
+
+.nav-search input[type="search"] {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+}
+
+.nav-search input[type="search"]::placeholder {
+  color: var(--text-faint);
+}
+
+.account-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.account-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.account-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.account-menu > summary:hover,
+.account-menu[open] > summary {
+  background: var(--surface-2);
+}
+
+.account-avatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 800;
+}
+
+/* 蓋過 auth.css 的手機規則（導覽列的文字一律隱藏）：頭像要留著。 */
+.nav-account .account-avatar {
+  display: grid;
+  color: #fff;
+}
+
+.account-name {
+  max-width: 9rem;
+}
+
+.account-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 13rem;
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.account-panel p {
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.account-panel form {
+  display: grid;
+}
+
+.account-panel button {
+  width: 100%;
+}
+
+/* ===== 左側欄 ===== */
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  align-items: start;
+}
+
+.app-shell:has(> .live-sidebar[data-collapsed="true"]) {
+  grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
+}
+
+.live-sidebar {
+  position: sticky;
+  top: var(--topbar-h);
+  height: calc(100vh - var(--topbar-h));
+  height: calc(100dvh - var(--topbar-h));
+  padding: var(--space-3) var(--space-2);
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.sidebar-title {
+  padding-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.sidebar-section + .sidebar-section {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+/* 圖示用邊框畫箭頭，不需要圖檔；方向隨收合狀態翻轉。 */
+.sidebar-toggle {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.sidebar-toggle:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.sidebar-toggle::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateX(2px) rotate(45deg);
+}
+
+.live-sidebar[data-collapsed="true"] .sidebar-toggle::before {
+  transform: translateX(-2px) rotate(225deg);
+}
+
+.sidebar-list {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 3.25rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sidebar-item:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.sidebar-avatar {
+  position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--accent);
+  font-weight: 800;
+}
+
+.sidebar-item:not(.is-live) .sidebar-avatar {
+  filter: grayscale(1);
+  opacity: 0.75;
+}
+
+.sidebar-item.is-live .sidebar-avatar {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--live-badge);
+}
+
+.sidebar-avatar-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sidebar-text {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sidebar-name,
+.sidebar-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-name {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.sidebar-detail {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.sidebar-viewers {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-viewers::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live-badge);
+}
+
+.sidebar-empty {
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* 收合：一排頭像。文字仍在連結的 aria-label 與 title。 */
+.live-sidebar[data-collapsed="true"] .sidebar-title,
+.live-sidebar[data-collapsed="true"] .sidebar-text,
+.live-sidebar[data-collapsed="true"] .sidebar-viewers,
+.live-sidebar[data-collapsed="true"] .sidebar-empty {
+  display: none;
+}
+
+.live-sidebar[data-collapsed="true"] .sidebar-head,
+.live-sidebar[data-collapsed="true"] .sidebar-item {
+  justify-content: center;
+}
+
+/* ===== 投票：觀看頁與主播後台共用 ===== */
+.poll-panel #poll-question {
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+/* 進度條底色跟著主題，不用瀏覽器預設的白色。 */
+.poll-option progress {
+  height: 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  appearance: none;
+}
+
+.poll-option progress::-webkit-progress-bar {
+  background: var(--surface-3);
+}
+
+.poll-option progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.poll-option progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+/* 約 700px 以下：側欄收起，從首頁找直播。 */
+@media (max-width: 43.75rem) {
+  .app-shell,
+  .app-shell:has(> .live-sidebar[data-collapsed="true"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .live-sidebar {
+    display: none;
+  }
+}
+
+/* 單列的導覽列：空間不夠時先縮搜尋與連結列，帳號選單不會被擠出頁面（多房間的連結較多）。 */
+@media (min-width: 60.01rem) {
+  .nav-account {
+    flex-shrink: 0;
+  }
+
+  .nav-search {
+    flex-shrink: 20;
+    min-width: 11rem;
+  }
+}
+
+@media (max-width: 60rem) {
+  .nav-search {
+    order: 3;
+    flex: 1 1 100%;
+  }
+
+  .account-name {
+    display: none;
+  }
+}
+
+/* 手機：開始直播留在選單旁，品牌文字已由 platform.css 隱藏。 */
+@media (max-width: 38rem) {
+  .account-panel {
+    max-width: calc(100vw - 1.5rem);
+  }
+}

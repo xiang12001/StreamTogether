@@ -1,0 +1,588 @@
+/* 觀看頁版面：左側欄｜播放器與資訊｜聊天室。載入順序在最後，覆寫 media.css、chat.css 的舊版面；
+   元素 id 與 JavaScript 用到的 class 都沒有改。 */
+.watch-page {
+  max-width: none;
+  padding: var(--space-4);
+}
+
+.watch-layout {
+  grid-template-columns: minmax(0, 1fr) 350px;
+}
+
+/* ===== 播放器 ===== */
+/* 控制列依播放器寬度決定要不要顯示文字；z-index 讓展開的畫質選單疊在下方內容之上。 */
+.watch-player {
+  position: relative;
+  z-index: 2;
+  container: player / inline-size;
+}
+
+/* 影片左上角：LIVE 與觀看人數，直播中才顯示（與 LIVE 徽章相同，只看既有按鈕狀態）。 */
+.stage-live {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 2;
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .stage-live {
+  display: flex;
+}
+
+.stage-live .badge,
+.stage-viewers {
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.stage-viewers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.66);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-viewers svg {
+  fill: currentColor;
+}
+
+/* 單房間未開播的提示：此時沒有影音可以播放，直接蓋住整個畫面（含原生控制列）。 */
+.stage-idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  color: #ececf1;
+  background: radial-gradient(circle at 50% 45%, rgba(124, 58, 237, 0.2), transparent 62%), #12121a;
+  text-align: center;
+}
+
+.stage-idle svg {
+  padding: 10px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  fill: currentColor;
+  box-sizing: content-box;
+}
+
+.stage-idle strong {
+  font-size: var(--fs-lg);
+}
+
+.stage-idle span {
+  color: #c9c9d4;
+  font-size: var(--fs-sm);
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .stage-idle {
+  display: none;
+}
+
+/* 自動播放被擋下時的播放鍵：放在畫面中央，最容易看到。 */
+.stage-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  min-height: 3.25rem;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+}
+
+.stage-play::before {
+  content: "";
+  border: solid transparent;
+  border-width: 8px 0 8px 13px;
+  border-left-color: currentColor;
+}
+
+/* ===== 控制列 =====
+   預設是影片下方的一列（觸控裝置與窄螢幕）；有滑鼠的寬螢幕改成浮在原生播放控制上方。 */
+.player-bar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px 0;
+  --bar-off: var(--bg);
+  --bar-off-icon: var(--text-muted);
+}
+
+.watch-page .player-bar button,
+.quality-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.watch-page .player-bar button:hover:not(:disabled),
+.quality-gear:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.watch-page .player-bar button[aria-pressed="true"]:not(:disabled),
+.quality-menu[open] .quality-gear {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.watch-page .player-bar button:disabled {
+  color: var(--text-faint);
+}
+
+/* 圖示：以 mask 套用文字顏色，不載入外部圖檔；按鈕文字仍由 JavaScript 設定。 */
+.player-bar button::before,
+.quality-gear::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--bar-icon) center / contain no-repeat;
+  mask: var(--bar-icon) center / contain no-repeat;
+}
+
+#danmaku-toggle { --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 4v2h7V8H7Zm3 4v2h7v-2h-7Z'/%3E%3C/svg%3E"); }
+#caption-toggle { --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm1 8v2h5v-2H5Zm7 0v2h7v-2h-7Zm-7-4v2h9V9H5Zm11 0v2h3V9h-3Z'/%3E%3C/svg%3E"); }
+#tts-toggle { --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 9h4l5-4v14l-5-4H4V9Zm12-1.5a6 6 0 0 1 0 9V14a3.5 3.5 0 0 0 0-4V7.500Zm0-4.300a10 10 0 0 1 0 17.600v-2.300a8 8 0 0 0 0-13V3.200Z'/%3E%3C/svg%3E"); }
+#gift-fx-toggle { --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 6.500C11 3 6 2.500 6 5.500c0 .6.2 1.100.5 1.500H3v4h8V7h2v4h8V7h-3.500c.3-.4.500-.9.500-1.500 0-3-5-2.500-6 1ZM4 13h7v8H4v-8Zm9 0h7v8h-7v-8Z'/%3E%3C/svg%3E"); }
+#theater-toggle { --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm1 2v10h11V7H4Zm13 0v10h3V7h-3Z'/%3E%3C/svg%3E"); }
+.quality-gear { --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='m10 2-.5 2.600a8 8 0 0 0-2 1.200L5 5 3 8.500l2 1.700a8 8 0 0 0 0 2.300v1.300L3 15.500 5 19l2.500-.8a8 8 0 0 0 2 1.200L10 22h4l.5-2.600a8 8 0 0 0 2-1.200l2.500.8 2-3.500-2-1.700a8 8 0 0 0 0-3.600l2-1.700L19 5l-2.500.8a8 8 0 0 0-2-1.200L14 2h-4Zm2 6.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7Z'/%3E%3C/svg%3E"); }
+
+/* 畫質選單：齒輪展開，選項直接列出。 */
+.quality-menu {
+  position: relative;
+}
+
+.quality-gear {
+  padding: 0;
+  list-style: none;
+}
+
+.quality-gear::-webkit-details-marker {
+  display: none;
+}
+
+.quality-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  display: grid;
+  gap: var(--space-2);
+  width: min(19rem, calc(100vw - 2rem));
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.quality-panel select {
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-1);
+  overflow: hidden;
+}
+
+.quality-panel option {
+  padding: 11px var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+}
+
+.quality-panel option:checked {
+  color: #fff;
+  background: var(--accent) linear-gradient(0deg, var(--accent), var(--accent));
+}
+
+@media (hover: hover) and (min-width: 43.76rem) {
+  /* 原生控制列大約 3rem 高；浮動列疊在它上面，靠右排。 */
+  .player-bar {
+    position: absolute;
+    right: var(--space-3);
+    bottom: 3.5rem;
+    left: var(--space-3);
+    padding: 0;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+    pointer-events: none;
+    --bar-off: #16161d;
+    --bar-off-icon: #b9b9c6;
+  }
+
+  /* 只認鍵盤焦點（focus-visible）：用滑鼠按過播放鍵或開關後，滑鼠移開就要淡出。 */
+  .watch-player:hover:not(.is-idle) .player-bar,
+  .player-bar:hover,
+  .player-bar:has(:focus-visible),
+  .player-bar:has(.quality-menu[open]),
+  .watch-page:not(:has(#reaction-heart:not(:disabled))) .player-bar {
+    opacity: 1;
+  }
+
+  .watch-player:hover .player-bar > *,
+  .player-bar:has(:focus-visible) > *,
+  .player-bar:has(.quality-menu[open]) > *,
+  .watch-page:not(:has(#reaction-heart:not(:disabled))) .player-bar > * {
+    pointer-events: auto;
+  }
+
+  /* 疊在影片上：固定深色底，深淺主題相同。 */
+  .watch-page .player-bar button,
+  .quality-gear {
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #f2f2f7;
+    background: rgba(18, 18, 24, 0.82);
+  }
+
+  .watch-page .player-bar button:hover:not(:disabled),
+  .quality-gear:hover {
+    color: #fff;
+    background: rgba(58, 58, 72, 0.94);
+  }
+
+  .watch-page .player-bar button[aria-pressed="true"]:not(:disabled),
+  .quality-menu[open] .quality-gear {
+    color: #d9c9ff;
+    border-color: #9b6bff;
+    background: rgba(52, 28, 100, 0.9);
+  }
+
+  .watch-page .player-bar button:disabled {
+    color: #a1a1b3;
+  }
+
+  /* 未開播：單房間的提示蓋住原生控制，控制列可以貼近底部；頻道頁的離線提示仍看得到控制列，往上讓開。 */
+  .watch-page:not(:has(#reaction-heart:not(:disabled))) .player-bar {
+    bottom: var(--space-4);
+  }
+
+  .watch-player:has(#channel-offline:not([hidden])) .player-bar {
+    bottom: 5.5rem;
+  }
+
+  .quality-panel {
+    top: auto;
+    bottom: calc(100% + 8px);
+  }
+
+  /* 控制列出現時字幕上移，不被蓋住。 */
+  .watch-page .watch-player:hover:not(.is-idle) .caption-box,
+  .watch-page .watch-player:has(.player-bar :focus-visible) .caption-box,
+  .watch-page .watch-player:has(.quality-menu[open]) .caption-box {
+    margin-bottom: 7.25rem;
+  }
+}
+
+/* ===== 直播資訊列 ===== */
+.stream-info {
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+}
+
+.avatar-ring {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.avatar-ring .streamer-avatar {
+  width: 3.5rem;
+  height: 3.5rem;
+  background: var(--accent);
+  font-size: var(--fs-lg);
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .streamer-avatar {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--live-badge);
+}
+
+.avatar-live {
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  display: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: #fff;
+  background: var(--live-badge);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.5;
+  transform: translateX(-50%);
+}
+
+.watch-page:has(#reaction-heart:not(:disabled)) .avatar-live {
+  display: block;
+}
+
+/* 空間不夠時右側的送禮與人數換到下一行，標題不被擠窄。 */
+.stream-info .streamer-meta {
+  flex: 1 1 14rem;
+}
+
+.stream-host-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.stream-host-line strong {
+  overflow-wrap: anywhere;
+}
+
+/* 未開播時主播名稱只有「—」：單房間整行收起。 */
+.watch-page:not(:has(#reaction-heart:not(:disabled))) .stream-host-line:not(:has(.stream-category)) {
+  display: none;
+}
+
+.stream-category {
+  padding: 1px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.stream-info .streamer-title h1 {
+  font-size: 1.125rem;
+}
+
+.stream-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.stream-info .stream-facts {
+  margin: 0;
+}
+
+/* 送禮：跳到下方的禮物區，標題列固定時留出高度。 */
+#gift-panel {
+  scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
+}
+
+/* 聊天室的緊湊排版在 chat-compact.css（與主播後台共用）。 */
+
+/* 點數與每日領點：聊天室最下方。 */
+.watch-chat .chat-points {
+  justify-content: space-between;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.watch-chat .chat-points.is-guest {
+  display: none;
+}
+
+.watch-chat .daily-claim {
+  min-height: 2.75rem;
+}
+
+/* ===== 下方資訊 ===== */
+.details-top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.details-top .poll-panel,
+.details-top .channel-header {
+  margin: 0;
+}
+
+.details-top .channel-header {
+  grid-column: 1 / -1;
+}
+
+.watch-page #interaction-refresh {
+  margin-top: var(--space-3);
+  font-size: var(--fs-sm);
+}
+
+.watch-page .title-field input,
+.watch-page .media-stats summary {
+  min-height: 2.75rem;
+}
+
+.watch-page .playback-note {
+  text-align: left;
+}
+
+/* ===== 約 1100px 以下：聊天室在播放器下方 ===== */
+@media (max-width: 68.75rem) {
+  .watch-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 播放器不夠高時畫質選單往下展開，不會被頂部導覽列擋住；劇場模式的影片一定夠高。 */
+@container player (max-width: 46rem) {
+  .watch-page:not(.theater-mode) .quality-panel {
+    top: calc(100% + 8px);
+    bottom: auto;
+  }
+}
+
+/* ===== 播放器較窄：控制列只留圖示，一列放得下 ===== */
+@container player (max-width: 38rem) {
+  .watch-page .player-bar button {
+    position: relative;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .player-bar button::before,
+  .quality-gear::before {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* 只有圖示時，開與關不能只差一點顏色：開是實心紫底白圖示；關是虛線空心框、灰圖示加斜線。 */
+  .watch-page .player-bar button[aria-pressed="true"]:not(:disabled) {
+    border-color: var(--accent);
+    color: #fff;
+    background: var(--accent);
+  }
+
+  .watch-page .player-bar button[aria-pressed="true"]:hover:not(:disabled) {
+    border-color: var(--accent-hover);
+    color: #fff;
+    background: var(--accent-hover);
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]:not(#theater-toggle) {
+    border-style: dashed;
+    background: var(--bar-off);
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]:not(#theater-toggle):not(:disabled) {
+    color: var(--bar-off-icon);
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]:not(#theater-toggle):hover:not(:disabled) {
+    border-color: currentColor;
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]::after {
+    content: "";
+    position: absolute;
+    width: 34px;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    box-shadow: 0 0 0 1.5px var(--bar-off);
+    transform: rotate(-45deg);
+  }
+
+  /* 劇場模式不是開關內容，關閉時不畫斜線。 */
+  .watch-page .player-bar #theater-toggle::after {
+    content: none;
+  }
+}
+
+/* ===== 約 700px 以下 ===== */
+@media (max-width: 43.75rem) {
+  .player-bar {
+    justify-content: space-between;
+    padding: 6px var(--space-3);
+  }
+
+  .stream-actions {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 38rem) {
+  .watch-page {
+    padding: var(--space-2) var(--space-3) var(--space-6);
+  }
+
+  .stage-live {
+    top: var(--space-2);
+    left: var(--space-2);
+  }
+
+  .stage-idle svg {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+/* ===== 劇場模式 ===== */
+body:has(.watch-page.theater-mode) .live-sidebar {
+  display: none;
+}
+
+body:has(.watch-page.theater-mode) .app-shell {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.watch-page.theater-mode {
+  padding: 0;
+}
+
+.watch-page.theater-mode .watch-chat {
+  border-radius: 0;
+}
+
+/* 觸控裝置或窄螢幕的控制列在影片下方，聊天室高度要扣掉它，影片＋控制列＋聊天室剛好一個視窗。 */
+@media (max-width: 43.75rem), (hover: none) and (max-width: 68.75rem) {
+  .watch-page.theater-mode .player-bar {
+    padding: 6px var(--space-3);
+    background: var(--surface);
+  }
+
+  .watch-page.theater-mode .watch-chat {
+    height: calc(100vh - min(56.25vw, 45vh) - 56px);
+    height: calc(100dvh - min(56.25vw, 45dvh) - 56px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-bar {
+    transition: none;
+  }
+}

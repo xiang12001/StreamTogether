@@ -1,0 +1,21 @@
+{# 左側欄：正在直播（多房間登入後另有追蹤中）。單房間讀 /api/live，頻道頁啟用時讀 /api/channels；
+   內容由 sidebar.js 以 textContent 產生。收合成一排頭像的偏好只存在這個瀏覽器。 #}
+<aside id="live-sidebar" class="live-sidebar" aria-label="正在直播的頻道"
+       data-source="{{ 'channels' if config.get('CHANNEL_PAGES_ENABLED') else 'single' }}"
+       data-watch-url="{{ url_for('watch', channel=socket_channel or none) }}">
+  <div class="sidebar-head">
+    <h2 class="sidebar-title">正在直播</h2>
+    <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="live-sidebar" aria-label="收合側欄" title="收合側欄"></button>
+  </div>
+  <section class="sidebar-section" data-view="live" aria-label="正在直播">
+    <ul class="sidebar-list"></ul>
+    <p class="sidebar-empty">目前沒有人直播。</p>
+  </section>
+  {% if config.get('CHANNEL_PAGES_ENABLED') and current_user %}
+  <section class="sidebar-section" data-view="following" aria-label="追蹤中">
+    <h2 class="sidebar-title">追蹤中</h2>
+    <ul class="sidebar-list"></ul>
+    <p class="sidebar-empty">還沒有追蹤的頻道。</p>
+  </section>
+  {% endif %}
+</aside>

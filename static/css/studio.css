@@ -1,0 +1,431 @@
+/* 主播後台版面：左欄功能分區｜中間預覽與控制｜右欄聊天室管理。載入順序在最後，覆寫 media.css、chat.css 的舊版面；
+   元素 id 與 JavaScript 用到的 class 都沒有改。 */
+.studio-page {
+  max-width: none;
+  padding: var(--space-4) clamp(0.75rem, 1.5vw, 1.25rem) var(--space-6);
+}
+
+/* ===== 標題列：狀態與人數 ===== */
+.studio-header {
+  margin-bottom: var(--space-3);
+}
+
+.studio-title h1 {
+  font-size: 1.375rem;
+}
+
+.studio-stats {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.studio-stat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+
+.studio-stat dt {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.studio-stat dd,
+.studio-stat .stat-value,
+.studio-page:has(#toggle-camera:not(:disabled)) .studio-stat .stat-value {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 三欄 ===== */
+.studio-layout {
+  grid-template-columns: 20rem minmax(0, 1fr) 21.5rem;
+  grid-template-areas:
+    "tools main side"
+    "tools cards side";
+}
+
+.studio-main {
+  grid-area: main;
+}
+
+.studio-tools {
+  grid-area: tools;
+}
+
+.studio-side {
+  grid-area: side;
+}
+
+/* 左欄與右欄固定在視窗內，各自捲動。 */
+.studio-tools,
+.studio-side {
+  position: sticky;
+  top: calc(var(--topbar-h) + var(--space-3));
+}
+
+.studio-tools {
+  display: grid;
+  gap: var(--space-2);
+  max-height: calc(100vh - var(--topbar-h) - 4.5rem - var(--space-3) * 2);
+  max-height: calc(100dvh - var(--topbar-h) - 4.5rem - var(--space-3) * 2);
+  padding-right: 2px;
+  overflow-y: auto;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.studio-tools-title {
+  display: grid;
+  gap: 2px;
+  font-size: var(--fs-base);
+}
+
+.studio-tools-title .muted {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+/* ===== 功能分區 ===== */
+.studio-group {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.studio-group > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  list-style: none;
+  cursor: pointer;
+}
+
+.studio-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.studio-group > summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border: solid var(--text-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.studio-group[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.studio-group > summary:hover {
+  background: var(--surface-2);
+}
+
+.studio-group > summary h3 {
+  flex: 1 1 auto;
+  font-size: var(--fs-sm);
+}
+
+.studio-group-body {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.studio-soon {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: var(--surface-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.studio-hint {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-xs);
+}
+
+.studio-page .filter-bar {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 0;
+}
+
+.studio-page .thumbnail-layout,
+.studio-page .volume-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-page .screen-share-row,
+.studio-page .music-picker,
+.studio-page .volume-grid {
+  margin-top: 0;
+}
+
+.studio-page .screen-share-button {
+  width: 100%;
+}
+
+.studio-page .volume-grid {
+  margin-top: var(--space-2);
+  gap: 0;
+}
+
+.studio-page .screen-options {
+  display: grid;
+  gap: 0;
+}
+
+/* 縮圖框固定黑底，深淺主題都用淺色字。 */
+.studio-page .thumbnail-empty {
+  color: #b9b9c6;
+}
+
+.studio-profile {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.studio-profile summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+/* 投票：分區標題已經是「投票」，面板自己的標題只留給螢幕閱讀器。 */
+.studio-group .poll-panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.studio-group .poll-panel > .card-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.studio-group .poll-panel #interaction-refresh {
+  margin-top: var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+/* ===== 預覽與控制 ===== */
+.studio-page .video-panel {
+  padding: var(--space-3);
+}
+
+.studio-page .video-panel .card-title {
+  margin-bottom: var(--space-2);
+}
+
+.studio-page .preview-tools {
+  gap: var(--space-2);
+}
+
+/* 可以點的地方至少 44px。 */
+.studio-page .preview-tools button,
+.studio-page .title-field input,
+.studio-page .stream-title-field .update-title,
+.studio-page .filter-bar .filter-button,
+.studio-page .poll-create input,
+.studio-page .caption-lang-field select {
+  min-height: 2.75rem;
+}
+
+.studio-page .monitor-field {
+  min-height: 2.75rem;
+  margin-top: 0;
+  cursor: pointer;
+}
+
+.studio-page .monitor-field input {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.studio-page .volume-field {
+  grid-template-columns: 5rem minmax(0, 1fr) 3rem;
+}
+
+.studio-page .volume-field input[type="range"] {
+  height: 2.75rem;
+}
+
+.studio-page .studio-controls {
+  margin-top: var(--space-3);
+}
+
+.studio-page .video-panel .media-status {
+  margin-top: var(--space-2);
+}
+
+.studio-cards {
+  display: grid;
+  grid-area: cards;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* ===== 聊天室管理：撐滿右欄高度 ===== */
+.studio-side .host-chat {
+  display: flex;
+  flex-direction: column;
+  /* 扣掉標題列（約 4.5rem）：頁面還沒捲動時，輸入區就完整留在視窗內。 */
+  height: calc(100vh - var(--topbar-h) - 4.5rem - var(--space-3) * 2);
+  height: calc(100dvh - var(--topbar-h) - 4.5rem - var(--space-3) * 2);
+  min-height: 26rem;
+}
+
+.studio-side .host-chat > .card-title,
+.studio-side .host-chat > .stats-note {
+  margin: 0;
+}
+
+.studio-side .host-chat > .conversation {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 8rem;
+}
+
+.studio-side .host-chat > #chat-form,
+.studio-side .host-chat > .chat-pinned {
+  margin: 0;
+}
+
+/* 刪除與置頂：有滑鼠時移到留言上才出現，鍵盤聚焦也會出現；觸控裝置一直顯示。 */
+.host-chat .delete-message,
+.host-chat .pin-message,
+.host-chat .unpin-message {
+  min-height: 2.75rem;
+  margin-top: 4px;
+}
+
+@media (hover: hover) {
+  .host-chat #messages .chat-message {
+    display: flow-root;
+  }
+
+  .host-chat #messages .delete-message,
+  .host-chat #messages .pin-message,
+  .host-chat #messages .unpin-message {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    z-index: 1;
+    margin: 0;
+    box-shadow: var(--shadow-card);
+    opacity: 0;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  /* 兩個按鈕並排：刪除在左、置頂在右。 */
+  .host-chat #messages .delete-message:has(+ .pin-message) {
+    right: 4.25rem;
+  }
+
+  .host-chat #messages .delete-message:has(+ .unpin-message) {
+    right: 5.75rem;
+  }
+
+  .host-chat #messages .chat-message:hover .delete-message,
+  .host-chat #messages .chat-message:hover .pin-message,
+  .host-chat #messages .chat-message:hover .unpin-message,
+  .host-chat #messages .chat-message:focus-within .delete-message,
+  .host-chat #messages .chat-message:focus-within .pin-message,
+  .host-chat #messages .chat-message:focus-within .unpin-message {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* 有管理按鈕的留言不另外浮出時間，避免重疊。 */
+  .host-chat #messages .chat-message:has(> button):hover .message-meta time {
+    clip-path: inset(50%);
+  }
+}
+
+/* ===== 約 1200px 以下：功能分區移到預覽下方，聊天室留在右側 ===== */
+@media (max-width: 75rem) {
+  .studio-layout {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+    grid-template-areas:
+      "main side"
+      "tools side"
+      "cards side";
+  }
+
+  .studio-tools {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* ===== 平板與手機：單欄，預覽 → 功能 → 聊天室 → 其他資訊 ===== */
+@media (max-width: 62rem) {
+  .studio-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "tools"
+      "side"
+      "cards";
+  }
+
+  .studio-side {
+    position: static;
+  }
+
+  .studio-side .host-chat {
+    height: 34rem;
+  }
+}
+
+@media (max-width: 38rem) {
+  .studio-page {
+    padding: var(--space-2) var(--space-3) var(--space-6);
+  }
+
+  .studio-page .video-panel {
+    padding: var(--space-2);
+  }
+
+  .studio-page .preview-tools .muted {
+    flex: 1 1 100%;
+  }
+
+  .studio-page .preview-tools button {
+    flex: 1 1 auto;
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-group > summary::before {
+    transition: none;
+  }
+}
