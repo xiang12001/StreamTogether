@@ -10,6 +10,8 @@ import stat
 
 from dotenv import dotenv_values
 
+from turn import turn_urls_from_setting, valid_turn_secret, valid_turn_ttl
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,6 +44,34 @@ def valid_email(value):
     return isinstance(value, str) and re.fullmatch(
         r"[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}", value
     ) is not None
+
+
+def validate_turn(settings):
+    """TURN 關閉時要完全空白，開啟時要完整；錯誤訊息不含設定值。"""
+    enabled = str(settings.get("TURN_ENABLED") or "0")
+    relay_only = str(settings.get("TURN_RELAY_ONLY") or "0")
+    if enabled == "0":
+        if settings.get("TURN_SHARED_SECRET") or settings.get("TURN_URLS") or relay_only != "0":
+            return ["TURN：TURN_ENABLED=0 時，TURN_URLS、TURN_SHARED_SECRET 保持空白，TURN_RELAY_ONLY 為 0。"]
+        return []
+    errors = []
+    if enabled != "1":
+        errors.append("TURN_ENABLED：只能是 0 或 1。")
+    try:
+        urls = turn_urls_from_setting(settings.get("TURN_URLS") or "")
+        if not urls:
+            errors.append("TURN_URLS：啟用 TURN 時必須填入 turn:／turns: 網址。")
+    except RuntimeError as error:
+        errors.append(str(error))
+    if not valid_turn_secret(settings.get("TURN_SHARED_SECRET")):
+        errors.append("TURN_SHARED_SECRET：需使用至少 32 字元的獨立隨機密鑰，且與 coturn 設定相同。")
+    if settings.get("TURN_SHARED_SECRET") and settings.get("TURN_SHARED_SECRET") == settings.get("SECRET_KEY"):
+        errors.append("TURN_SHARED_SECRET：不可與 SECRET_KEY 相同。")
+    if settings.get("TURN_TTL_SECONDS") and valid_turn_ttl(settings.get("TURN_TTL_SECONDS")) is None:
+        errors.append("TURN_TTL_SECONDS：必須介於 600 至 86400。")
+    if relay_only not in ("0", "1"):
+        errors.append("TURN_RELAY_ONLY：只能是 0 或 1。")
+    return errors
 
 
 def validate_settings(settings):
@@ -81,8 +111,7 @@ def validate_settings(settings):
         errors.append("SESSION_HOURS：必須介於 1 至 168。")
     if str(settings.get("PORT", "5000")) != "5000":
         errors.append("PORT：Gunicorn 與 Caddy 範本固定使用本機 5000。")
-    if str(settings.get("TURN_ENABLED", "0")) != "0" or settings.get("TURN_SHARED_SECRET") or settings.get("TURN_URLS"):
-        errors.append("TURN：本階段尚未整合 coturn，TURN_ENABLED 應為 0，金鑰保持空白。")
+    errors += validate_turn(settings)
     for name in ("SECRET_KEY", "MYSQL_PASSWORD", "APP_DOMAIN", "ACME_EMAIL"):
         value = settings.get(name)
         if isinstance(value, str) and any(ord(char) < 32 or ord(char) == 127 for char in value):

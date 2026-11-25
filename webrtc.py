@@ -40,7 +40,7 @@ VIEWER_TO_HOST = "viewer_to_host"
 
 
 def ice_servers_from_setting(value):
-    """只接受無帳密的 STUN URL；日後的短時效 TURN 憑證由後端另外加入。"""
+    """只接受無帳密的 STUN URL；短時效的 TURN 帳密由 turn.py 另外加入。"""
     if not isinstance(value, str):
         raise RuntimeError("WEBRTC_STUN_URLS 必須是逗號分隔的 STUN URL。")
     urls = []

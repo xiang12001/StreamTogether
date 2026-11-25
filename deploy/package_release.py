@@ -11,7 +11,7 @@ import zipfile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "database.py",
-              "gifts.py", "webrtc.py", "schema.sql", "schema.mysql.sql", "requirements.txt",
+              "gifts.py", "webrtc.py", "turn.py", "schema.sql", "schema.mysql.sql", "requirements.txt",
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
@@ -25,18 +25,19 @@ DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile"
                 "caddy.service.d/streamtogether.conf", "mysql/streamtogether.cnf", "requirements.txt",
                 "wsgi.py", "check_config.py", "validate_caddy.py", "package_release.py",
                 "backup_sqlite.py", "init_mysql.py", "migrate_sqlite_to_mysql.py",
+                "coturn/turnserver.conf.example", "coturn/PORTS.md",
                 "migrate_gifts.py", "rollback_gifts.py",
                 "migrate_points_superchat.py", "rollback_points_superchat.py", "migrate_interactions.py")
 
 # 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
-PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.py", "webrtc.py",
+PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.py", "webrtc.py", "turn.py",
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
                          "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py", "rooms.py",
                          "room_migration.py", "channel_migration.py",
                          "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "captions.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
-    "README.md", "DEPLOY.md", "package_release.py",
+    "README.md", "DEPLOY.md", "coturn/PORTS.md", "package_release.py",
 ))
 PRODUCTION_ASSET_FILES = (
     "templates/index.html", "templates/chat.html", "templates/broadcast.html", "templates/watch.html",
@@ -55,6 +56,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/webrtc-common.js", "static/js/gifts.js", "static/js/danmaku.js", "static/js/studio-effects.js",
     "static/js/speech.js",
     "static/js/interactions.js",
+    "static/js/connection-type.js",
     "static/js/latency-test.js",
     "static/js/viewer-quality.js",
     "static/js/theater.js",

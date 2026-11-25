@@ -21,6 +21,7 @@ from latency import register_latency_handlers
 from live_info import format_elapsed, public_live_info, register_live_info_handlers
 from quality import register_quality_handlers
 from thumbnail import register_thumbnail_handlers, thumbnail_data
+from turn import ice_response, turn_from_settings
 from webrtc import DEFAULT_STUN_URLS, LiveRoom, ice_servers_from_setting, register_webrtc_handlers
 from rooms import RoomSocketIO, RoomUnavailable, using_room
 
@@ -50,6 +51,12 @@ def create_app(test_config=None):
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=settings.get("SESSION_COOKIE_SECURE", "0") == "1",
         WEBRTC_STUN_URLS=settings.get("WEBRTC_STUN_URLS", DEFAULT_STUN_URLS),
+        # TURN（turn.py）：TURN_ENABLED 不是 1 時完全不動作。
+        TURN_ENABLED=settings.get("TURN_ENABLED") or "0",
+        TURN_URLS=settings.get("TURN_URLS") or "",
+        TURN_SHARED_SECRET=settings.get("TURN_SHARED_SECRET") or "",
+        TURN_TTL_SECONDS=settings.get("TURN_TTL_SECONDS") or "",
+        TURN_RELAY_ONLY=settings.get("TURN_RELAY_ONLY") or "0",
         MULTIROOM_ENABLED=settings.get("MULTIROOM_ENABLED", "0") == "1",
         DEFAULT_CHANNEL_SLUG=settings.get("DEFAULT_CHANNEL_SLUG") or None,
     )
@@ -65,6 +72,7 @@ def create_app(test_config=None):
         raise RuntimeError("SESSION_HOURS 必須介於 1 至 168 小時。")
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=app.config["SESSION_HOURS"])
     app.config["WEBRTC_ICE_SERVERS"] = ice_servers_from_setting(app.config["WEBRTC_STUN_URLS"])
+    app.config["WEBRTC_TURN"] = turn_from_settings(app.config)
     app.extensions["webrtc_room"] = LiveRoom()
     # 聊天限流狀態只在記憶體；正式環境固定 1 個 worker，重新啟動即重設。
     app.extensions["chat_rate_limiter"] = ChatRateLimiter()
@@ -225,8 +233,8 @@ def create_app(test_config=None):
 
     @app.get("/api/ice")
     def ice_configuration():
-        # 統一前端取得 ICE 的入口；未來可於此加入後端產生的短時效 TURN 憑證。
-        response = jsonify(iceServers=app.config["WEBRTC_ICE_SERVERS"], iceTransportPolicy="all")
+        # 統一前端取得 ICE 的入口：STUN 加上每次重新產生的短時效 TURN 帳密（訪客觀眾同樣需要）。
+        response = jsonify(ice_response(app.config["WEBRTC_ICE_SERVERS"], app.config["WEBRTC_TURN"]))
         response.headers["Cache-Control"] = "no-store"
         return response
 

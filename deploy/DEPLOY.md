@@ -14,6 +14,8 @@ L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資
 
 主播聊天室管理與即時投票的正式升級步驟見本文第 16 節，撰寫時同樣**沒有對正式環境做任何操作**。順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。第 14、15 節尚未執行時，第 16 節的工具會把它們的結構一併列出，同一個維護時段照第 16 節做一次即可。
 
+TURN 中繼（`feature/32-turn`）合併後的上線步驟見本文第 17 節。程式與設定範本已完成，撰寫時**沒有連線 Azure、安裝 coturn 或開放任何連接埠**；第 3 節與第 7 節寫的「不開 TURN」是還沒做第 17 節之前的狀態。
+
 ## 0. 原始準備階段的範圍與執行界線
 
 原始 Step 05 準備階段只準備檔案、資料保護流程及本機檢查，當時**沒有實際部署**。第 3 節之後的 SSH、Ubuntu、MySQL、Caddy、systemd、DNS 與 NSG 操作，是 VM 資訊及部署範圍另經確認後才執行的作業手冊，不是準備階段已執行的紀錄。後續實際進度以本文頂端為準。不要整份貼入終端機執行。
@@ -107,7 +109,7 @@ Caddy 範本只使用 HTTP/1.1、HTTP/2，不需 UDP 443／HTTP/3。MySQL 3306�
 
 外連須容許 DNS、套件 HTTPS、ACME HTTPS 與預定 STUN，不直接套用不明的全部封鎖規則。變更 SSH 規則前保留可驗證的管理連線及救援方式，用另一個終端確認新連線。
 
-**不開 TURN 3478／5349 或 relay UDP 範圍，不安裝 coturn。** 影音可能直接在兩個瀏覽器之間傳送；80／443 通了不代表所有 NAT 都能傳影音。後續明確規劃 TURN 後才設定、開埠與實測，不能預先開放整段高位埠。
+**不開 TURN 3478／5349 或 relay UDP 範圍，不安裝 coturn。** 影音可能直接在兩個瀏覽器之間傳送；80／443 通了不代表所有 NAT 都能傳影音。後續明確規劃 TURN 後才設定、開埠與實測（第 17 節），不能預先開放整段高位埠。
 
 DNS A 記錄指向已確認的固定 IPv4；只有真的配置且可達的 IPv6 才加 AAAA。Caddy 公開憑證需要正確 DNS、可達的 80／443 及可寫入的持久憑證目錄，參考 [Automatic HTTPS](https://caddyserver.com/docs/automatic-https)。
 
@@ -225,7 +227,7 @@ sudo chmod 0640 /etc/streamtogether/streamtogether.env
 sudo -u streamtogether /opt/streamtogether/.venv/bin/python -m deploy.check_config --env-file /etc/streamtogether/streamtogether.env
 ```
 
-`TURN_SHARED_SECRET` 暫留空且程式目前不使用。後續 coturn 階段才在私有設定產生共用金鑰、由後端產生短效憑證，不把共用金鑰傳給瀏覽器或放靜態 JS。
+`TURN_ENABLED` 維持 0，`TURN_URLS`、`TURN_SHARED_SECRET` 留空。做第 17 節時才在私有設定產生共用金鑰、由後端產生短效憑證，不把共用金鑰傳給瀏覽器或放靜態 JS。
 
 先放 loopback 設定再啟動 MySQL：
 
@@ -786,3 +788,177 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
 
 - 自動測試只在 Windows 用暫存 SQLite 和 MySQL 替身執行。替身只接受 `SELECT`，用來確認檢查模式不執行 DDL、確認清單不符時不改資料庫。沒有對 L12、正式 MySQL 或本機 `instance/` 的資料庫執行升級。
 - MySQL 的變更清單只用替身驗證過；在真實 MySQL 8 引擎上，`information_schema` 查詢與 `initialize()` 的 DDL 尚未實測。正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，以 Step 05 的結構演練一次 check → apply → check。
+
+## 17. TURN 上線步驟（feature/32-turn，尚未執行）
+
+主播與觀眾在不同網路，直連與 STUN 都打不通時，由 TURN 伺服器（coturn）轉送影音。這一節寫給操作 VM 的組員照著做；每一步都先看「通過」再做下一步。**任何 Azure 操作都要在授權的維護時段進行。**
+
+### 17.0 開始前
+
+- 網站已是包含 `turn.py` 的版本，`https://網域/health` 正常。先做完第 14～16 節的資料庫升級（如果還沒做）。
+- 準備三個值：`<APP_DOMAIN>`（網站網域）、`<PUBLIC_IP>`（VM 的固定公用 IP）、`<VM_PRIVATE_IP>`（VM 內執行 `ip -4 addr show` 看到的 10.x 位址）。
+- 密鑰只在 VM 上產生，**不要貼進聊天、GitHub 或截圖**。
+- `TURN_ENABLED=0` 時 `TURN_URLS`、`TURN_SHARED_SECRET` 必須空白，否則啟動前檢查（`deploy.check_config`）不通過、網站起不來。所以密鑰先只寫進 coturn，最後一步才一次寫進網站設定。
+
+### 17.1 開放連接埠（Azure NSG）
+
+照 `deploy/coturn/PORTS.md` 新增四條 Inbound Allow：UDP 3478、TCP 3478、TCP 5349、UDP 49160–49259。NIC 與 subnet 的有效規則都要看。VM 內先確認有沒有主機防火牆：
+
+```bash
+sudo ufw status
+```
+
+通過：NSG 只多這四條；`ufw` 是 inactive，或已放行同樣的埠。22、80、443 的規則不變。
+
+### 17.2 安裝 coturn（先不啟動）
+
+```bash
+sudo apt-get update
+sudo apt-get install --yes coturn
+sudo systemctl disable --now coturn
+turnserver --version 2>&1 | head -n 1
+sudo test -f /etc/turnserver.conf && sudo cp -a /etc/turnserver.conf "/etc/turnserver.conf.bak-$(date +%Y%m%d%H%M%S)"
+```
+
+通過：看到版本號；`systemctl is-active coturn` 是 `inactive`。記下版本。
+
+### 17.3 TLS 憑證
+
+沿用 Caddy 已申請的憑證，複製一份給 coturn 讀。**不改 Caddy 的設定。**
+
+```bash
+DOMAIN='<APP_DOMAIN>'
+CRT=$(sudo find /var/lib/caddy -type f -name "$DOMAIN.crt" | head -n 1)
+KEY="${CRT%.crt}.key"
+sudo test -s "$CRT" -a -s "$KEY" && echo found
+sudo install -d -m 0750 -o root -g turnserver /etc/coturn /etc/coturn/certs
+sudo install -m 0640 -o root -g turnserver "$CRT" /etc/coturn/certs/fullchain.pem
+sudo install -m 0640 -o root -g turnserver "$KEY" /etc/coturn/certs/privkey.pem
+sudo openssl x509 -in /etc/coturn/certs/fullchain.pem -noout -subject -enddate
+```
+
+通過：印出 `found`，subject 是網站網域，到期日在 Demo 之後。Caddy 大約在到期前 30 天更新憑證；更新後要重做這一步並 `sudo systemctl restart coturn`（會中斷正在轉送的連線，選沒有直播的時候）。
+
+### 17.4 coturn 設定
+
+```bash
+cd /opt/streamtogether
+sudo install -m 0640 -o root -g turnserver deploy/coturn/turnserver.conf.example /etc/turnserver.conf
+sudo sed -i 's/<APP_DOMAIN>/實際網域/; s/<PUBLIC_IP>/實際公用IP/; s/<VM_PRIVATE_IP>/實際私有IP/g' /etc/turnserver.conf
+sudo grep -nE '<|^(external-ip|listening-ip|relay-ip|allowed-peer-ip|realm|server-name)=' /etc/turnserver.conf
+```
+
+`sed` 那一行先把三個「實際…」換成真的值再執行；`realm` 與 `server-name` 各一行，`sed` 會逐行替換。通過：`grep` 的結果沒有角括號，三個位址與網域正確。
+
+產生共用密鑰，只寫進 coturn 的設定（不顯示）：
+
+```bash
+sudo /opt/streamtogether/.venv/bin/python - <<'PY'
+import secrets
+path = '/etc/turnserver.conf'
+lines = open(path, encoding='utf-8').read().splitlines()
+if any(line.startswith('static-auth-secret=') for line in lines):
+    raise SystemExit('已經有密鑰，沒有修改。')
+with open(path, 'a', encoding='utf-8') as output:
+    output.write('static-auth-secret=' + secrets.token_hex(32) + '\n')
+print('已寫入密鑰；沒有顯示內容。')
+PY
+sudo stat -c '%a %U:%G' /etc/turnserver.conf
+```
+
+通過：印出「已寫入密鑰」，權限是 `640 root:turnserver`。
+
+### 17.5 啟動 coturn
+
+```bash
+sudo systemctl enable --now coturn
+systemctl is-active coturn
+sudo ss -lntup | grep -E ':(3478|5349)\b'
+sudo journalctl -u coturn -n 30 --no-pager | grep -iE 'error|cannot|denied' || echo no-errors
+```
+
+通過：`active`；看得到 UDP 3478、TCP 3478、TCP 5349；沒有 cert 或 bind 的錯誤。日誌裡不會有密鑰，但貼出去前仍先看過。
+
+從 VM 以外的電腦確認 TLS 埠打得開（例如自己的電腦，PowerShell）：
+
+```powershell
+Test-NetConnection <APP_DOMAIN> -Port 3478
+Test-NetConnection <APP_DOMAIN> -Port 5349
+```
+
+通過：兩個都是 `TcpTestSucceeded : True`。
+
+### 17.6 網站設定
+
+把同一把密鑰複製到網站的私有設定，一次寫完四個欄位（不顯示內容）：
+
+```bash
+sudo cp -a /etc/streamtogether/streamtogether.env "/etc/streamtogether/streamtogether.env.bak-$(date +%Y%m%d%H%M%S)"
+sudo /opt/streamtogether/.venv/bin/python - <<'PY'
+from dotenv import dotenv_values, set_key
+env = '/etc/streamtogether/streamtogether.env'
+secret = next(line.split('=', 1)[1].strip() for line in open('/etc/turnserver.conf', encoding='utf-8')
+              if line.startswith('static-auth-secret='))
+host = dotenv_values(env, interpolate=False)['APP_DOMAIN']
+values = {
+    'TURN_URLS': f'turn:{host}:3478?transport=udp,turn:{host}:3478?transport=tcp,turns:{host}:5349?transport=tcp',
+    'TURN_SHARED_SECRET': secret, 'TURN_RELAY_ONLY': '0', 'TURN_ENABLED': '1',
+}
+for key, value in values.items():
+    set_key(env, key, value, quote_mode='never')
+print('已寫入 TURN 設定；沒有顯示密鑰。')
+PY
+sudo chown root:streamtogether /etc/streamtogether/streamtogether.env
+sudo chmod 0640 /etc/streamtogether/streamtogether.env
+cd /opt/streamtogether
+sudo -u streamtogether .venv/bin/python -m deploy.check_config --env-file /etc/streamtogether/streamtogether.env
+```
+
+通過：`[PASS]`。有 `[FAIL]` 就不要重啟，先修正或用備份還原。
+
+重啟網站（會中斷直播，選沒有直播的時候）：
+
+```bash
+sudo systemctl restart streamtogether
+curl --fail --silent http://127.0.0.1:5000/health
+curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/python -c "import json,sys; d=json.load(sys.stdin); print(d['iceTransportPolicy'], d.get('credentialTtl'), [u for s in d['iceServers'] for u in ([s['urls']] if isinstance(s['urls'], str) else s['urls'])])"
+```
+
+通過：`all 14400` 與 STUN 加三個 TURN 網址。最後一個指令只印網址，不印帳密。
+
+### 17.7 驗收
+
+1. 主播開播，觀眾開 `https://網域/watch`，看「連線數據」的「連線類型」：同一個網路通常是「直連」，不同網路是「穿透 NAT」或「經 TURN 中繼」。
+2. **強制走 TURN**：觀眾改開 `https://網域/watch?relay=1`（只影響這一頁，不影響別人）。通過：有畫面和聲音，連線類型顯示「經 TURN 中繼」。
+3. 兩台電腦分別連 RTLab1 與 RTLab2，或一台用手機 4G，重做 1、2。記錄連線類型、協定（UDP／TCP／TLS）、延遲。
+4. 學校網路可能擋 UDP：在那裡重做第 2 步，看協定是不是自動變成 TCP 或 TLS。
+5. 需要全站強制走 TURN 測試時，才把 `TURN_RELAY_ONLY` 改成 1 並重啟；**測完改回 0**。
+
+全部通過後，在 #32 記錄日期、coturn 版本、實際開放的埠、各網路的連線類型；不要貼出密鑰或 `/api/ice` 的帳密。
+
+### 17.8 走 443 的評估（還沒做，建議順序）
+
+有些網路只允許 80／443。443 的 TCP 已經是 Caddy 在用，**不改 Caddy** 的前提下：
+
+| 做法 | 影響 | 建議 |
+|---|---|---|
+| 先用 TCP 3478 與 TLS 5349（本節） | 無 | **先做這個**，在學校網路實測；通了就不用往下 |
+| VM 加第二個公用 IP，coturn 的 TLS 改聽那個 IP 的 443 | 多一個 IP 的費用；要另一個網域或 DNS 記錄與憑證；Caddy 要改成只聽第一個 IP | 5349 被擋時的首選；先在本機外的維護時段演練 |
+| 另開一台小 VM 專門跑 coturn，聽 443 | 多一台 VM 的費用；與網站完全隔離 | 不想動現有 VM 時用這個 |
+| coturn 另外聽 UDP 443（Caddy 沒有用 UDP 443） | 只解決「擋 3478 但放行 UDP 443」的網路 | 效果有限，不優先 |
+| 在 443 前面用 SNI 分流（HAProxy、nginx stream 或 Caddy layer4 外掛） | 要動到現有的 443 入口，影響整個網站 | 不建議在 Demo 前做 |
+
+### 17.9 停用與回復
+
+1. `sudoedit /etc/streamtogether/streamtogether.env`：`TURN_ENABLED=0`，`TURN_URLS`、`TURN_SHARED_SECRET` 清空，`TURN_RELAY_ONLY=0`；或還原 17.6 的備份。
+2. 跑 `deploy.check_config`，通過後 `sudo systemctl restart streamtogether`。網站回到只有 STUN，行為與之前相同。
+3. `sudo systemctl disable --now coturn`，並移除 NSG 的四條規則。
+
+密鑰外洩時：停 coturn → 刪掉 `/etc/turnserver.conf` 的 `static-auth-secret` 那一行 → 重做 17.4 的密鑰指令與 17.6。
+
+### 17.10 本次驗證範圍
+
+- 自動化測試涵蓋：帳密計算（固定向量）、期限、網址與設定檢查、`/api/ice` 的內容不含共用密鑰、關閉時與原本完全相同、範本不含密鑰且與連接埠清單一致。
+- **沒有實測**：coturn 的安裝與設定（撰寫的電腦沒有 coturn）、NSG、TLS 憑證、真實的轉送與不同網路。本節的指令是依 Ubuntu 24.04 的 coturn 套件撰寫，實際執行時若版本不同，以 `man turnserver` 為準，並把差異補回本節。
+- 帳密到期只影響之後新建立的轉送；前端在一半時間自動更新。已建立的轉送是否受影響，以部署後的長時間驗收為準。
+- `/api/ice` 對訪客開放（訪客觀眾同樣需要 TURN），目前沒有另外限流；以 coturn 的 `total-quota`、`max-bps` 限制用量。轉送會使用 VM 的對外流量，觀眾多時要留意費用。

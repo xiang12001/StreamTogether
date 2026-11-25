@@ -17,6 +17,8 @@
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
+    {# 連線類型（直連／穿透 NAT／經 TURN 中繼）：沿用 watch.js 的 getStats 報告。 #}
+    <script type="module" src="{{ url_for('static', filename='js/connection-type.js') }}"></script>
     {# 版面輔助：左側欄與浮動控制列，不碰播放與連線。 #}
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch-ui.js') }}"></script>
