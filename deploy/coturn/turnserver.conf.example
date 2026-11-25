@@ -1,0 +1,52 @@
+# StreamTogether 的 coturn 設定範本（Ubuntu 24.04 的 coturn 套件，安裝到 /etc/turnserver.conf）。
+# 這個檔案不含密鑰。角括號的欄位換成實際值；步驟與檢查見 deploy/DEPLOY.md 第 17 節，連接埠見 PORTS.md。
+
+# ===== 監聽 =====
+listening-port=3478
+tls-listening-port=5349
+listening-ip=<VM_PRIVATE_IP>
+relay-ip=<VM_PRIVATE_IP>
+# Azure 的公用 IP 不在網卡上，要告訴 coturn 對外的位址：公用 IP/私有 IP。
+external-ip=<PUBLIC_IP>/<VM_PRIVATE_IP>
+# TLS 只走 TCP；不開 DTLS（UDP 5349）。
+no-dtls
+
+# ===== 轉送埠 =====
+# 每條連線會為每個 TURN 網址各配一個埠；100 個埠約可供 16 位觀眾。要改時 NSG 與 PORTS.md 一起改。
+min-port=49160
+max-port=49259
+
+# ===== 驗證：共用密鑰產生的短時效帳密（TURN REST API）=====
+use-auth-secret
+# static-auth-secret 由第 17 節的指令寫入這個檔案的最後一行，不要手動貼上、不要提交。
+realm=<APP_DOMAIN>
+server-name=<APP_DOMAIN>
+fingerprint
+stale-nonce=600
+
+# ===== TLS 憑證（由 Caddy 申請的憑證複製，見第 17 節）=====
+cert=/etc/coturn/certs/fullchain.pem
+pkey=/etc/coturn/certs/privkey.pem
+
+# ===== 限制 =====
+# 全站同時的轉送數；單一轉送每秒最多 500 KB（一路 720p 影像加聲音約 330 KB）。
+total-quota=100
+max-bps=500000
+no-multicast-peers
+no-cli
+# 不讓中繼連到內部網路；同一台 coturn 上兩端都走中繼時，對方是自己的私有 IP，所以要另外允許。
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+allowed-peer-ip=<VM_PRIVATE_IP>
+
+# ===== 執行 =====
+proc-user=turnserver
+proc-group=turnserver
+syslog
+simple-log

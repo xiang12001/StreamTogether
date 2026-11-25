@@ -1,9 +1,48 @@
 // 影音共用工具：每個 PeerSession 只服務一位觀眾，不共用 ICE 等待佇列。
-export async function loadIce() {
+async function fetchIce() {
   const response = await fetch("/api/ice", { cache: "no-store" });
   if (!response.ok) throw new Error("無法讀取影音網路設定，請重新整理。");
   const configuration = await response.json();
   if (!Array.isArray(configuration.iceServers)) throw new Error("影音網路設定格式不正確。");
+  return configuration;
+}
+
+const ICE_REFRESH_RETRY_MS = 60_000;
+
+export function hasTurn(configuration) {
+  return (configuration?.iceServers || []).some((server) => (
+    [].concat(server?.urls ?? []).some((url) => typeof url === "string" && /^turns?:/.test(url))
+  ));
+}
+
+// 測試用：網址加 ?relay=1 時，這一頁只走 TURN（不影響其他人）；沒有 TURN 時忽略，避免完全連不上。
+function applyRelayTest(configuration) {
+  const requested = new URLSearchParams(globalThis.location?.search || "").get("relay") === "1";
+  if (requested && hasTurn(configuration)) configuration.iceTransportPolicy = "relay";
+  return configuration;
+}
+
+// TURN 帳密有期限：過一半就換新的，直接更新同一個物件，之後建立的連線都用新帳密；已建立的連線不受影響。
+function scheduleIceRefresh(configuration) {
+  const ttl = Number(configuration.credentialTtl);
+  if (!Number.isFinite(ttl) || ttl <= 0) return;
+  const refresh = async () => {
+    let delay = ICE_REFRESH_RETRY_MS;
+    try {
+      const next = await fetchIce();
+      configuration.iceServers = next.iceServers;
+      if (Number(next.credentialTtl) > 0) delay = Number(next.credentialTtl) * 500;
+    } catch {
+      // 暫時讀不到就用舊的，稍後再試。
+    }
+    setTimeout(refresh, delay);
+  };
+  setTimeout(refresh, ttl * 500);
+}
+
+export async function loadIce() {
+  const configuration = applyRelayTest(await fetchIce());
+  scheduleIceRefresh(configuration);
   return configuration;
 }
 
@@ -182,6 +221,17 @@ function selectedPair(report, transport, pairs) {
   // Chrome／Safari 提供 transport.selectedCandidatePairId；Firefox 以 candidate-pair.selected 標示。
   return fromTransport || pairs.find((pair) => pair.selected)
     || pairs.find((pair) => pair.nominated && pair.state === "succeeded") || null;
+}
+
+// 目前實際使用的 candidate pair；還沒有選定時回傳 null。
+export function selectedCandidatePair(report) {
+  const pairs = [];
+  let transport = null;
+  for (const stat of report?.values?.() || []) {
+    if (stat.type === "transport") transport ||= stat;
+    else if (stat.type === "candidate-pair") pairs.push(stat);
+  }
+  return report ? selectedPair(report, transport, pairs) : null;
 }
 
 export function readPlaybackStats(report, previous = null) {
