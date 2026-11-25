@@ -285,6 +285,8 @@ function updateControls() {
   mic.textContent = micEnabled ? "麥克風靜音" : "取消靜音";
   camera.setAttribute("aria-pressed", String(!cameraEnabled()));
   mic.setAttribute("aria-pressed", String(!micEnabled));
+  // 即時字幕（captions.js，由 broadcast.html 在這個檔案之前載入）：直播狀態與麥克風靜音交給字幕模組；沒載入時不動作。
+  globalThis.StreamTogetherCaptions?.sync({ socket, streamId: canUseEffects() ? streamId : null, micEnabled });
   viewerCount.textContent = String(peers.size);
   renderEffects();
   renderLatency();
@@ -1435,6 +1437,8 @@ socket.on("connect_error", () => {
 window.addEventListener("pagehide", () => {
   pageActive = false;
   ++generation;
+  // 先停止字幕並清除觀眾頁的字幕，再停播。
+  globalThis.StreamTogetherCaptions?.stop();
   if (streamId && socket.connected) socket.emit("broadcast:stop", { stream_id: streamId });
   releaseMedia();
   socket.disconnect();

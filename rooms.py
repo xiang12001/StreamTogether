@@ -149,6 +149,7 @@ class RoomRegistry:
 
     def _initialize(self, context):
         # 模組已完成註冊後才建立房間，延後 import 避免事件模組相互 import。
+        from captions import CaptionState
         from chat import ChatRateLimiter, PinnedMessage
         from interactions import InteractionState, SlidingWindowLimiter
         from latency import LatencyState
@@ -163,7 +164,7 @@ class RoomRegistry:
             "chat_message_lock": RLock(), "chat_rate_limiter": ChatRateLimiter(),
             "gift_lock": RLock(), "db_store": scoped_store, "chat_store": scoped_store,
             "socketio": self.socketio, "latency": LatencyState(), "live_info": LiveInfoState(),
-            "viewer_quality": QualityState(), "thumbnail": ThumbnailState(),
+            "viewer_quality": QualityState(), "thumbnail": ThumbnailState(), "captions": CaptionState(),
             "write_limiter": SlidingWindowLimiter(20, 10),
         })
         with using_room(context):
@@ -226,7 +227,10 @@ class RoomSocketIO:
     LIMITS = {"webrtc:ice": (1200, 10), "webrtc:offer": (120, 10), "webrtc:answer": (120, 10),
               "viewer:retry": (10, 10), "broadcast:start": (5, 30), "broadcast:stop": (10, 10),
               "broadcast:media": (30, 10), "gift:send": (10, 5), "gift:sync": (10, 5),
-              "points:claim": (5, 10), "poll:create": (5, 30), "poll:vote": (10, 5), "poll:close": (5, 10)}
+              "points:claim": (5, 10), "poll:create": (5, 30), "poll:vote": (10, 5), "poll:close": (5, 10),
+              # 即時字幕（captions.py）：主播頁的暫時文字最快每 250 ms 一則。不列入 WRITES：帳號寫入額度
+              # （每個事件 10 秒 20 次）會先擋下字幕；登入與主播身分由 captions.py 的主播檢查保證。
+              "caption:send": (60, 10)}
     WRITES = frozenset({"chat:send", "gift:send", "points:claim", "poll:create", "poll:vote", "poll:close",
                         "moderation:delete", "moderation:pin", "moderation:unpin", "broadcast:start",
                         "broadcast:stop", "broadcast:media", "broadcast:title", "broadcast:thumbnail",

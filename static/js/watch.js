@@ -678,6 +678,8 @@ socket.on("gift:leaderboard", (data) => { leaderboard.apply(data); });
 socket.on("danmaku:show", (data) => { if (roomState.live && danmakuEnabled) danmaku.show(data); });
 socket.on("moderation:deleted", (data) => { danmaku.removeMessage(data?.id); });
 socket.on("viewers:count", (data) => { renderViewerCount(data?.count); });
+// 即時字幕（captions.js，由 watch.html 在這個檔案之前載入）：這裡只轉交事件，圖層、場次與開關由它處理；沒載入時不動作。
+socket.on("caption:show", (data) => { if (roomState.live) globalThis.StreamTogetherCaptions?.show(data); });
 
 function scheduleRetry(value, delay) {
   clearTimeout(retryTimer);
@@ -710,6 +712,7 @@ socket.on("stream:state", (state) => {
     closePeer();
     reactions.clear();
     danmaku.clear();
+    globalThis.StreamTogetherCaptions?.setStream(state.live ? state.stream_id : null);
     // 換場或停播：清掉上一場的禮物動畫與還沒念的語音，排行榜從新場次重新累計。
     gifts.clear();
     speaker.clear();
@@ -827,6 +830,7 @@ socket.on("disconnect", () => {
   closePeer();
   reactions.clear();
   danmaku.clear();
+  globalThis.StreamTogetherCaptions?.setStream(null);
   gifts.clear();
   speaker.clear();
   leaderboard.reset(null);
@@ -856,6 +860,7 @@ window.addEventListener("pagehide", () => {
   closePeer();
   reactions.clear();
   danmaku.clear();
+  globalThis.StreamTogetherCaptions?.setStream(null);
   gifts.clear();
   speaker.clear();
   clearTimeout(dailyTimer);

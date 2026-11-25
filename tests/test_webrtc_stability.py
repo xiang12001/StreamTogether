@@ -384,6 +384,8 @@ class MultiroomSignalingLimitTests(SignalingScenarios, unittest.TestCase):
             "viewer:retry": (10, 10), "broadcast:start": (5, 30), "broadcast:stop": (10, 10),
             "broadcast:media": (30, 10), "gift:send": (10, 5), "gift:sync": (10, 5),
             "points:claim": (5, 10), "poll:create": (5, 30), "poll:vote": (10, 5), "poll:close": (5, 10),
+            # 即時字幕（PR #38）新增的事件；與 signaling 的上限調整無關。
+            "caption:send": (60, 10),
         })
 
 

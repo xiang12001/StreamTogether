@@ -1,0 +1,122 @@
+/* ===== 即時字幕（captions.js；#26）=====
+   觀看頁：字幕圖層疊在影片底部置中、不攔截點擊。最多兩行，最新的字在最下面，太長時上面的部分被裁掉。
+   container-type 讓字級與底部間距隨影片大小縮放（cqh），不需 JS 量測；不支援 cq 單位的瀏覽器使用 clamp 的下限。
+   彈幕軌道在影片上方約四分之三的範圍，字幕在它下方，彼此不遮住。劇場模式跟著影片放大；
+   原生全螢幕只顯示影片，看不到這個圖層（與彈幕相同）。 */
+.live-page .caption-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  container-type: size;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.live-page .caption-layer.is-visible {
+  opacity: 1;
+}
+
+/* 半透明深色底、白字；底部留空避開播放器控制列。flex-end 讓超出兩行時裁掉上方，保留最新的字。 */
+.live-page .caption-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-width: min(92%, 52em);
+  max-height: calc(2 * 1.35em + 0.6em);
+  margin: 0 4% clamp(0.75rem, 11cqh, 4.5rem);
+  padding: 0.3em 0.75em;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: clamp(0.875rem, 4.4cqh, 1.6rem);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.live-page .caption-line {
+  display: block;
+}
+
+/* 暫時文字還會變：稍微淡一點，與已確定的句子區分。 */
+.live-page .caption-interim {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-page .caption-layer {
+    transition: none;
+  }
+}
+
+@media (max-width: 38rem) {
+  .watch-player .caption-layer {
+    border-radius: 0;
+  }
+}
+
+.watch-page.theater-mode .watch-player .caption-layer {
+  border-radius: 0;
+}
+
+/* 觀看頁的字幕開關：與彈幕等開關相同的膠囊樣式。開啟時用品牌色，覆寫 media.css「aria-pressed=true 代表關鏡頭／靜音」
+   的警示樣式；主播頁的「停止字幕」（字幕進行中）也一樣。 */
+.live-page .caption-toggle {
+  flex: 0 0 auto;
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-sm);
+}
+
+.live-page .caption-toggle[aria-pressed="true"]:not(:disabled),
+.live-page .caption-start[aria-pressed="true"]:not(:disabled) {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.live-page .caption-toggle[aria-pressed="true"]:not(:disabled):hover,
+.live-page .caption-start[aria-pressed="true"]:not(:disabled):hover {
+  color: var(--text);
+  background: var(--accent);
+}
+
+/* ===== 主播頁「即時字幕」區塊 ===== */
+.caption-panel .caption-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.caption-panel .caption-lang-field {
+  margin-top: 0;
+}
+
+.caption-panel .caption-preview-box {
+  margin-top: var(--space-3);
+}
+
+.caption-panel .caption-preview {
+  min-height: 3.2em;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.caption-panel .caption-preview:empty::before {
+  content: "尚未送出字幕";
+  color: var(--text-faint);
+}
