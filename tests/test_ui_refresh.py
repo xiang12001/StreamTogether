@@ -35,6 +35,24 @@ HOME_IDS = (
 )
 HOME_CLASSES = ("app-shell", "live-sidebar", "home-intro", "home-featured", "live-card-body", "live-card-cta",
                 "home-features", "feature-grid", "home-footer")
+# 改版前主播後台就有的 id：broadcast.js、captions.js、chat.js、interactions.js 依賴（多房間才有的頻道設定除外）。
+STUDIO_IDS = (
+    "preview-heading", "danmaku-toggle", "tts-toggle", "gift-fx-toggle", "local-video", "screen-video", "filter-canvas",
+    "danmaku-layer", "reaction-layer", "gift-layer", "tts-unlock", "stream-title", "stream-title-count", "update-title",
+    "stream-title-status", "start-broadcast", "stop-broadcast", "toggle-camera", "toggle-mic", "latency-test",
+    "latency-test-status", "broadcast-error", "effects-heading", "toggle-screen", "screen-pip", "screen-audio",
+    "screen-note", "filter-bar", "filter-note", "music-file", "music-name", "music-toggle", "music-volume",
+    "music-volume-value", "mic-volume", "mic-volume-value", "music-monitor", "music-note", "effects-error",
+    "thumbnail-heading", "thumbnail-preview", "thumbnail-empty", "thumbnail-auto", "thumbnail-fix", "thumbnail-upload",
+    "thumbnail-file", "thumbnail-note", "thumbnail-status", "caption-panel", "caption-heading", "caption-start",
+    "caption-lang", "caption-clear", "caption-status", "caption-preview", "quality-heading", "broadcast-quality",
+    "host-chat", "host-chat-heading", "superchat-heading", "superchat-stage", "superchat-empty", "superchat-queue",
+    "broadcast-audience", "broadcast-viewers", "status-heading", "studio-uptime", "broadcast-status",
+    "gift-board-heading", "gift-leaderboard", "gift-leaderboard-empty", "guidance-heading", "poll-panel", "messages",
+    "chat-form",
+)
+STUDIO_CLASSES = ("studio-page", "studio-stats", "studio-layout", "studio-main", "studio-tools", "studio-group",
+                  "studio-group-body", "studio-slot", "studio-cards", "studio-side", "video-stage", "conversation")
 NAV_CLASSES = ("account-nav", "brand-mark", "nav-links", "nav-account")
 
 
@@ -122,6 +140,38 @@ class HomePageStructureTests(unittest.TestCase):
             for name in HOME_CLASSES + NAV_CLASSES:
                 with self.subTest(role=role, css_class=name):
                     self.assertIn(name, names)
+
+
+class StudioPageStructureTests(unittest.TestCase):
+    """單房間主播後台：左欄功能分區、中間預覽、右欄聊天室管理。"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.app = create_app({
+            "TESTING": True, "SECRET_KEY": "ui-refresh-studio-test-only-key", "DATABASE_BACKEND": "sqlite",
+            "SQLITE_PATH": str(Path(directory.name) / "studio.sqlite3"), "MULTIROOM_ENABLED": False,
+            "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None,
+        })
+        self.page = login_user(self.app, username="主播甲").get("/broadcast").get_data(as_text=True)
+
+    def test_existing_ids_are_kept_and_unique(self):
+        found = ids(self.page)
+        self.assertEqual(sorted(found), sorted(set(found)))
+        for name in STUDIO_IDS:
+            with self.subTest(id=name):
+                self.assertEqual(found.count(name), 1)
+
+    def test_layout_classes_exist(self):
+        names = classes(self.page)
+        for name in STUDIO_CLASSES + NAV_CLASSES:
+            with self.subTest(css_class=name):
+                self.assertIn(name, names)
+
+    def test_performance_mode_slot_is_reserved_without_controls(self):
+        # 演出模式（#39）只留位置：區塊裡不能有任何可操作的控制項。
+        slot = self.page.split('data-slot="performance-mode"', 1)[1].split("</details>", 1)[0]
+        self.assertNotRegex(slot, r"<(?:button|input|select|textarea|a)\b")
 
 
 if __name__ == "__main__":

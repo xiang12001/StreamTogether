@@ -22,6 +22,7 @@
     <script type="module" src="{{ url_for('static', filename='js/watch-ui.js') }}"></script>
     {% include '_platform_head.html' %}
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">

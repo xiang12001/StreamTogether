@@ -1,0 +1,159 @@
+/* 緊湊聊天室：觀看頁（.watch-chat）與主播後台（.host-chat）共用；元素與 class 都由 chat.js 產生，這裡只改外觀。 */
+:is(.watch-chat, .host-chat) {
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+}
+
+.watch-chat-header {
+  justify-content: center;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+:is(.watch-chat, .host-chat) .connection-status,
+:is(.watch-chat, .host-chat) .connection-status[data-connected="true"] {
+  padding: 0 var(--space-1);
+  background: transparent;
+  font-size: var(--fs-xs);
+}
+
+:is(.watch-chat, .host-chat) .conversation {
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+:is(.watch-chat, .host-chat) .history-note {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+:is(.watch-chat, .host-chat) .chat-message {
+  position: relative;
+  padding: 3px 0;
+  border-top: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+:is(.watch-chat, .host-chat) .message-meta,
+:is(.watch-chat, .host-chat) .message-content {
+  display: inline;
+  margin: 0;
+  font-size: 13px;
+  line-height: inherit;
+}
+
+:is(.watch-chat, .host-chat) .message-nickname {
+  font-size: 13px;
+}
+
+:is(.watch-chat, .host-chat) .message-nickname::after {
+  content: "：";
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+:is(.watch-chat, .host-chat) .chat-badge,
+:is(.watch-chat, .host-chat) .chat-mention-label {
+  display: inline-flex;
+  margin-right: 4px;
+  font-size: 11px;
+}
+
+/* 時間平常只給螢幕閱讀器，滑鼠停在訊息上才顯示在右側。 */
+:is(.watch-chat, .host-chat) .message-meta time {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(.watch-chat, .host-chat) .chat-message:hover .message-meta time {
+  top: 2px;
+  right: 2px;
+  width: auto;
+  height: auto;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: var(--surface-3);
+  clip-path: none;
+}
+
+/* 送禮：整行金色；斗內留言另起一行。 */
+:is(.watch-chat, .host-chat) .chat-message.chat-gift,
+:is(.watch-chat, .host-chat) .chat-message.chat-mention {
+  margin: 4px 0;
+  padding: 5px var(--space-2);
+}
+
+:is(.watch-chat, .host-chat) .chat-gift .gift-message {
+  display: block;
+  margin-top: 2px;
+}
+
+:is(.watch-chat, .host-chat) .chat-pinned {
+  padding: 6px var(--space-2);
+}
+
+:is(.watch-chat, .host-chat) .chat-pinned .message-content {
+  margin: 0;
+}
+
+/* 輸入區：輸入框一行高，說明與送出同一列。 */
+:is(.watch-chat, .host-chat) #chat-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px var(--space-2);
+}
+
+:is(.watch-chat, .host-chat) #chat-form > * {
+  grid-column: 1 / -1;
+}
+
+:is(.watch-chat, .host-chat) #chat-form > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(.watch-chat, .host-chat) #chat-form .composer-input textarea {
+  height: 3.5rem;
+  min-height: 3.5rem;
+  max-height: 8rem;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+:is(.watch-chat, .host-chat) #chat-form .emoji-toggle {
+  width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+:is(.watch-chat, .host-chat) .emoji-picker .emoji-option {
+  min-height: 2.75rem;
+}
+
+:is(.watch-chat, .host-chat) #chat-form .composer-footer {
+  grid-column: 1;
+  grid-row: 3;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  line-height: 1.4;
+}
+
+:is(.watch-chat, .host-chat) #chat-form #send-button {
+  grid-column: 2;
+  grid-row: 3;
+  align-self: center;
+  width: auto;
+}
