@@ -8,7 +8,7 @@ import {
   SIDEBAR_MAX_ITEMS, SIDEBAR_PREFERENCE_KEY, SidebarCollapse, SidebarList, channelItems, initSidebar, initialOf,
   loadSidebarCollapsed, localPath, singleRoomItems, storeSidebarCollapsed,
 } from "../static/js/sidebar.js";
-import { IDLE_DELAY_MS, IdleControls, initWatchUi, mirrorText } from "../static/js/watch-ui.js";
+import { IDLE_DELAY_MS, IdleControls, initWatchUi, mirrorLabel, mirrorText } from "../static/js/watch-ui.js";
 
 class FakeElement {
   constructor(tag = "div") {
@@ -193,6 +193,31 @@ test("觀看人數同步：一開始就複製，來源改變時更新，相同�
   notify();
   assert.deepEqual([text, writes], ["12", 2]);
   assert.equal(mirrorText(null, target, Observer), null);
+});
+
+test("開關名稱：aria-label 跟著按鈕文字，內容相同不重寫，文字空白時保留原本名稱", () => {
+  const attributes = new Map([["aria-label", "彈幕"]]);
+  let writes = 0;
+  const button = {
+    textContent: "彈幕：開",
+    getAttribute: (name) => attributes.get(name) ?? null,
+    setAttribute: (name, value) => { attributes.set(name, value); writes += 1; },
+  };
+  let notify;
+  class Observer { constructor(callback) { notify = callback; } observe(node, options) { this.node = node; this.options = options; } }
+  const observer = mirrorLabel(button, Observer);
+  assert.equal(observer.node, button);
+  assert.equal(observer.options.attributes, undefined, "不監看屬性，寫入 aria-label 不會再觸發自己");
+  assert.deepEqual([attributes.get("aria-label"), writes], ["彈幕：開", 1]);
+  notify();
+  assert.equal(writes, 1);
+  button.textContent = " 彈幕：關 ";
+  notify();
+  assert.deepEqual([attributes.get("aria-label"), writes], ["彈幕：關", 2]);
+  button.textContent = "";
+  notify();
+  assert.deepEqual([attributes.get("aria-label"), writes], ["彈幕：關", 2]);
+  assert.equal(mirrorLabel(null, Observer), null);
 });
 
 test("浮動控制列：滑鼠停住一段時間後淡出，移動或離開時恢復，只有一個計時器", () => {

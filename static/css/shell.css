@@ -364,6 +364,18 @@
   }
 }
 
+/* 單列的導覽列：空間不夠時先縮搜尋與連結列，帳號選單不會被擠出頁面（多房間的連結較多）。 */
+@media (min-width: 60.01rem) {
+  .nav-account {
+    flex-shrink: 0;
+  }
+
+  .nav-search {
+    flex-shrink: 20;
+    min-width: 11rem;
+  }
+}
+
 @media (max-width: 60rem) {
   .nav-search {
     order: 3;

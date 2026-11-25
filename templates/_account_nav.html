@@ -43,11 +43,9 @@
   {% endif %}
   <div class="nav-account">
     {% if current_user %}
-    {# 單房間直接進主播後台；多房間由 my_studio 轉到自己的控制台。 #}
-    {% if config.get('CHANNEL_PAGES_ENABLED') %}
-    <a class="button nav-golive" href="{{ url_for('my_studio') }}">開始直播</a>
-    {% else %}
-    <a class="button nav-golive" href="{{ url_for('broadcast', channel=socket_channel or none) }}"{% if request.endpoint == 'broadcast' %} aria-current="page"{% endif %}>開始直播</a>
+    {# 單房間直接進主播後台；多房間由 my_studio 轉到自己的控制台。主播後台本身已有「開始直播」按鈕，這裡不重複。 #}
+    {% if request.endpoint != 'broadcast' %}
+    <a class="button nav-golive" href="{% if config.get('CHANNEL_PAGES_ENABLED') %}{{ url_for('my_studio') }}{% else %}{{ url_for('broadcast', channel=socket_channel or none) }}{% endif %}">開始直播</a>
     {% endif %}
     <details class="account-menu" data-popover>
       <summary aria-label="帳號選單：{{ current_user.username }}">

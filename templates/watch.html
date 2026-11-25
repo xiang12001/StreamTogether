@@ -65,16 +65,17 @@
             <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
           </div>
 
-          {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。 #}
+          {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。
+             窄的播放器只顯示圖示：aria-label 由 watch-ui.js 跟著按鈕文字更新（例如「彈幕：開」），title 是滑鼠提示。 #}
           <div class="player-bar" role="group" aria-label="播放器設定">
             {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
-            <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
+            <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-label="彈幕" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
             {# 即時字幕：主播開啟字幕時才有內容；偏好只存在這個瀏覽器（預設開啟），文字與 aria-pressed 由 captions.js 設定。 #}
-            <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
+            <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-label="字幕" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
             {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
-            <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+            <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-label="語音" aria-pressed="true" title="開關斗內語音">語音：開</button>
             {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
-            <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
+            <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-label="禮物特效" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
             {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。
                <details> 原生展開與鍵盤操作；按到外面或 Esc 由 shell.js 收起。 #}
             <details id="quality-menu" class="quality-menu" data-popover>
@@ -88,7 +89,7 @@
               </div>
             </details>
             {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
-            <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
+            <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-label="劇場模式" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
           </div>
         </section>
 

@@ -121,6 +121,8 @@
   justify-content: flex-end;
   gap: 6px;
   padding: 6px 0;
+  --bar-off: var(--bg);
+  --bar-off-icon: var(--text-muted);
 }
 
 .watch-page .player-bar button,
@@ -237,6 +239,8 @@
     opacity: 0;
     transition: opacity 0.18s ease;
     pointer-events: none;
+    --bar-off: #16161d;
+    --bar-off-icon: #b9b9c6;
   }
 
   /* 只認鍵盤焦點（focus-visible）：用滑鼠按過播放鍵或開關後，滑鼠移開就要淡出。 */
@@ -469,14 +473,46 @@
     font-size: 0;
   }
 
-  /* 只有圖示時，用斜線表示關閉。 */
+  .player-bar button::before,
+  .quality-gear::before {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* 只有圖示時，開與關不能只差一點顏色：開是實心紫底白圖示；關是虛線空心框、灰圖示加斜線。 */
+  .watch-page .player-bar button[aria-pressed="true"]:not(:disabled) {
+    border-color: var(--accent);
+    color: #fff;
+    background: var(--accent);
+  }
+
+  .watch-page .player-bar button[aria-pressed="true"]:hover:not(:disabled) {
+    border-color: var(--accent-hover);
+    color: #fff;
+    background: var(--accent-hover);
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]:not(#theater-toggle) {
+    border-style: dashed;
+    background: var(--bar-off);
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]:not(#theater-toggle):not(:disabled) {
+    color: var(--bar-off-icon);
+  }
+
+  .watch-page .player-bar button[aria-pressed="false"]:not(#theater-toggle):hover:not(:disabled) {
+    border-color: currentColor;
+  }
+
   .watch-page .player-bar button[aria-pressed="false"]::after {
     content: "";
     position: absolute;
-    width: 24px;
+    width: 34px;
     height: 2px;
     border-radius: 1px;
     background: currentColor;
+    box-shadow: 0 0 0 1.5px var(--bar-off);
     transform: rotate(-45deg);
   }
 

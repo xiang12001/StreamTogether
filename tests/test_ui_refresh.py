@@ -109,6 +109,17 @@ class WatchPageStructureTests(unittest.TestCase):
                 self.assertNotIn("nav-search", classes(page))
                 self.assertIn("theme-toggle", ids(page))
 
+    def test_player_bar_controls_have_names_and_tooltips(self):
+        # 手機只顯示圖示：每個控制都要有名稱（aria-label）與滑鼠提示（title）。
+        for role, page in self.pages.items():
+            bar = page.split('class="player-bar"', 1)[1].split("</section>", 1)[0]
+            controls = re.findall(r"<(?:button|summary)\b[^>]*>", bar)
+            self.assertEqual(len(controls), 6)
+            for control in controls:
+                with self.subTest(role=role, control=control):
+                    self.assertRegex(control, r'\saria-label="[^"]+"')
+                    self.assertRegex(control, r'\stitle="[^"]+"')
+
     def test_account_menu_only_for_signed_in_users(self):
         self.assertIn("account-menu", classes(self.pages["user"]))
         self.assertIn("nav-golive", classes(self.pages["user"]))
@@ -167,6 +178,11 @@ class StudioPageStructureTests(unittest.TestCase):
         for name in STUDIO_CLASSES + NAV_CLASSES:
             with self.subTest(css_class=name):
                 self.assertIn(name, names)
+
+    def test_navigation_does_not_repeat_the_start_button(self):
+        self.assertNotIn("nav-golive", classes(self.page))
+        self.assertIn("account-menu", classes(self.page))
+        self.assertEqual(ids(self.page).count("start-broadcast"), 1)
 
     def test_performance_mode_slot_is_reserved_without_controls(self):
         # 演出模式（#39）只留位置：區塊裡不能有任何可操作的控制項。
