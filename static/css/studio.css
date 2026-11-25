@@ -186,6 +186,70 @@
   gap: 0;
 }
 
+/* 鏡頭小視窗：大小、形狀、角落 */
+.pip-options {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.pip-options h4,
+.pip-options .stats-note {
+  margin: 0;
+}
+
+.pip-row {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--space-2);
+}
+
+.pip-corners {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pip-row .secondary-button {
+  padding: 0 var(--space-1);
+  font-size: var(--fs-sm);
+}
+
+/* 選取中是紫色；蓋過 media.css 裡「按下＝關閉裝置」的紅色樣式。 */
+.studio-page .pip-row .secondary-button[aria-pressed="true"]:not(:disabled) {
+  border-color: var(--accent);
+  color: #fff;
+  background: var(--accent);
+}
+
+/* 拖曳把手：平常看不見，滑鼠移上去與拖曳中才有虛線；觀眾看不到（不畫進 canvas）。 */
+.pip-handle {
+  position: absolute;
+  z-index: 3;
+  border: 2px dashed transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pip-handle[hidden] {
+  display: none;
+}
+
+.pip-handle.is-circle {
+  border-radius: 50%;
+}
+
+.pip-handle:hover,
+.pip-handle.is-dragging {
+  border-color: rgba(255, 255, 255, 0.85);
+}
+
+.pip-handle.is-dragging {
+  cursor: grabbing;
+}
+
 .studio-page .screen-options {
   display: grid;
   gap: 0;
