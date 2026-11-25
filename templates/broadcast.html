@@ -17,6 +17,8 @@
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
+    {# 歌詞字幕（lyrics.js）：經 captions.js 的掛勾送出，所以放在它後面。 #}
+    <script type="module" src="{{ url_for('static', filename='js/lyrics.js') }}"></script>
     {% include '_platform_head.html' %}
     <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
     {# 主播後台版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
@@ -231,6 +233,31 @@
                 <p id="caption-preview" class="caption-preview"></p>
               </div>
               <p class="stats-note">字幕使用瀏覽器的語音辨識。雲端辨識時，Chrome 會把語音送到 Google、Edge 送到微軟處理；裝置端辨識不外送。字幕不會存檔。唱歌時建議關閉字幕。</p>
+            </section>
+          </details>
+
+          {# 歌詞字幕（#46）：主播貼上歌詞，一行一行送到觀眾的字幕圖層；不需要語音辨識，不存檔。文字與按鈕狀態由 lyrics.js 設定。 #}
+          <details id="lyrics-group" class="studio-group">
+            <summary><h3 id="lyrics-heading">歌詞字幕</h3></summary>
+            <section class="studio-group-body lyrics-panel" aria-labelledby="lyrics-heading">
+              <label for="lyrics-text">歌詞<span class="muted">一行一句，空白行會略過</span></label>
+              <textarea id="lyrics-text" rows="5" maxlength="20000" autocomplete="off" spellcheck="false" placeholder="把歌詞貼在這裡" aria-describedby="lyrics-note"></textarea>
+              <div class="lyrics-lines">
+                <p><span class="section-label">觀眾看到</span><strong id="lyrics-current"></strong></p>
+                <p><span class="section-label">下一行</span><span id="lyrics-upcoming"></span></p>
+              </div>
+              <div class="lyrics-controls" role="group" aria-label="歌詞控制（直播中才能使用）">
+                <button id="lyrics-advance" type="button" disabled>下一行</button>
+                <button id="lyrics-previous" class="secondary-button" type="button" disabled>上一行</button>
+                <button id="lyrics-clear" class="secondary-button" type="button" disabled>清除</button>
+                <button id="lyrics-restart" class="secondary-button" type="button" disabled>從頭開始</button>
+              </div>
+              <label class="monitor-field" for="lyrics-keys">
+                <input id="lyrics-keys" type="checkbox" checked>
+                <span>用方向鍵控制：↓ → 下一行，↑ ← 上一行</span>
+              </label>
+              <p id="lyrics-status" class="stats-note" aria-live="polite">貼上歌詞後，開播時就能一行一行送出。</p>
+              <p id="lyrics-note" class="stats-note">觀眾在影片下方的字幕看到，可自行關閉。歌詞不會存檔，重新整理就沒有了；和語音字幕同時開時歌詞優先。方向鍵在這一區展開、沒有在打字時才有作用。</p>
             </section>
           </details>
 
