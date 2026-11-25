@@ -12,6 +12,7 @@ from flask_socketio import SocketIO
 
 from auth import get_current_user, login_required, register_auth, session_token_hash
 from captions import register_caption_handlers
+from cohost import register_cohost_handlers
 from chat import ChatRateLimiter, PinnedMessage, register_chat_handlers, sync_chat_host
 from database import StorageError, create_store
 from channel_pages import register_channel_pages
@@ -57,6 +58,8 @@ def create_app(test_config=None):
         TURN_SHARED_SECRET=settings.get("TURN_SHARED_SECRET") or "",
         TURN_TTL_SECONDS=settings.get("TURN_TTL_SECONDS") or "",
         TURN_RELAY_ONLY=settings.get("TURN_RELAY_ONLY") or "0",
+        # 連麥（cohost.py，#24）：預設開啟；設 0 時頁面不顯示連麥、伺服器拒絕所有 cohost:* 事件。
+        COHOST_ENABLED=settings.get("COHOST_ENABLED") or "1",
         MULTIROOM_ENABLED=settings.get("MULTIROOM_ENABLED", "0") == "1",
         DEFAULT_CHANNEL_SLUG=settings.get("DEFAULT_CHANNEL_SLUG") or None,
     )
@@ -67,6 +70,13 @@ def create_app(test_config=None):
 
     if not app.config["SECRET_KEY"] or not app.config["SECRET_KEY"].strip():
         raise RuntimeError("請依 README 在 .env 或環境變數設定 SECRET_KEY。")
+
+    cohost_setting = app.config["COHOST_ENABLED"]
+    if isinstance(cohost_setting, str):
+        if cohost_setting.strip() not in {"0", "1"}:
+            raise RuntimeError("COHOST_ENABLED 必須是 0 或 1。")
+        cohost_setting = cohost_setting.strip() == "1"
+    app.config["COHOST_ENABLED"] = bool(cohost_setting)
 
     if not 1 <= app.config["SESSION_HOURS"] <= 168:
         raise RuntimeError("SESSION_HOURS 必須介於 1 至 168 小時。")
@@ -123,6 +133,7 @@ def create_app(test_config=None):
         register_live_info_handlers(routed_socketio)
         register_thumbnail_handlers(routed_socketio)
         register_caption_handlers(routed_socketio)
+        revoke_cohost = register_cohost_handlers(routed_socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
@@ -131,8 +142,10 @@ def create_app(test_config=None):
             for context in routed_socketio.registry.snapshot():
                 with using_room(context):
                     revoke_broadcast(token_hash)
+                    revoke_cohost(token_hash)
         else:
             revoke_broadcast(token_hash)
+            revoke_cohost(token_hash)
 
     app.extensions["auth_revoked_callback"] = revoke_live_connections
     # 首頁直播卡片的「已直播時間」在 JavaScript 載入前先由伺服器排好格式。
