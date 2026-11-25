@@ -17,20 +17,34 @@
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
+    {# 版面輔助：左側欄與浮動控制列，不碰播放與連線。 #}
+    <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/watch-ui.js') }}"></script>
     {% include '_platform_head.html' %}
+    {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
-    {# 桌面：影片、直播資訊列與下方資訊在左，聊天室在右；手機：影片 → 直播資訊列 → 聊天室 → 其他資訊上下排列。
-       劇場模式由 theater.js 在這裡加上 theater-mode：隱藏頂部導覽、影片放大、聊天室貼在旁邊（手機改成影片在上、聊天室在下）。 #}
+    <div class="app-shell">
+    {% include '_sidebar.html' %}
+    {# 桌面：左側欄｜影片、直播資訊列與下方資訊｜聊天室；約 1100px 以下聊天室移到播放器下方，約 700px 以下側欄收起。
+       劇場模式由 theater.js 在這裡加上 theater-mode：隱藏頂部導覽與側欄、影片放大、聊天室貼在旁邊（窄螢幕改成影片在上、聊天室在下）。 #}
     <main id="watch-page" class="live-page watch-page">
-      {% include '_channel_profile.html' %}
       <div class="watch-layout">
-        <section class="watch-player" aria-labelledby="watch-heading">
+        <section id="watch-player" class="watch-player" aria-labelledby="watch-heading">
           <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
           <div class="video-stage">
             {% if channel_profile %}<div id="channel-offline" class="offline-banner" role="status"{% if channel_profile.live %} hidden{% endif %}><strong>主播目前未開播</strong><span>可以先聊天或探索其他頻道；開播後會自動連線。</span><a href="{{ url_for('index') }}">探索直播</a></div>{% endif %}
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
+            {# 單房間未開播時的提示：只看既有按鈕狀態由 watch.css 顯示，不攔截播放器操作。 #}
+            {% if not channel_profile %}
+            <div class="stage-idle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="44" height="44" focusable="false"><path d="M8 5.5v13l11-6.5z"></path></svg>
+              <strong>主播還沒開播</strong>
+              <span>留在這一頁等待，開播後會自動連線。</span>
+            </div>
+            {% endif %}
             {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。
                禮物特效只是這一頁的 DOM 圖層，不在影片串流裡；一次播一則，由 gifts.js 的 GiftAlerts 排隊。 #}
             <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
@@ -39,17 +53,54 @@
             <div id="caption-layer" class="caption-layer" aria-live="polite"></div>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
+            {# 影片左上角：直播中才顯示；人數由 watch-ui.js 同步資訊列的 #viewer-count。資訊列已有相同內容，不重複朗讀。 #}
+            <div class="stage-live" aria-hidden="true">
+              <span class="badge badge-live"><span class="badge-on">LIVE</span><span class="badge-off">未開播</span></span>
+              <span class="stage-viewers"><svg viewBox="0 0 24 24" width="16" height="16" focusable="false"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5Z"></path></svg><span id="stage-viewers">—</span></span>
+            </div>
+            {# 瀏覽器擋下自動播放時由 watch.js 顯示。 #}
+            <button id="play-media" class="stage-play" type="button" hidden>播放影像與聲音</button>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
             <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
           </div>
+
+          {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。 #}
+          <div class="player-bar" role="group" aria-label="播放器設定">
+            {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
+            <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
+            {# 即時字幕：主播開啟字幕時才有內容；偏好只存在這個瀏覽器（預設開啟），文字與 aria-pressed 由 captions.js 設定。 #}
+            <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
+            {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
+            <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+            {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
+            <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
+            {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。
+               <details> 原生展開與鍵盤操作；按到外面或 Esc 由 shell.js 收起。 #}
+            <details id="quality-menu" class="quality-menu" data-popover>
+              <summary class="quality-gear" aria-label="畫質設定" title="畫質設定"></summary>
+              <div class="quality-field quality-panel">
+                <label for="quality-select">畫質</label>
+                <select id="quality-select" size="4" aria-describedby="quality-note">
+                  <option value="auto">自動（預設）</option>
+                </select>
+                <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
+              </div>
+            </details>
+            {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
+            <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
+          </div>
         </section>
 
-        {# 直播資訊列：影片正下方（劇場模式的手機寬度改到聊天室下方）。標題、主播名稱與開播時間來自 stream:state，
+        {# 直播資訊列：影片正下方（劇場模式的窄螢幕改到聊天室下方）。標題、主播名稱與開播時間來自 stream:state，
            觀看人數來自 viewers:count；watch.js 一律以 textContent 寫入。已直播時間每秒更新，不設 aria-live 以免一直朗讀。
            LIVE 徽章由 media.css 依表情按鈕是否啟用切換：watch.js 只在連線且直播中時啟用它們。 #}
         <section class="stream-info card" aria-labelledby="streamer-heading">
-          <span id="host-avatar" class="streamer-avatar" aria-hidden="true">ST</span>
+          <span class="avatar-ring">
+            <span id="host-avatar" class="streamer-avatar" aria-hidden="true">ST</span>
+            <span class="avatar-live" aria-hidden="true">LIVE</span>
+          </span>
           <div class="streamer-meta">
+            <p class="stream-host-line"><span class="visually-hidden">主播：</span><strong id="stream-host">—</strong>{% if channel_profile %}<span class="stream-category">{{ categories.get(channel_profile.category, '其他') }}</span>{% endif %}</p>
             <div class="streamer-title">
               {# 主播填了標題時由 watch.js 換成標題，停播後回到預設名稱。 #}
               <h1 id="streamer-heading">StreamTogether 直播間</h1>
@@ -57,58 +108,48 @@
               {# 主播分享螢幕時由 watch.js 依 stream:state 的 screen_sharing 顯示。 #}
               <span id="screen-badge" class="badge badge-screen" hidden>螢幕分享中</span>
             </div>
+          </div>
+          <div class="stream-actions">
             <ul class="stream-facts" aria-label="直播資訊">
-              <li><span class="stream-fact-label">主播</span> <strong id="stream-host">—</strong></li>
               <li><span class="stream-fact-label">已直播</span> <strong id="stream-uptime">—</strong></li>
               <li class="viewer-count" title="目前在直播間的觀看分頁數"><span aria-hidden="true">👁</span> <strong id="viewer-count">—</strong> 人觀看</li>
             </ul>
+            <a class="button gift-jump" href="#gift-panel">🎁 送禮</a>
           </div>
         </section>
 
         <section class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">
             <h2 id="chat-heading">即時聊天室</h2>
-            <div class="chat-header-tools">
-              {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
-              <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
-              {# 即時字幕：主播開啟字幕時才有內容；偏好只存在這個瀏覽器（預設開啟），文字與 aria-pressed 由 captions.js 設定。 #}
-              <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
-              {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
-              <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
-              {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
-              <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
-              {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
-              <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
-            </div>
           </div>
           {% include '_chat_panel.html' %}
+          <div class="points-row chat-points{% if not current_user %} is-guest{% endif %}">
+            <p class="gift-balance">剩餘點數 <strong id="gift-balance">—</strong></p>
+            {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
+            <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 500 點">領取今日點數</button>
+          </div>
         </section>
 
         <div class="watch-details">
-          {% include '_poll_panel.html' %}
-          {# 播放狀態：主播的鏡頭／麥克風、播放與重新連線、自選畫質；直播標題與主播資訊在影片正下方的資訊列。 #}
-          <section class="streamer-card card" aria-labelledby="playback-heading">
-            <div class="streamer-row">
-              <div class="streamer-meta">
-                <h2 id="playback-heading" class="section-label">播放狀態</h2>
-                <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
+          <div class="details-top">
+            {% include '_poll_panel.html' %}
+            {# 播放狀態：主播的鏡頭／麥克風與重新連線；畫質在播放器控制列，直播標題與主播資訊在影片正下方的資訊列。 #}
+            <section class="streamer-card card" aria-labelledby="playback-heading">
+              <div class="streamer-row">
+                <div class="streamer-meta">
+                  <h2 id="playback-heading" class="section-label">播放狀態</h2>
+                  <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
+                </div>
+                <div class="media-controls streamer-actions">
+                  <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
+                </div>
               </div>
-              <div class="media-controls streamer-actions">
-                <button id="play-media" type="button" hidden>播放影像與聲音</button>
-                <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
-              </div>
-            </div>
-            {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。 #}
-            <div class="quality-field">
-              <label for="quality-select">畫質</label>
-              <select id="quality-select" aria-describedby="quality-note">
-                <option value="auto">自動（預設）</option>
-              </select>
-              <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
-            </div>
-            <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
-            <p id="watch-error" class="media-error" role="alert"></p>
-          </section>
+              <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
+              <p id="watch-error" class="media-error" role="alert"></p>
+              <p class="stats-note playback-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按畫面中央的「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
+            </section>
+            {% include '_channel_profile.html' %}
+          </div>
 
           <div class="details-grid">
             <div class="interact-card card">
@@ -121,14 +162,9 @@
                   <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
                 </div>
               </div>
-              <section class="gift-panel" aria-labelledby="gift-heading">
+              <section id="gift-panel" class="gift-panel" aria-labelledby="gift-heading">
                 <div class="gift-panel-heading">
                   <h3 id="gift-heading" class="section-label">送禮物</h3>
-                  <div class="points-row">
-                    <p class="gift-balance">剩餘點數 <strong id="gift-balance">—</strong></p>
-                    {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
-                    <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 500 點">領取今日點數</button>
-                  </div>
                 </div>
                 {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
                 <div class="title-field gift-message-field">
@@ -179,11 +215,10 @@
             <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
             <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，每秒推算，不含主播端擷取／編碼及觀眾端解碼／顯示；實際量到的延遲見上方「實測延遲」，完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
           </details>
-
-          <p class="media-note playback-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
         </div>
       </div>
       <noscript>請啟用 JavaScript，才能觀看直播。</noscript>
     </main>
+    </div>
   </body>
 </html>
