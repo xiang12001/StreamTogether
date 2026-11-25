@@ -476,6 +476,22 @@ export class AudioMixer {
     this.setMonitor(monitor);
   }
 
+  // 換掉麥克風輸入（演出模式切換時）：混音軌不變，觀眾不用換軌；失敗時保留原本的輸入並回傳 false。
+  setMicrophone(micStream) {
+    if (this.closed) return false;
+    let source;
+    try {
+      source = this.context.createMediaStreamSource(micStream);
+      source.connect(this.micGain);
+    } catch {
+      return false;
+    }
+    const previous = this.micSource;
+    this.micSource = source;
+    try { previous?.disconnect(); } catch { /* 已中斷 */ }
+    return true;
+  }
+
   setGain(node, value) {
     if (this.closed || !node?.gain) return;
     const param = node.gain;
