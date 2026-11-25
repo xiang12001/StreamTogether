@@ -265,6 +265,8 @@ function renderEffects() {
   musicVolume.disabled = micVolume.disabled = musicMonitor.disabled = !mixingSupported || !usable;
   musicVolumeValue.textContent = `${Math.round(sliderValue(musicVolume, DEFAULT_MUSIC_VOLUME) * 100)}%`;
   micVolumeValue.textContent = `${Math.round(sliderValue(micVolume, DEFAULT_MIC_VOLUME) * 100)}%`;
+  // 演出模式（performance.js，由 broadcast.html 在這個檔案之前載入）；沒載入時不動作。
+  globalThis.StreamTogetherPerformance?.sync();
 }
 
 function updateControls() {
@@ -1023,6 +1025,49 @@ function ensureMixer() {
   return created;
 }
 
+// ===== 演出模式 =====
+// 換掉麥克風（performance.js 在直播中切換時呼叫）：更新預覽用的 localStream，再換掉混音器的輸入或送出的聲音軌。
+// 全部以 replaceTrack 完成，不重新協商；影像不受影響。
+async function replaceMicrophone(stream) {
+  const next = stream?.getAudioTracks?.()[0] || null;
+  if (!localStream || !next) return;
+  const previous = localStream.getAudioTracks()[0] || null;
+  next.enabled = previous?.enabled ?? true;
+  next.onended = () => { void stopBroadcast("影音裝置已中斷，直播已停止。請確認裝置後重新開播。"); };
+  localStream.addTrack(next);
+  if (previous) {
+    previous.onended = null;
+    localStream.removeTrack(previous);
+  }
+  captureSummary = describeCapture(localStream);
+  try {
+    if (mixer) {
+      // 混音軌不變；混音器接不上新的麥克風時，改回直接送麥克風。
+      if (!mixer.setMicrophone(stream)) await returnToMicrophone("麥克風無法接進混音，已改回麥克風原音。");
+    } else {
+      outgoingAudio = next;
+      dropPeers(await sendTrack("audio", next));
+    }
+  } finally {
+    previous?.stop();
+  }
+  renderQuality();
+  updateControls();
+}
+
+globalThis.StreamTogetherPerformance?.attach({
+  phase: () => (starting || stopping ? "busy" : canUseEffects() ? "live" : "idle"),
+  token: () => generation,
+  microphone: () => localStream?.getAudioTracks()[0] || null,
+  replaceMicrophone,
+  // 原本的麥克風軌直接改好設定時，更新「連線數據」顯示的擷取設定。
+  captureChanged: () => {
+    if (localStream) captureSummary = describeCapture(localStream);
+    renderQuality();
+  },
+  sessions: () => [...peers.values()].map((peer) => peer.session),
+});
+
 musicFile.addEventListener("change", () => {
   const file = musicFile.files?.[0];
   if (!file) return;
@@ -1179,6 +1224,7 @@ async function addViewer(info) {
     const offering = peer.session.createOffer();
     // createOffer 已先排入佇列，位元率設定排在其後，確保 encodings 已由 setLocalDescription 產生。
     void rebalanceBitrates();
+    globalThis.StreamTogetherPerformance?.sessionReady(peer.session);
     const description = await offering;
     if (description && currentPeer(peer)) await signal("webrtc:offer", peer, { description });
   } catch (failure) {
@@ -1272,6 +1318,7 @@ start.addEventListener("click", async () => {
     // 先要求 720p／30fps 與回音消除、降噪；鏡頭不支援時自動退回瀏覽器預設，不因此無法開播。
     const { stream: captured, fallback } = await captureMedia(navigator.mediaDevices, {
       isCancelled: () => generation !== token,
+      audio: globalThis.StreamTogetherPerformance?.captureAudio() ?? null,
     });
     if (generation !== token || !socket.connected) {
       stopTracks(captured);
