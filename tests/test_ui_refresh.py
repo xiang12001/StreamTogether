@@ -184,10 +184,12 @@ class StudioPageStructureTests(unittest.TestCase):
         self.assertIn("account-menu", classes(self.page))
         self.assertEqual(ids(self.page).count("start-broadcast"), 1)
 
-    def test_performance_mode_slot_is_reserved_without_controls(self):
-        # 演出模式（#39）只留位置：區塊裡不能有任何可操作的控制項。
+    def test_performance_mode_slot_has_its_controls(self):
+        # 演出模式（#39）在改版時預留的位置上：開關、回音消除、狀態與錯誤訊息。
         slot = self.page.split('data-slot="performance-mode"', 1)[1].split("</details>", 1)[0]
-        self.assertNotRegex(slot, r"<(?:button|input|select|textarea|a)\b")
+        for name in ("performance-toggle", "performance-echo", "performance-status", "performance-bitrate", "performance-error"):
+            with self.subTest(id=name):
+                self.assertEqual(ids(slot).count(name), 1)
 
 
 if __name__ == "__main__":

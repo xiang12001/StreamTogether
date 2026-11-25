@@ -147,7 +147,27 @@
   padding: 0 var(--space-3) var(--space-3);
 }
 
-.studio-soon {
+.performance-panel {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.performance-panel > p {
+  margin: 0;
+}
+
+.performance-panel > p:empty {
+  display: none;
+}
+
+/* 開啟是紫色；蓋過 media.css 裡「按下＝關閉裝置」的紅色樣式。 */
+.studio-page .performance-panel .performance-toggle[aria-pressed="true"]:not(:disabled) {
+  border-color: var(--accent);
+  color: #fff;
+  background: var(--accent);
+}
+
+.studio-state {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
@@ -293,6 +313,76 @@
 .studio-group .poll-panel #interaction-refresh {
   margin-top: var(--space-2);
   font-size: var(--fs-sm);
+}
+
+/* ===== 歌詞字幕 ===== */
+.lyrics-panel {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.lyrics-panel > label:first-child {
+  display: grid;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.lyrics-panel > label .muted {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+.lyrics-panel textarea {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.lyrics-lines {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.lyrics-lines p {
+  display: grid;
+  margin: 0;
+  min-height: 2.9rem;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+.lyrics-lines #lyrics-upcoming {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.lyrics-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+/* 唱歌時最常按的一顆：整列、比較高。 */
+.lyrics-controls #lyrics-advance {
+  grid-column: 1 / -1;
+  min-height: 3.25rem;
+}
+
+.lyrics-controls .secondary-button {
+  padding: 0 var(--space-1);
+  font-size: var(--fs-sm);
+}
+
+.lyrics-panel > .stats-note {
+  margin: 0;
 }
 
 /* ===== 預覽與控制 ===== */

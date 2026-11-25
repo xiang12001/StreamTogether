@@ -14,11 +14,15 @@
     <script type="module" src="{{ url_for('static', filename='js/pip.js') }}"></script>
     {# 即時字幕（captions.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCaptions，broadcast.js 只經這個掛勾告知直播狀態。 #}
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
+    {# 演出模式（performance.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPerformance。 #}
+    <script type="module" src="{{ url_for('static', filename='js/performance.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
+    {# 歌詞字幕（lyrics.js）：經 captions.js 的掛勾送出，所以放在它後面。 #}
+    <script type="module" src="{{ url_for('static', filename='js/lyrics.js') }}"></script>
     {% include '_platform_head.html' %}
     <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
     {# 主播後台版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
@@ -224,12 +228,20 @@
             </div>
           </details>
 
-          {# 演出模式（#39）的位置：功能尚未實作，這裡只有說明，沒有任何控制項。 #}
-          <details class="studio-group studio-slot" data-slot="performance-mode">
-            <summary><h3>演出模式</h3><span class="studio-soon">尚未開放</span></summary>
-            <div class="studio-group-body">
-              <p class="stats-note">唱歌與演奏用的音質設定會放在這裡，目前還不能使用。</p>
-            </div>
+          {# 演出模式（#39）：唱歌與演奏用的音質。文字、狀態與按鈕由 performance.js 設定。 #}
+          <details id="performance-group" class="studio-group studio-slot" data-slot="performance-mode">
+            <summary><h3 id="performance-heading">演出模式</h3><span id="performance-state" class="studio-state">關</span></summary>
+            <section class="studio-group-body performance-panel" aria-labelledby="performance-heading">
+              <button id="performance-toggle" class="secondary-button performance-toggle" type="button" aria-pressed="false" aria-describedby="performance-note">演出模式：關</button>
+              <label class="monitor-field" for="performance-echo">
+                <input id="performance-echo" type="checkbox" checked>
+                <span>保留回音消除（沒戴耳機時請勾選）</span>
+              </label>
+              <p id="performance-status" class="stats-note" aria-live="polite">開播前或直播中都可以切換，觀眾不會斷線。</p>
+              <p id="performance-bitrate" class="stats-note"></p>
+              <p id="performance-error" class="media-error" role="alert"></p>
+              <p id="performance-note" class="stats-note">唱歌或演奏時開啟：關閉降噪與自動增益，送給每位觀眾的聲音提高到 128 kbps（一般約 32 kbps）。建議戴耳機；沒戴耳機時保留回音消除，否則可能有回音或嘯叫。背景音樂混音照常使用。切換時聲音可能中斷不到一秒。</p>
+            </section>
           </details>
 
           {# 即時字幕：主播的瀏覽器語音辨識轉成文字，經伺服器轉送給同一頻道的觀眾，不存檔。直播中才能開啟；麥克風靜音時暫停，
@@ -255,6 +267,31 @@
                 <p id="caption-preview" class="caption-preview"></p>
               </div>
               <p class="stats-note">字幕使用瀏覽器的語音辨識。雲端辨識時，Chrome 會把語音送到 Google、Edge 送到微軟處理；裝置端辨識不外送。字幕不會存檔。唱歌時建議關閉字幕。</p>
+            </section>
+          </details>
+
+          {# 歌詞字幕（#46）：主播貼上歌詞，一行一行送到觀眾的字幕圖層；不需要語音辨識，不存檔。文字與按鈕狀態由 lyrics.js 設定。 #}
+          <details id="lyrics-group" class="studio-group">
+            <summary><h3 id="lyrics-heading">歌詞字幕</h3></summary>
+            <section class="studio-group-body lyrics-panel" aria-labelledby="lyrics-heading">
+              <label for="lyrics-text">歌詞<span class="muted">一行一句，空白行會略過</span></label>
+              <textarea id="lyrics-text" rows="5" maxlength="20000" autocomplete="off" spellcheck="false" placeholder="把歌詞貼在這裡" aria-describedby="lyrics-note"></textarea>
+              <div class="lyrics-lines">
+                <p><span class="section-label">觀眾看到</span><strong id="lyrics-current"></strong></p>
+                <p><span class="section-label">下一行</span><span id="lyrics-upcoming"></span></p>
+              </div>
+              <div class="lyrics-controls" role="group" aria-label="歌詞控制（直播中才能使用）">
+                <button id="lyrics-advance" type="button" disabled>下一行</button>
+                <button id="lyrics-previous" class="secondary-button" type="button" disabled>上一行</button>
+                <button id="lyrics-clear" class="secondary-button" type="button" disabled>清除</button>
+                <button id="lyrics-restart" class="secondary-button" type="button" disabled>從頭開始</button>
+              </div>
+              <label class="monitor-field" for="lyrics-keys">
+                <input id="lyrics-keys" type="checkbox" checked>
+                <span>用方向鍵控制：↓ → 下一行，↑ ← 上一行</span>
+              </label>
+              <p id="lyrics-status" class="stats-note" aria-live="polite">貼上歌詞後，開播時就能一行一行送出。</p>
+              <p id="lyrics-note" class="stats-note">觀眾在影片下方的字幕看到，可自行關閉。歌詞不會存檔，重新整理就沒有了；和語音字幕同時開時歌詞優先。方向鍵在這一區展開、沒有在打字時才有作用。</p>
             </section>
           </details>
 

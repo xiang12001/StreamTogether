@@ -584,6 +584,11 @@ function renderBufferTarget(applied) {
     : applied ? "播放緩衝目標：已設為 0 ms（不額外加緩衝）。" : "播放緩衝目標：此瀏覽器不支援，使用預設緩衝。";
 }
 
+// 同一份 getStats 報告也交給其他顯示模組，不重複讀取；連線結束時送出 null。
+function announceStats(report) {
+  window.dispatchEvent?.(new CustomEvent("streamtogether:playback-stats", { detail: report }));
+}
+
 // 用串接的 setTimeout，上一次 getStats 完成才排下一次，避免慢速讀取重疊。
 function scheduleStats(value) {
   clearTimeout(value.statsTimer);
@@ -595,6 +600,7 @@ function scheduleStats(value) {
         const result = readPlaybackStats(report, value.statsSample);
         value.statsSample = result.sample;
         renderStats(result.view);
+        announceStats(report);
       }
     } catch {
       // 單次讀取失敗只略過，不影響播放；下一秒再試。
@@ -614,6 +620,7 @@ function closePeer() {
   video.srcObject = null;
   play.hidden = true;
   renderStats(null);
+  announceStats(null);
   renderBufferTarget(undefined);
   renderQualityChoice();
 }
