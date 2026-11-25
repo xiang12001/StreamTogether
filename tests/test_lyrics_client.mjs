@@ -282,6 +282,10 @@ test("按太快被限流：稍後自動補送目前這一行；其他失敗也�
   captions.available = true;
   clock.fire();
   assert.equal(captions.sent.at(-1), "第二句");
+  captions.callbacks.at(-1)({ ok: false, error: "伺服器沒有確認歌詞，請檢查網路連線。" });
+  assert.match(elements.status.textContent, /沒有確認/);
+  captions.listener({ live: false, lyric: null });
+  assert.match(elements.status.textContent, /開播後才能送出/, "停播或斷線後不留舊的錯誤");
 });
 
 test("開播前不能送；改歌詞時停在同一句，那一句不見了就從頭", () => {

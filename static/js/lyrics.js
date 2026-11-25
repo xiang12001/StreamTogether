@@ -97,7 +97,10 @@ export class LyricsController {
 
   // captions.js 通知直播狀態；live 為 false（停播、斷線）或歌詞被「清除字幕」清掉時同步。
   sync({ live, lyric }) {
-    if (!live) this.index = -1;
+    if (!live) {
+      this.index = -1;
+      this.message = "";
+    }
     this.live = live === true;
     if (!this.live || lyric === null) this.stopShowing();
     this.render();
