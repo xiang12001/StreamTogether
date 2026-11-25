@@ -885,6 +885,11 @@ window.addEventListener("pageshow", (event) => {
 // 連麥（#24）：cohost-guest.js 由 watch.html 在這個檔案之前載入；在這裡的事件之後註冊，收到 stream:state 時
 // 這頁的直播狀態已先更新。沒載入時不動作。
 globalThis.StreamTogetherCohostGuest?.attach({ socket, configuration: () => configuration, state: () => roomState });
+// 連線品質回報（stats-report.js，#23）：沿用每秒的 getStats 報告，約每 5 秒送一次給主播的儀表板；沒載入時不動作。
+globalThis.StreamTogetherStatsReport?.attach({
+  socket,
+  peer: () => (peer && isCurrent(peer) ? { streamId: peer.streamId, connectionId: peer.connectionId } : null),
+});
 
 loadIce().then((value) => {
   if (typeof globalThis.RTCPeerConnection !== "function") throw new Error("這個瀏覽器不支援 WebRTC，請使用新版 Chrome。");

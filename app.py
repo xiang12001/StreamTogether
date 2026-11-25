@@ -13,6 +13,7 @@ from flask_socketio import SocketIO
 from auth import get_current_user, login_required, register_auth, session_token_hash
 from captions import register_caption_handlers
 from cohost import register_cohost_handlers
+from connection_stats import register_connection_stats_handlers
 from chat import ChatRateLimiter, PinnedMessage, register_chat_handlers, sync_chat_host
 from database import StorageError, create_store
 from channel_pages import register_channel_pages
@@ -134,6 +135,7 @@ def create_app(test_config=None):
         register_thumbnail_handlers(routed_socketio)
         register_caption_handlers(routed_socketio)
         revoke_cohost = register_cohost_handlers(routed_socketio)
+        register_connection_stats_handlers(routed_socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。

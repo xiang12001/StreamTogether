@@ -19,6 +19,8 @@
     {# 連麥（cohost-guest.js，#24）須在 watch.js 之前：它建立 globalThis.StreamTogetherCohostGuest。COHOST_ENABLED=0 時不載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/cohost-guest.js') }}"></script>
     {% endif %}
+    {# 連線品質回報（stats-report.js，#23）須在 watch.js 之前：它建立 globalThis.StreamTogetherStatsReport。 #}
+    <script type="module" src="{{ url_for('static', filename='js/stats-report.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {# 連線類型（直連／穿透 NAT／經 TURN 中繼）：沿用 watch.js 的 getStats 報告。 #}

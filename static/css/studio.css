@@ -672,3 +672,88 @@
   opacity: 0;
   pointer-events: none;
 }
+/* ===== 連線品質儀表板（#23）：卡片佔滿整列，表格窄螢幕可左右捲動 ===== */
+.dashboard {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dashboard p,
+.dashboard h3 {
+  margin: 0;
+}
+
+.dashboard-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-table-wrap {
+  overflow-x: auto;
+}
+
+.dashboard-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-table th,
+.dashboard-table td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.dashboard-table thead th {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.dashboard-table tr.is-poor th,
+.dashboard-table tr.is-poor td {
+  color: var(--danger);
+}
+
+.dashboard-table tr.is-stale th,
+.dashboard-table tr.is-stale td {
+  color: var(--text-muted);
+}
+
+.dashboard-chart {
+  width: 100%;
+  height: auto;
+  max-height: 180px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.dashboard-chart .chart-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dashboard-chart .chart-viewers {
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.dashboard-chart .chart-chat {
+  fill: var(--text-muted);
+  opacity: 0.5;
+}
+
+.dashboard-chart .chart-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.dashboard-chart .chart-label-end {
+  text-anchor: end;
+}
