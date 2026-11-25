@@ -27,6 +27,14 @@ WATCH_CLASSES = (
     "quality-panel", "stage-live", "stage-idle", "stage-play", "avatar-ring", "stream-actions", "details-top",
     "chat-points", "conversation",
 )
+# 首頁：home.js、app.js 依賴的 id（直播卡片與服務狀態）。
+HOME_IDS = (
+    "home-heading", "live-card", "live-card-preview", "live-card-thumb", "live-card-dot", "live-card-badge",
+    "live-card-heading", "live-card-meta", "live-card-host", "live-card-viewers", "live-card-uptime",
+    "live-card-summary", "service-status", "live-sidebar", "sidebar-toggle",
+)
+HOME_CLASSES = ("app-shell", "live-sidebar", "home-intro", "home-featured", "live-card-body", "live-card-cta",
+                "home-features", "feature-grid", "home-footer")
 NAV_CLASSES = ("account-nav", "brand-mark", "nav-links", "nav-account")
 
 
@@ -87,6 +95,33 @@ class WatchPageStructureTests(unittest.TestCase):
         self.assertIn("account-menu", classes(self.pages["user"]))
         self.assertIn("nav-golive", classes(self.pages["user"]))
         self.assertNotIn("account-menu", classes(self.pages["guest"]))
+
+
+class HomePageStructureTests(unittest.TestCase):
+    """單房間首頁：訪客與登入者都有左側欄、精選直播與功能介紹。"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.app = create_app({
+            "TESTING": True, "SECRET_KEY": "ui-refresh-home-test-only-key", "DATABASE_BACKEND": "sqlite",
+            "SQLITE_PATH": str(Path(directory.name) / "home.sqlite3"), "MULTIROOM_ENABLED": False,
+        })
+        self.pages = {
+            "guest": self.app.test_client().get("/").get_data(as_text=True),
+            "user": login_user(self.app, username="觀眾甲").get("/").get_data(as_text=True),
+        }
+
+    def test_ids_and_classes_exist_once(self):
+        for role, page in self.pages.items():
+            found, names = ids(page), classes(page)
+            self.assertEqual(sorted(found), sorted(set(found)))
+            for name in HOME_IDS:
+                with self.subTest(role=role, id=name):
+                    self.assertEqual(found.count(name), 1)
+            for name in HOME_CLASSES + NAV_CLASSES:
+                with self.subTest(role=role, css_class=name):
+                    self.assertIn(name, names)
 
 
 if __name__ == "__main__":

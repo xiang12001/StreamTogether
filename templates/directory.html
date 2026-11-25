@@ -7,10 +7,14 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
     {% include '_platform_head.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
     <script type="module" src="{{ url_for('static', filename='js/directory.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
   </head>
   <body>
     {% include '_account_nav.html' %}
+    <div class="app-shell">
+    {% include '_sidebar.html' %}
     <main id="main-content" class="directory-page">
       <header class="directory-heading">
         <div><p class="eyebrow">即時分享，一起參與</p><h1>找到你的直播時刻</h1>
@@ -24,6 +28,10 @@
         <label>排序<select name="sort"><option value="recent"{% if filters.sort == 'recent' %} selected{% endif %}>最新直播</option><option value="viewers"{% if filters.sort == 'viewers' %} selected{% endif %}>最多觀眾</option><option value="name"{% if filters.sort == 'name' %} selected{% endif %}>頻道名稱</option></select></label>
         <button type="submit">套用篩選</button>
       </form>
+      {# 分類區：只是篩選連結，伺服器端既有的 category 參數。 #}
+      <nav class="category-strip" aria-label="依分類瀏覽">
+        {% for key, label in categories.items() %}<a href="{{ url_for('index', category=key, view=filters.view, sort=filters.sort) }}"{% if filters.category == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+      </nav>
       <p id="directory-status" class="muted" role="status">共 {{ total }} 個頻道 · 每頁最多 24 個</p>
       <div id="directory-grid" class="directory-grid">
         {% for item in items %}{% include '_channel_card.html' %}{% endfor %}
@@ -40,5 +48,6 @@
         {% if page < pages %}<a class="button secondary" href="{{ url_for('index', page=page+1, **filters) }}">下一頁</a>{% endif %}
       </nav>
     </main>
+    </div>
   </body>
 </html>

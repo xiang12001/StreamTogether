@@ -324,6 +324,34 @@
   justify-content: center;
 }
 
+/* ===== 投票：觀看頁與主播後台共用 ===== */
+.poll-panel #poll-question {
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+/* 進度條底色跟著主題，不用瀏覽器預設的白色。 */
+.poll-option progress {
+  height: 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  appearance: none;
+}
+
+.poll-option progress::-webkit-progress-bar {
+  background: var(--surface-3);
+}
+
+.poll-option progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.poll-option progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
 /* 約 700px 以下：側欄收起，從首頁找直播。 */
 @media (max-width: 43.75rem) {
   .app-shell,
