@@ -9,7 +9,7 @@ import { GiftSpeaker } from "./speech.js";
 import {
   FILTERS, ORIGINAL_FILTER, findFilter, FilterPipeline, AudioMixer, audioMixingSupported,
   DEFAULT_MIC_VOLUME, DEFAULT_MUSIC_VOLUME,
-  CAMERA_CONTENT_HINT, SCREEN_CONTENT_HINT, setContentHint, DEFAULT_PIP_RING_COLOR,
+  CAMERA_CONTENT_HINT, SCREEN_CONTENT_HINT, setContentHint,
   SCREEN_UNSUPPORTED_MESSAGE, screenShareSupported, captureScreen, screenShareErrorMessage,
 } from "./studio-effects.js";
 import { LatencySchedule, drawMarker, syncClock } from "./latency-test.js";
@@ -167,17 +167,6 @@ const filterButtons = FILTERS.map((item) => {
 filterBar.replaceChildren(...filterButtons);
 if (!mixingSupported) musicNote.textContent = "這個瀏覽器不支援背景音樂混音；麥克風照常送出。";
 
-// 小視窗外圈沿用網站品牌色（style.css 的 --accent）；讀不到時用白色。
-function cssColor(name, fallback) {
-  try {
-    const value = globalThis.getComputedStyle?.(document.documentElement)?.getPropertyValue(name)?.trim();
-    return value || fallback;
-  } catch {
-    return fallback;
-  }
-}
-const pipRingColor = cssColor("--accent", DEFAULT_PIP_RING_COLOR);
-
 // 每次更新畫面時重新判斷，手機瀏覽器或非安全來源沒有 getDisplayMedia。
 function screenSupported() {
   return screenShareSupported(navigator.mediaDevices, window.isSecureContext);
@@ -254,6 +243,8 @@ function renderEffects() {
   screenToggle.setAttribute("aria-label", sharing ? "停止分享螢幕並切回鏡頭" : "分享螢幕");
   // 小視窗在分享中也能即時開關；分頁聲音在開始分享時決定，分享中鎖定。
   screenPip.disabled = !supported;
+  // 小視窗的拖曳把手跟著目前的畫面（pip.js，由 broadcast.html 載入）；沒載入時不動作。
+  globalThis.StreamTogetherPip?.sync();
   screenAudio.disabled = !supported || !mixingSupported || sharing || screenPending;
   // screen-note 是 aria-live 區域：內容有變才寫入，避免每次更新畫面都重複朗讀。
   const note = screenNoteText(supported);
@@ -538,7 +529,7 @@ function setVideoPreference(next) {
 // ===== 送出的影像 =====
 // 依目前狀態決定送給觀眾的影像：
 //   鏡頭・原始 → 鏡頭軌；鏡頭・濾鏡 → canvas（鏡頭＋濾鏡）；
-//   螢幕・小視窗開 → canvas（螢幕＋右下圓形鏡頭）；螢幕・小視窗關 → 螢幕軌。
+//   螢幕・小視窗開 → canvas（螢幕＋鏡頭小視窗）；螢幕・小視窗關 → 螢幕軌。
 // 已在送 canvas 軌時只改繪製參數，同一條軌道繼續送；需要換軌道時先換上新的再停止舊的，
 // 觀眾不會收到已停止的軌道。全部以 replaceTrack 完成，不重新協商、觀眾不會斷線。
 async function syncVideo() {
@@ -584,10 +575,11 @@ async function syncVideo() {
       pipeline = new FilterPipeline(source, filterCanvas, {
         frameRate: cameraTrack?.getSettings?.().frameRate,
         overlay,
-        ringColor: pipRingColor,
+        pip: globalThis.StreamTogetherPip?.options() ?? null,
         onResize: () => {
           renderQuality();
           refreshQualityScale();
+          globalThis.StreamTogetherPip?.sync();
         },
       });
       // 第一格就帶標記：排程從第一次畫上標記起算。
@@ -963,6 +955,14 @@ screenToggle.addEventListener("click", () => {
   if (screenToggle.disabled) return;
   if (screen) void endScreenShare();
   else void startScreenShare();
+});
+
+// 鏡頭小視窗的樣式與位置（pip.js）：只改 canvas 的繪製參數，送出的軌道不變，觀眾不會斷線。
+globalThis.StreamTogetherPip?.attach({
+  active: () => !!screen && !!screenPip.checked && cameraEnabled() && canvasActive(),
+  size: () => ({ width: pipeline?.width || 0, height: pipeline?.height || 0 }),
+  aspect: () => (video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : undefined),
+  apply: (pip) => pipeline?.setPip(pip),
 });
 
 screenPip.addEventListener("change", () => {

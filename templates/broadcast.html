@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
+    {# 鏡頭小視窗（pip.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPip。 #}
+    <script type="module" src="{{ url_for('static', filename='js/pip.js') }}"></script>
     {# 即時字幕（captions.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCaptions，broadcast.js 只經這個掛勾告知直播狀態。 #}
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     {# 演出模式（performance.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPerformance。 #}
@@ -68,6 +70,8 @@
               <video id="screen-video" class="screen-preview" autoplay playsinline muted hidden aria-label="分享中的螢幕畫面預覽"></video>
               {# 開濾鏡或鏡頭小視窗時 broadcast.js 在這個 canvas 繪製處理後的畫面並送給觀眾，同時當作預覽；其餘時候隱藏。 #}
               <canvas id="filter-canvas" class="filter-canvas" hidden aria-hidden="true"></canvas>
+              {# 拖曳鏡頭小視窗的把手：蓋在小視窗上、看不見，分享螢幕時由 pip.js 定位；鍵盤用左欄的四個角落按鈕。 #}
+              <div id="pip-handle" class="pip-handle" hidden aria-hidden="true" title="拖曳移動我的鏡頭"></div>
               {# 未開播提示：media.css 在「停止直播」按鈕啟用（開始擷取後）時隱藏，不需要 JS。 #}
               <div class="preview-placeholder" aria-hidden="true">
                 <svg class="preview-placeholder-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -163,7 +167,7 @@
                 <div class="screen-options">
                   <label class="monitor-field" for="screen-pip">
                     <input id="screen-pip" type="checkbox" checked>
-                    <span>右下角顯示鏡頭小視窗</span>
+                    <span>顯示我的鏡頭</span>
                   </label>
                   <label class="monitor-field" for="screen-audio">
                     <input id="screen-audio" type="checkbox">
@@ -172,6 +176,26 @@
                 </div>
               </div>
               <p id="screen-note" class="stats-note" aria-live="polite">直播中可隨時分享螢幕或切回鏡頭，觀眾不會斷線。分頁聲音只在 Chrome／Edge 分享分頁時可用。</p>
+              {# 鏡頭小視窗（#43）：分享螢幕時疊在畫面上；隨時可改，設定由 pip.js 記在這個瀏覽器。 #}
+              <div class="pip-options" role="group" aria-labelledby="pip-heading">
+                <h4 id="pip-heading" class="section-label">我的鏡頭（分享螢幕時）</h4>
+                <div class="pip-row" role="group" aria-label="大小">
+                  <button id="pip-size-small" class="secondary-button" type="button" aria-pressed="true">小</button>
+                  <button id="pip-size-medium" class="secondary-button" type="button" aria-pressed="false">中</button>
+                  <button id="pip-size-large" class="secondary-button" type="button" aria-pressed="false">大</button>
+                </div>
+                <div class="pip-row" role="group" aria-label="形狀">
+                  <button id="pip-shape-rectangle" class="secondary-button" type="button" aria-pressed="true">長方形</button>
+                  <button id="pip-shape-circle" class="secondary-button" type="button" aria-pressed="false">圓形</button>
+                </div>
+                <div class="pip-row pip-corners" role="group" aria-label="移到角落">
+                  <button id="pip-corner-top-left" class="secondary-button" type="button">左上</button>
+                  <button id="pip-corner-top-right" class="secondary-button" type="button">右上</button>
+                  <button id="pip-corner-bottom-left" class="secondary-button" type="button">左下</button>
+                  <button id="pip-corner-bottom-right" class="secondary-button" type="button">右下</button>
+                </div>
+                <p class="stats-note">分享螢幕時，也可以在預覽畫面上直接拖曳鏡頭。觀眾看到的位置和預覽相同。</p>
+              </div>
             </div>
           </details>
 

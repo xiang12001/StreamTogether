@@ -73,20 +73,61 @@ export function fitOutputSize(width, height, maxWidth = MAX_OUTPUT_WIDTH, maxHei
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-// 鏡頭小視窗：圓形，直徑約為畫面短邊的 26%，貼右下角，邊距約 3.5%。
-export const PIP_SIZE_RATIO = 0.26;
+// ===== 鏡頭小視窗（#43）=====
+// 設定由 pip.js 管理：shape 長方形（預設，維持鏡頭原本比例）或圓形；size 是小視窗寬度占畫面寬度的比例；
+// x、y 是 0～1 的位置（0 靠左／上、1 靠右／下）。沒有外框也沒有陰影。
+export const PIP_SIZES = Object.freeze({ small: 0.2, medium: 0.28, large: 0.36 });
+export const PIP_SHAPES = Object.freeze(["rectangle", "circle"]);
+export const DEFAULT_PIP = Object.freeze({ shape: "rectangle", size: "small", x: 1, y: 1 });
+export const DEFAULT_PIP_ASPECT = 16 / 9;
+// 邊距約畫面短邊的 3.5%。
 export const PIP_MARGIN_RATIO = 0.035;
-export const DEFAULT_PIP_RING_COLOR = "#ffffff";
+// 沒有載入小視窗設定時的樣式：右下角的圓形，直徑約短邊的 26%。
+export const FALLBACK_PIP_RATIO = 0.26;
 
-export function pipLayout(width, height) {
-  const shortSide = Math.min(width, height);
-  const diameter = Math.round(shortSide * PIP_SIZE_RATIO);
-  const margin = Math.round(shortSide * PIP_MARGIN_RATIO);
-  const radius = diameter / 2;
+export function clampRatio(value, fallback = 1) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+}
+
+// 儲存的設定可能是舊格式或被改過：不認得的值一律用預設。
+export function normalizePip(value) {
+  const source = value && typeof value === "object" ? value : {};
   return {
-    x: width - margin - radius, y: height - margin - radius, radius, diameter,
-    ringWidth: Math.max(2, Math.round(diameter * 0.03)),
+    shape: PIP_SHAPES.includes(source.shape) ? source.shape : DEFAULT_PIP.shape,
+    size: Object.hasOwn(PIP_SIZES, String(source.size)) ? source.size : DEFAULT_PIP.size,
+    x: clampRatio(source.x, DEFAULT_PIP.x),
+    y: clampRatio(source.y, DEFAULT_PIP.y),
   };
+}
+
+export function pipMargin(width, height) {
+  return Math.round(Math.min(width, height) * PIP_MARGIN_RATIO);
+}
+
+// 回傳小視窗在畫面上的長方形（圓形時是外接正方形）。太高時等比縮小，一定留在邊距內。
+export function pipLayout(width, height, { shape = DEFAULT_PIP.shape, size = DEFAULT_PIP.size, x = 1, y = 1, aspect = DEFAULT_PIP_ASPECT } = {}) {
+  const margin = pipMargin(width, height);
+  const ratio = shape === "circle" ? 1 : (Number.isFinite(aspect) && aspect > 0 ? aspect : DEFAULT_PIP_ASPECT);
+  let boxWidth = width * (PIP_SIZES[size] ?? PIP_SIZES[DEFAULT_PIP.size]);
+  let boxHeight = boxWidth / ratio;
+  const limit = height - margin * 2;
+  if (boxHeight > limit) {
+    boxHeight = limit;
+    boxWidth = boxHeight * ratio;
+  }
+  boxWidth = Math.max(1, Math.round(boxWidth));
+  boxHeight = Math.max(1, Math.round(boxHeight));
+  return {
+    x: Math.round(margin + clampRatio(x) * Math.max(0, width - margin * 2 - boxWidth)),
+    y: Math.round(margin + clampRatio(y) * Math.max(0, height - margin * 2 - boxHeight)),
+    width: boxWidth, height: boxHeight,
+  };
+}
+
+export function fallbackPipLayout(width, height) {
+  const diameter = Math.round(Math.min(width, height) * FALLBACK_PIP_RATIO);
+  const margin = pipMargin(width, height);
+  return { x: width - margin - diameter, y: height - margin - diameter, width: diameter, height: diameter };
 }
 
 export function frameIntervalMs(frameRate) {
@@ -171,17 +212,16 @@ export class FrameTicker {
 }
 
 // 從來源 <video>（鏡頭或分享的螢幕）定時畫到 canvas，再以 captureStream 輸出成新的影像軌。
-// 有 overlay 時在右下角疊一個圓形鏡頭小視窗。切換濾鏡、來源或小視窗都只改繪製參數，
+// 有 overlay 時疊上鏡頭小視窗。切換濾鏡、來源或小視窗的樣式與位置都只改繪製參數，
 // 同一條輸出軌持續送出，觀眾端不需要重新連線。
 export class FilterPipeline {
   constructor(source, canvas, {
-    frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, ringColor = DEFAULT_PIP_RING_COLOR,
-    now = defaultNow,
+    frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, pip = null, now = defaultNow,
   } = {}) {
     this.source = source;
     this.canvas = canvas;
     this.overlay = overlay;
-    this.ringColor = ringColor || DEFAULT_PIP_RING_COLOR;
+    this.setPip(pip);
     this.intervalMs = frameIntervalMs(frameRate);
     this.frameRate = Math.round(1000 / this.intervalMs);
     this.createWorker = createWorker;
@@ -213,7 +253,12 @@ export class FilterPipeline {
     this.source = source;
   }
 
-  // 圓形鏡頭小視窗的來源；null 代表不畫（沒分享螢幕或主播關了攝影機）。
+  // 小視窗的樣式與位置（pip.js）；null 代表沿用右下角的圓形。下一格就套用，送出的軌道不變。
+  setPip(pip) {
+    this.pip = pip ? normalizePip(pip) : null;
+  }
+
+  // 鏡頭小視窗的來源；null 代表不畫（沒分享螢幕或主播關了攝影機）。
   setOverlay(overlay) {
     this.overlay = overlay || null;
   }
@@ -365,34 +410,32 @@ export class FilterPipeline {
     return true;
   }
 
-  // 取鏡頭中央的正方形，裁成圓形畫在右下角，外圈描邊；鏡頭還沒有畫面時不畫。
+  // 長方形畫整個鏡頭；圓形取鏡頭中央的正方形再裁切。都不描邊、沒有陰影；鏡頭還沒有畫面時不畫。
   drawOverlay(width, height) {
-    const { overlay, context } = this;
+    const { overlay, context, pip } = this;
     const overlayWidth = overlay?.videoWidth || 0;
     const overlayHeight = overlay?.videoHeight || 0;
     if (!(overlayWidth > 0 && overlayHeight > 0)) return false;
-    const { x, y, radius, diameter, ringWidth } = pipLayout(width, height);
+    const circle = !pip || pip.shape === "circle";
+    const box = pip ? pipLayout(width, height, { ...pip, aspect: overlayWidth / overlayHeight }) : fallbackPipLayout(width, height);
     const side = Math.min(overlayWidth, overlayHeight);
+    const crop = circle
+      ? { x: (overlayWidth - side) / 2, y: (overlayHeight - side) / 2, width: side, height: side }
+      : { x: 0, y: 0, width: overlayWidth, height: overlayHeight };
     context.save();
     try {
       if (this.contextFilter) context.filter = "none";
       context.globalCompositeOperation = "source-over";
-      context.beginPath();
-      context.arc(x, y, radius, 0, Math.PI * 2);
-      context.closePath();
-      context.clip();
-      context.drawImage(
-        overlay, (overlayWidth - side) / 2, (overlayHeight - side) / 2, side, side,
-        x - radius, y - radius, diameter, diameter,
-      );
+      if (circle) {
+        context.beginPath();
+        context.arc(box.x + box.width / 2, box.y + box.height / 2, box.width / 2, 0, Math.PI * 2);
+        context.closePath();
+        context.clip();
+      }
+      context.drawImage(overlay, crop.x, crop.y, crop.width, crop.height, box.x, box.y, box.width, box.height);
     } finally {
       context.restore();
     }
-    context.beginPath();
-    context.arc(x, y, radius, 0, Math.PI * 2);
-    context.lineWidth = ringWidth;
-    context.strokeStyle = this.ringColor;
-    context.stroke();
     return true;
   }
 
