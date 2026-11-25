@@ -14,6 +14,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "gifts.py", "webrtc.py", "schema.sql", "schema.mysql.sql", "requirements.txt",
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
+              "PERFORMANCE-MODE.md",
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
               "rooms.py", "room_migration.py", "ROOM-ISOLATION.md",

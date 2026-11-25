@@ -152,7 +152,16 @@
   gap: var(--space-2);
 }
 
-.performance-toggle[aria-pressed="true"]:not(:disabled) {
+.performance-panel > p {
+  margin: 0;
+}
+
+.performance-panel > p:empty {
+  display: none;
+}
+
+/* 開啟是紫色；蓋過 media.css 裡「按下＝關閉裝置」的紅色樣式。 */
+.studio-page .performance-panel .performance-toggle[aria-pressed="true"]:not(:disabled) {
   border-color: var(--accent);
   color: #fff;
   background: var(--accent);
