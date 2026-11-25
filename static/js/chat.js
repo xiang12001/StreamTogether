@@ -37,6 +37,8 @@
   const AUTHOR_PATTERN = /^[0-9a-f]{16}$/;
   const COLOR_PATTERN = /^#[0-9a-f]{6}$/;
   let hostAuthor = null;
+  // 連麥中的來賓代號（chat:guest，#24）：連麥開始時送來、結束時為 null；只用來顯示「來賓」徽章，聊天室不合併。
+  let guestAuthor = null;
   // 置頂訊息：主播置頂的一則留言，顯示在聊天紀錄上方，所有人（含訪客）都看得到；停播時伺服器自動清除。
   // 由 chat:history（連線當下）與 chat:pinned（之後的變更）送來，格式與一般訊息相同、不含帳號 id，一律以 textContent 顯示。
   // 主播後台在置頂區與本場留言旁顯示「置頂／取消置頂」，送出交給 interactions.js（host:pin-message／host:unpin-message）。
@@ -197,6 +199,14 @@
     return badge;
   }
 
+  function guestBadge() {
+    const badge = document.createElement("span");
+    badge.className = "chat-badge chat-badge-guest";
+    badge.textContent = "來賓";
+    badge.title = "正在和主播連麥的來賓";
+    return badge;
+  }
+
   // identity：{author, color}，來自伺服器；格式不符時當作沒有帳號。tag：聊天紀錄用 li，置頂區用 div。
   function messageItem(nickname, createdAt, content, identity = {}, tag = "li") {
     const item = document.createElement(tag);
@@ -220,6 +230,7 @@
     // 徽章放在名字前面；目前只有主播有管理權限（刪留言），所以只有「主播」一種徽章。
     const sender = validAuthor(identity.author);
     if (sender !== null && sender === hostAuthor) metadata.append(broadcasterBadge());
+    else if (sender !== null && sender === guestAuthor) metadata.append(guestBadge());
     metadata.append(author, time);
     item.append(metadata, body);
     return item;
@@ -254,7 +265,8 @@
     if (pinned && deletedMessages.has(pinned.id)) pinned = null;
     // 置頂區是 aria-live：只有置頂內容、主播徽章或管理權限改變時才重建，新訊息進來時不重複朗讀。
     const host = pinned ? validAuthor(pinned.author) : null;
-    const key = pinned ? [pinned.id, pinned.content, host !== null && host === hostAuthor, canModerate()] : null;
+    const key = pinned ? [pinned.id, pinned.content, host !== null && host === hostAuthor,
+      host !== null && host === guestAuthor, canModerate()] : null;
     if (JSON.stringify(key) === pinnedKey) return;
     clearRenderedHandlers(pinnedHandlers);
     pinnedKey = JSON.stringify(key);
@@ -355,6 +367,8 @@
     if (authRequired) return;
     // 與歷史紀錄同時取得的主播代號與置頂訊息；之後開播、停播由 chat:host 更新，置頂由 chat:pinned 更新。
     hostAuthor = validAuthor(data.host);
+    // 連麥中，伺服器會在歷史紀錄之後補送 chat:guest；這裡先清掉上一次連線留下的來賓。
+    guestAuthor = null;
     pinned = validPinned(data.pinned);
     for (const message of data.messages) addMessage(message);
     for (const line of giftLines.values()) line.anchor ??= latestMessageId;
@@ -371,6 +385,12 @@
   onSocket("chat:host", (data) => {
     if (authRequired) return;
     hostAuthor = validAuthor(data?.host);
+    renderMessages();
+  });
+  // 連麥開始或結束（#24）：重畫「來賓」徽章。
+  onSocket("chat:guest", (data) => {
+    if (authRequired) return;
+    guestAuthor = validAuthor(data?.guest);
     renderMessages();
   });
   // 主播置頂、換一則置頂、取消置頂，或停播／刪除時伺服器自動清除（message 為 null）。
@@ -557,6 +577,7 @@
     deletedMessages.clear();
     latestMessageId = 0;
     hostAuthor = null;
+    guestAuthor = null;
     pinned = null;
     pinnedKey = "";
     moderationGranted = false;

@@ -142,6 +142,11 @@
   background: #fff;
 }
 
+/* 連麥來賓（#24）：紫底白字，與主播的紅色區分；白字對比約 7:1。 */
+.chat-badge-guest {
+  background: #6d28d9;
+}
+
 .message-content {
   margin: 2px 0 0;
   color: var(--text);

@@ -208,6 +208,10 @@ def register_chat_handlers(socketio):
             with live_room.lock, pinned.lock:
                 emit("chat:history", {"messages": messages, "host": live_host_key(live_room),
                                       "pinned": pinned.message})
+                # 連麥中（cohost.py）才補送目前來賓的代號，平常連線時仍只收到 chat:history。
+                guest = room_extensions().get("chat_guest")
+                if guest:
+                    emit("chat:guest", {"guest": guest})
         except StorageError:
             with lock:
                 connections.pop(request.sid, None)

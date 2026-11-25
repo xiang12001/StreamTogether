@@ -583,3 +583,92 @@
     transition: none;
   }
 }
+
+/* ===== 連麥（#24）===== */
+.cohost-count {
+  color: #fff;
+  background: var(--accent);
+}
+
+.cohost-count[hidden] {
+  display: none;
+}
+
+.cohost-panel {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cohost-panel h4,
+.cohost-panel .stats-note {
+  margin: 0;
+}
+
+.cohost-panel .cohost-status {
+  color: var(--text);
+}
+
+.cohost-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cohost-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+/* 名稱可能很長：自動換行，不撐破左欄。 */
+.cohost-name {
+  flex: 1 1 8em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.cohost-entry button,
+.cohost-panel > button,
+.cohost-controls > button {
+  min-height: 44px;
+}
+
+.cohost-online[hidden],
+.cohost-controls[hidden],
+.cohost-headphones[hidden] {
+  display: none;
+}
+
+.cohost-online,
+.cohost-controls {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cohost-headphones {
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-size: var(--fs-sm);
+}
+
+/* 主播端接收來賓畫面的 <video>：不用 display:none（部分瀏覽器會停止解碼），改成看不見、不能點的 1px。 */
+.cohost-source {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

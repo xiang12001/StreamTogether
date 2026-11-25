@@ -821,6 +821,8 @@ socket.on("connect", async () => {
     if (socket.id === sid) {
       quality.joined = true;
       void syncQuality();
+      // 連麥（cohost-guest.js）：加入後才登記在線、讀取目前的連麥狀態；沒載入時不動作。
+      void globalThis.StreamTogetherCohostGuest?.joined();
       // 校正裝置與伺服器的時差（誤差約為單程網路延遲），重算已直播時間。
       if (typeof joined?.server_time === "number" && Number.isFinite(joined.server_time)) {
         serverOffset = joined.server_time - Date.now();
@@ -879,6 +881,10 @@ window.addEventListener("pageshow", (event) => {
   pageActive = true;
   if (event.persisted && configuration) socket.connect();
 });
+
+// 連麥（#24）：cohost-guest.js 由 watch.html 在這個檔案之前載入；在這裡的事件之後註冊，收到 stream:state 時
+// 這頁的直播狀態已先更新。沒載入時不動作。
+globalThis.StreamTogetherCohostGuest?.attach({ socket, configuration: () => configuration, state: () => roomState });
 
 loadIce().then((value) => {
   if (typeof globalThis.RTCPeerConnection !== "function") throw new Error("這個瀏覽器不支援 WebRTC，請使用新版 Chrome。");

@@ -84,19 +84,21 @@ export const DEFAULT_PIP_ASPECT = 16 / 9;
 export const PIP_MARGIN_RATIO = 0.035;
 // 沒有載入小視窗設定時的樣式：右下角的圓形，直徑約短邊的 26%。
 export const FALLBACK_PIP_RATIO = 0.26;
+// 連麥來賓的小視窗（#24）：與鏡頭小視窗同一套繪製；預設左下角、大小「中」、長方形，不和右下角的鏡頭重疊。
+export const DEFAULT_GUEST_PIP = Object.freeze({ shape: "rectangle", size: "medium", x: 0, y: 1 });
 
 export function clampRatio(value, fallback = 1) {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
 }
 
-// 儲存的設定可能是舊格式或被改過：不認得的值一律用預設。
-export function normalizePip(value) {
+// 儲存的設定可能是舊格式或被改過：不認得的值一律用預設（defaults：我的鏡頭或連麥來賓的預設值）。
+export function normalizePip(value, defaults = DEFAULT_PIP) {
   const source = value && typeof value === "object" ? value : {};
   return {
-    shape: PIP_SHAPES.includes(source.shape) ? source.shape : DEFAULT_PIP.shape,
-    size: Object.hasOwn(PIP_SIZES, String(source.size)) ? source.size : DEFAULT_PIP.size,
-    x: clampRatio(source.x, DEFAULT_PIP.x),
-    y: clampRatio(source.y, DEFAULT_PIP.y),
+    shape: PIP_SHAPES.includes(source.shape) ? source.shape : defaults.shape,
+    size: Object.hasOwn(PIP_SIZES, String(source.size)) ? source.size : defaults.size,
+    x: clampRatio(source.x, defaults.x),
+    y: clampRatio(source.y, defaults.y),
   };
 }
 
@@ -222,6 +224,9 @@ export class FilterPipeline {
     this.canvas = canvas;
     this.overlay = overlay;
     this.setPip(pip);
+    // 連麥來賓的畫面（#24）；null 代表不畫。
+    this.guest = null;
+    this.guestPip = null;
     this.intervalMs = frameIntervalMs(frameRate);
     this.frameRate = Math.round(1000 / this.intervalMs);
     this.createWorker = createWorker;
@@ -261,6 +266,13 @@ export class FilterPipeline {
   // 鏡頭小視窗的來源；null 代表不畫（沒分享螢幕或主播關了攝影機）。
   setOverlay(overlay) {
     this.overlay = overlay || null;
+  }
+
+  // 連麥來賓（#24）：來源 <video>（主播端隱藏、靜音播放的來賓畫面）與小視窗設定；null 代表不畫。
+  // 畫在我的鏡頭小視窗之上、延遲測試標記之下；同一條輸出軌持續送出。
+  setGuest(element, pip = null) {
+    this.guest = element || null;
+    this.guestPip = this.guest ? normalizePip(pip, DEFAULT_GUEST_PIP) : null;
   }
 
   // 延遲測試標記：callback(context, width, height) 在每格最後呼叫，畫在濾鏡與小視窗之上；null 代表不畫。
@@ -326,6 +338,7 @@ export class FilterPipeline {
     if (this.stopped || !context || !current) return false;
     this.resumePaused(source);
     this.resumePaused(this.overlay);
+    this.resumePaused(this.guest);
     const sourceWidth = source?.videoWidth || 0;
     const sourceHeight = source?.videoHeight || 0;
     if (!(sourceWidth > 0 && sourceHeight > 0)) return false;
@@ -358,6 +371,7 @@ export class FilterPipeline {
     }
     // 小視窗畫失敗只略過小視窗，主畫面這一格照常送出。
     try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
+    try { this.drawGuest(width, height); } catch { /* 下一格再試 */ }
     if (this.marker) {
       try {
         // 標記一律用純黑白、一般合成，不受濾鏡影響。
@@ -410,9 +424,18 @@ export class FilterPipeline {
     return true;
   }
 
-  // 長方形畫整個鏡頭；圓形取鏡頭中央的正方形再裁切。都不描邊、沒有陰影；鏡頭還沒有畫面時不畫。
   drawOverlay(width, height) {
-    const { overlay, context, pip } = this;
+    return this.drawPip(this.overlay, this.pip, width, height);
+  }
+
+  drawGuest(width, height) {
+    return this.guest ? this.drawPip(this.guest, this.guestPip, width, height) : false;
+  }
+
+  // 長方形畫整個鏡頭；圓形取鏡頭中央的正方形再裁切。都不描邊、沒有陰影；鏡頭還沒有畫面時不畫。
+  // pip 為 null 時是沒有載入小視窗設定的舊樣式（右下角圓形）。
+  drawPip(overlay, pip, width, height) {
+    const { context } = this;
     const overlayWidth = overlay?.videoWidth || 0;
     const overlayHeight = overlay?.videoHeight || 0;
     if (!(overlayWidth > 0 && overlayHeight > 0)) return false;
@@ -496,6 +519,12 @@ export class AudioMixer {
     this.tabGain = null;
     this.createAudio = createAudio;
     this.onMusicState = onMusicState;
+    // 連麥（#24）：來賓輸入與不含來賓的第二個輸出都在連麥開始時才建立，沒連麥時的混音圖與原本相同。
+    this.guestSource = null;
+    this.guestGain = null;
+    this.guestVolume = 1;
+    this.minusDestination = null;
+    this.minusTrack = null;
     this.context = new AudioContextClass();
     try {
       this.destination = this.context.createMediaStreamDestination();
@@ -601,6 +630,8 @@ export class AudioMixer {
       if (!this.tabGain) {
         this.tabGain = this.context.createGain();
         this.tabGain.connect(this.destination);
+        // 連麥中才接上的分頁聲音，來賓也要聽得到。
+        if (this.minusDestination) this.tabGain.connect(this.minusDestination);
       }
       this.tabSource = this.context.createMediaStreamSource(stream);
       this.tabSource.connect(this.tabGain);
@@ -617,6 +648,72 @@ export class AudioMixer {
   }
 
   get hasTabAudio() { return !!this.tabSource; }
+
+  // ===== 連麥（#24）=====
+  // 第二個輸出：麥克風、背景音樂與分頁聲音，不含來賓（mix-minus），只送給來賓自己的下行。
+  // 回傳輸出軌；瀏覽器不支援時回傳 null，呼叫端不開始連麥。
+  enableMixMinus() {
+    if (this.closed) return null;
+    if (this.minusDestination) return this.minusTrack;
+    try {
+      const destination = this.context.createMediaStreamDestination();
+      const track = destination.stream?.getAudioTracks?.()[0] || null;
+      if (!track) return null;
+      for (const node of [this.micGain, this.musicGain, this.tabGain]) node?.connect(destination);
+      this.minusDestination = destination;
+      this.minusTrack = track;
+      return track;
+    } catch {
+      return null;
+    }
+  }
+
+  disableMixMinus() {
+    const destination = this.minusDestination;
+    const track = this.minusTrack;
+    this.minusDestination = null;
+    this.minusTrack = null;
+    if (!destination) return;
+    for (const node of [this.micGain, this.musicGain, this.tabGain]) {
+      try { node?.disconnect(destination); } catch { /* 已中斷 */ }
+    }
+    track?.stop();
+  }
+
+  // 來賓的聲音：接進送給一般觀眾的混音與主播自己的喇叭（主播要聽得到來賓），不接進 mix-minus。
+  // 傳 null 中斷；成功回傳 true。
+  setGuest(stream) {
+    if (this.closed) return false;
+    this.clearGuest();
+    if (!stream) return false;
+    try {
+      if (!this.guestGain) {
+        this.guestGain = this.context.createGain();
+        this.guestGain.connect(this.destination);
+        this.guestGain.connect(this.context.destination);
+        this.setGain(this.guestGain, this.guestVolume);
+      }
+      this.guestSource = this.context.createMediaStreamSource(stream);
+      this.guestSource.connect(this.guestGain);
+      return true;
+    } catch {
+      this.clearGuest();
+      return false;
+    }
+  }
+
+  clearGuest() {
+    try { this.guestSource?.disconnect(); } catch { /* 已中斷 */ }
+    this.guestSource = null;
+  }
+
+  // 0～1；觀眾與主播喇叭聽到的來賓音量一起調整，0 等於靜音來賓。
+  setGuestVolume(value) {
+    this.guestVolume = clampVolume(value, 1);
+    this.setGain(this.guestGain, this.guestVolume);
+  }
+
+  get hasGuest() { return !!this.guestSource; }
 
   // 混音器不是在點擊當下建立時，AudioContext 可能被自動播放限制暫停；盡量恢復，失敗不影響直播。
   async resume() {
@@ -642,7 +739,9 @@ export class AudioMixer {
     this.closed = true;
     this.clearMusic();
     this.clearTabAudio();
-    for (const node of [this.micSource, this.micGain, this.musicGain, this.monitorGain, this.tabGain]) {
+    this.clearGuest();
+    this.disableMixMinus();
+    for (const node of [this.micSource, this.micGain, this.musicGain, this.monitorGain, this.tabGain, this.guestGain]) {
       try { node?.disconnect(); } catch { /* 已中斷 */ }
     }
     this.track?.stop();

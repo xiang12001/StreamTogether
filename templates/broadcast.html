@@ -16,6 +16,10 @@
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     {# 演出模式（performance.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPerformance。 #}
     <script type="module" src="{{ url_for('static', filename='js/performance.js') }}"></script>
+    {% if config.COHOST_ENABLED %}
+    {# 連麥（cohost-host.js，#24）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCohost。COHOST_ENABLED=0 時不載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/cohost-host.js') }}"></script>
+    {% endif %}
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -72,6 +76,10 @@
               <canvas id="filter-canvas" class="filter-canvas" hidden aria-hidden="true"></canvas>
               {# 拖曳鏡頭小視窗的把手：蓋在小視窗上、看不見，分享螢幕時由 pip.js 定位；鍵盤用左欄的四個角落按鈕。 #}
               <div id="pip-handle" class="pip-handle" hidden aria-hidden="true" title="拖曳移動我的鏡頭"></div>
+              {% if config.COHOST_ENABLED %}
+              {# 拖曳連麥來賓的把手：連麥中由 cohost-host.js 定位；鍵盤用左欄「連麥」的四個角落按鈕。 #}
+              <div id="cohost-handle" class="pip-handle cohost-handle" hidden aria-hidden="true" title="拖曳移動來賓畫面"></div>
+              {% endif %}
               {# 未開播提示：media.css 在「停止直播」按鈕啟用（開始擷取後）時隱藏，不需要 JS。 #}
               <div class="preview-placeholder" aria-hidden="true">
                 <svg class="preview-placeholder-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -243,6 +251,55 @@
               <p id="performance-note" class="stats-note">唱歌或演奏時開啟：關閉降噪與自動增益，送給每位觀眾的聲音提高到 128 kbps（一般約 32 kbps）。建議戴耳機；沒戴耳機時保留回音消除，否則可能有回音或嘯叫。背景音樂混音照常使用。切換時聲音可能中斷不到一秒。</p>
             </section>
           </details>
+
+          {% if config.COHOST_ENABLED %}
+          {# 連麥（#24）：核准觀眾的上台申請，或邀請在線的登入觀眾；同時最多一位來賓。文字、列表與按鈕由 cohost-host.js 設定。 #}
+          <details id="cohost-group" class="studio-group">
+            <summary><h3 id="cohost-heading">連麥</h3><span id="cohost-count" class="studio-state cohost-count" hidden></span></summary>
+            <section class="studio-group-body cohost-panel" aria-labelledby="cohost-heading">
+              <p id="cohost-status" class="stats-note cohost-status" aria-live="polite">開播後可以核准觀眾的上台申請，或邀請在線的登入觀眾。</p>
+              <h4 class="section-label">上台申請</h4>
+              <ul id="cohost-requests" class="cohost-list" aria-label="上台申請"></ul>
+              <p id="cohost-requests-empty" class="stats-note">目前沒有申請。</p>
+              <button id="cohost-online-refresh" class="secondary-button" type="button" disabled>顯示在線的登入觀眾</button>
+              <div id="cohost-online-section" class="cohost-online" hidden>
+                <h4 class="section-label">在線的登入觀眾</h4>
+                <ul id="cohost-online" class="cohost-list" aria-label="在線的登入觀眾"></ul>
+                <p id="cohost-online-empty" class="stats-note">目前沒有其他登入的觀眾在線。</p>
+              </div>
+              <div id="cohost-controls" class="cohost-controls" hidden>
+                <p id="cohost-headphones" class="cohost-headphones" hidden>連麥時請戴耳機，避免來賓的聲音從喇叭再被麥克風收進去。</p>
+                <label class="volume-field" for="cohost-volume">
+                  <span>來賓音量</span>
+                  <input id="cohost-volume" type="range" min="0" max="100" step="1" value="100" disabled>
+                  <output id="cohost-volume-value" for="cohost-volume">100%</output>
+                </label>
+                <button id="cohost-mute" class="secondary-button" type="button" aria-pressed="false" disabled>靜音來賓</button>
+                <div class="pip-options" role="group" aria-labelledby="cohost-pip-heading">
+                  <h4 id="cohost-pip-heading" class="section-label">來賓畫面</h4>
+                  <div class="pip-row" role="group" aria-label="來賓畫面大小">
+                    <button id="cohost-pip-size-small" class="secondary-button" type="button" aria-pressed="false">小</button>
+                    <button id="cohost-pip-size-medium" class="secondary-button" type="button" aria-pressed="true">中</button>
+                    <button id="cohost-pip-size-large" class="secondary-button" type="button" aria-pressed="false">大</button>
+                  </div>
+                  <div class="pip-row" role="group" aria-label="來賓畫面形狀">
+                    <button id="cohost-pip-shape-rectangle" class="secondary-button" type="button" aria-pressed="true">長方形</button>
+                    <button id="cohost-pip-shape-circle" class="secondary-button" type="button" aria-pressed="false">圓形</button>
+                  </div>
+                  <div class="pip-row pip-corners" role="group" aria-label="來賓畫面移到角落">
+                    <button id="cohost-pip-corner-top-left" class="secondary-button" type="button">左上</button>
+                    <button id="cohost-pip-corner-top-right" class="secondary-button" type="button">右上</button>
+                    <button id="cohost-pip-corner-bottom-left" class="secondary-button" type="button">左下</button>
+                    <button id="cohost-pip-corner-bottom-right" class="secondary-button" type="button">右下</button>
+                  </div>
+                  <p class="stats-note">也可以在預覽畫面上直接拖曳來賓。觀眾看到的位置和預覽相同。</p>
+                </div>
+                <button id="cohost-end" class="secondary-button cohost-end" type="button" disabled>結束連麥</button>
+              </div>
+              <p class="stats-note">核准或邀請後，來賓要在自己的頁面按「上台」，觀眾才會看到來賓、聽到來賓的聲音。來賓聽到的直播聲音不含自己的聲音；兩邊的聊天室不合併，來賓的留言有「來賓」徽章。</p>
+            </section>
+          </details>
+          {% endif %}
 
           {# 即時字幕：主播的瀏覽器語音辨識轉成文字，經伺服器轉送給同一頻道的觀眾，不存檔。直播中才能開啟；麥克風靜音時暫停，
              停播或離開頁面時停止並清除觀眾頁的字幕。按鈕、狀態與預覽由 captions.js 的 StudioCaptions 設定。 #}

@@ -245,6 +245,8 @@ function renderEffects() {
   screenPip.disabled = !supported;
   // 小視窗的拖曳把手跟著目前的畫面（pip.js，由 broadcast.html 載入）；沒載入時不動作。
   globalThis.StreamTogetherPip?.sync();
+  // 連麥（cohost-host.js，由 broadcast.html 在這個檔案之前載入）；沒載入時不動作。
+  globalThis.StreamTogetherCohost?.sync();
   screenAudio.disabled = !supported || !mixingSupported || sharing || screenPending;
   // screen-note 是 aria-live 區域：內容有變才寫入，避免每次更新畫面都重複朗讀。
   const note = screenNoteText(supported);
@@ -541,8 +543,10 @@ async function syncVideo() {
   const sharing = screen;
   const cameraTrack = localStream.getVideoTracks()[0] || null;
   setVideoPreference(sharing ? SCREEN_DEGRADATION_PREFERENCE : DEGRADATION_PREFERENCE);
-  // 延遲測試期間一律經 canvas，才能把標記畫進送出的畫面；測完換回原本的軌道。
-  const useCanvas = (sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER) || latencyMarking();
+  // 連麥中（#24）的來賓畫面：{ element, pip }；沒有連麥時為 null。
+  const guest = globalThis.StreamTogetherCohost?.layer() ?? null;
+  // 延遲測試與連麥期間一律經 canvas，才能把標記或來賓畫進送出的畫面；結束後換回原本的軌道。
+  const useCanvas = (sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER) || latencyMarking() || !!guest;
 
   if (!useCanvas) {
     const target = sharing ? sharing.track : cameraTrack;
@@ -580,10 +584,12 @@ async function syncVideo() {
           renderQuality();
           refreshQualityScale();
           globalThis.StreamTogetherPip?.sync();
+          globalThis.StreamTogetherCohost?.sync();
         },
       });
       // 第一格就帶標記：排程從第一次畫上標記起算。
       pipeline.setMarker(latencyMarker());
+      if (guest) pipeline.setGuest(guest.element, guest.pip);
       pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
@@ -591,13 +597,15 @@ async function syncVideo() {
       pipeline.setFilter(filter);
       pipeline.setOverlay(overlay);
       pipeline.setMarker(latencyMarker());
+      if (guest || pipeline.guest) pipeline.setGuest(guest?.element ?? null, guest?.pip);
     }
     const current = pipeline;
     const track = await pipelineReady;
     if (stale() || pipeline !== current) return;
     setContentHint(track, sharing ? SCREEN_CONTENT_HINT : CAMERA_CONTENT_HINT);
     // 濾鏡輸出跟著攝影機開關，觀眾看到的黑畫面與沒開濾鏡時相同；螢幕畫面不受攝影機開關影響。
-    track.enabled = sharing ? true : cameraEnabled();
+    // 連麥中主播關鏡頭時主畫面是黑的，來賓照常畫在上面，所以輸出軌保持啟用。
+    track.enabled = sharing || guest ? true : cameraEnabled();
     if (outgoingVideo !== track) {
       outgoingVideo = track;
       updateControls();
@@ -613,6 +621,8 @@ async function syncVideo() {
     if (stale()) return;
     // 延遲測試需要 canvas：畫不出來時先結束測試，再依原本的規則退回，不會一直重試 canvas。
     if (latency) endLatency(latency, latencyFailureMessage(failure), "cancelled");
+    // 連麥同樣需要 canvas：結束連麥（同步移除來賓圖層）後再退回，不會反覆重試。
+    if (guest) globalThis.StreamTogetherCohost?.canvasFailed(failure);
     if (sharing) {
       // 小視窗合成不了就只送螢幕；仍不行時由上面的螢幕軌流程切回鏡頭。
       if (screenPip.checked) {
@@ -981,6 +991,8 @@ function closeMixer() {
 }
 
 async function returnToMicrophone(message) {
+  // 連麥需要混音器（來賓聲音與 mix-minus）：混音器失敗時先結束連麥。
+  globalThis.StreamTogetherCohost?.mixerLost();
   const old = mixer;
   mixer = null;
   musicBusy = false;
@@ -1068,6 +1080,33 @@ globalThis.StreamTogetherPerformance?.attach({
   sessions: () => [...peers.values()].map((peer) => peer.session),
 });
 
+// ===== 連麥（#24）=====
+// cohost-host.js 經這些函式使用混音器、觀眾連線與送出的畫面；所有換軌都是 replaceTrack，不重新協商。
+globalThis.StreamTogetherCohost?.attach({
+  socket,
+  configuration: () => configuration,
+  // 自己正在直播（已取得開播確認）時是這一場的 stream_id，其餘為 null。
+  live: () => (canUseEffects() ? streamId : null),
+  token: () => generation,
+  mixingSupported: () => mixingSupported,
+  ensureMixer: () => ensureMixer(),
+  mixer: () => mixer,
+  // 換掉一位觀眾的聲音軌；那位觀眾目前沒有連線時回傳 null（之後連線時由 audioFor 決定）。
+  replaceAudio: async (viewerId, track) => {
+    const peer = peers.get(viewerId);
+    if (!peer || !currentPeer(peer)) return null;
+    return peer.session.replaceTrack("audio", track);
+  },
+  // 送給一般觀眾的聲音軌（連麥中就是混音器的完整混音）。
+  fullAudio: () => outgoingAudio,
+  syncVideo: () => syncVideo(),
+  canvasSize: () => ({ width: pipeline?.width || 0, height: pipeline?.height || 0 }),
+  canvasActive: () => canvasActive(),
+  cameraEnabled: () => cameraEnabled(),
+  // 拖曳或改大小時只改來賓小視窗的繪製參數，下一格就套用。
+  applyGuestPip: (pip) => { if (pipeline?.guest) pipeline.setGuest(pipeline.guest, pip); },
+});
+
 musicFile.addEventListener("change", () => {
   const file = musicFile.files?.[0];
   if (!file) return;
@@ -1139,6 +1178,8 @@ function releaseMedia() {
   // 濾鏡、螢幕分享與混音器跟著直播結束；下次開播從鏡頭原始畫面、麥克風原音開始，
   // 已選的音樂檔與螢幕分享的勾選保留。
   videoRequest += 1;
+  // 連麥跟著直播結束：先關掉來賓的上行與圖層（伺服器停播時也會通知來賓）。
+  globalThis.StreamTogetherCohost?.reset();
   disposePipeline()?.stop();
   filterCode = ORIGINAL_FILTER;
   const shared = screen;
@@ -1212,7 +1253,9 @@ async function addViewer(info) {
   }
   peers.set(peer.viewerId, peer);
   // 送出目前實際使用的軌道：開了濾鏡或背景音樂時，新觀眾一進來就是處理後的影音。
-  peer.session.addLocalStream(localStream, [outgoingVideo, outgoingAudio].filter(Boolean));
+  // 連麥中的來賓自己（重新連線時）拿不含來賓聲音的混音（mix-minus）。
+  const audio = globalThis.StreamTogetherCohost?.audioFor(peer.viewerId) ?? outgoingAudio;
+  peer.session.addLocalStream(localStream, [outgoingVideo, audio].filter(Boolean));
   peer.timer = setTimeout(() => {
     if (currentPeer(peer) && peer.session.pc.connectionState !== "connected") {
       closePeer(peer.viewerId);
@@ -1391,7 +1434,7 @@ function toggleTracks(kind) {
   if (kind === "video") {
     // 分享螢幕時關閉攝影機只隱藏右下角小視窗，螢幕照常送出；濾鏡輸出軌則跟著攝影機開關。
     if (screen) pipeline?.setOverlay(enabled && screenPip.checked ? video : null);
-    else if (canvasActive()) outgoingVideo.enabled = enabled;
+    else if (canvasActive()) outgoingVideo.enabled = enabled || !!globalThis.StreamTogetherCohost?.layer();
     // 標記畫在送出的畫面上，關閉攝影機後觀眾看不到：結束這次測試並換回原本的軌道。
     if (latency && !latencyCameraReady()) void finishLatency(latency, "測試期間關閉了攝影機，延遲測試已取消。", "cancelled");
   }

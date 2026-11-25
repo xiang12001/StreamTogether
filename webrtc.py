@@ -244,8 +244,9 @@ def register_webrtc_handlers(socketio):
 
     def emit_state(live_room):
         emit("stream:state", live_room.state())
-        # 都在 room.lock 內呼叫：聊天室徽章（主播帳號改變時通知）與互動模組（換場時結束舊投票）。
-        for name in ("chat_host_changed", "interaction_stream_changed"):
+        # 都在 room.lock 內呼叫：聊天室徽章（主播帳號改變時通知）、互動模組（換場時結束舊投票）
+        # 與連麥（停播、換場或主播換連線時結束連麥，cohost.py）。
+        for name in ("chat_host_changed", "interaction_stream_changed", "cohost_stream_changed"):
             callback = current_app.extensions.get(name)
             if callback is not None:
                 callback(live_room)
@@ -506,8 +507,9 @@ def register_webrtc_handlers(socketio):
                 live_room.viewers.discard(request.sid)
                 remove_pair(live_room, request.sid)
                 emit_viewer_count(live_room)
-        # 互動、延遲測試與畫質模組的每連線限流紀錄在斷線時一併清除；不在房間鎖內呼叫。
-        for name in ("interaction_connection_closed", "latency_connection_closed", "quality_connection_closed"):
+        # 互動、延遲測試與畫質模組的每連線限流紀錄在斷線時一併清除；連麥在來賓斷線時結束。不在房間鎖內呼叫。
+        for name in ("interaction_connection_closed", "latency_connection_closed", "quality_connection_closed",
+                     "cohost_connection_closed"):
             closed = current_app.extensions.get(name)
             if closed is not None:
                 closed(request.sid)
