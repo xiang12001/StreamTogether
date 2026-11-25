@@ -175,8 +175,10 @@ export class ConnectionDashboard {
   renderChart() {
     const svg = this.el.chart;
     if (!svg) return;
-    const viewers = this.points.map((point) => point.viewers);
-    const chat = this.points.map((point) => point.chat);
+    // 直播中最後一點是目前的數字（還沒到下一次記錄），線不會落後 15 秒。
+    const series = this.stream ? [...this.points, { at: this.now(), viewers: this.viewers, chat: this.chat }] : this.points;
+    const viewers = series.map((point) => point.viewers);
+    const chat = series.map((point) => point.chat);
     const maxViewers = Math.max(1, ...viewers);
     const maxChat = Math.max(1, ...chat);
     const nodes = [];
@@ -188,9 +190,9 @@ export class ConnectionDashboard {
     };
     const { width, height, padX, padY } = CHART;
     make("line", { x1: padX, y1: height - padY, x2: width - padX, y2: height - padY, class: "chart-axis" });
-    if (this.points.length) {
+    if (series.length) {
       const bars = chartPoints(chat, maxChat);
-      const barWidth = Math.max(2, (width - padX * 2) / Math.max(1, this.points.length) * 0.6);
+      const barWidth = Math.max(2, (width - padX * 2) / Math.max(1, series.length) * 0.6);
       bars.forEach(([x, y], index) => {
         if (chat[index] > 0) make("rect", { x: Math.max(padX, x - barWidth / 2), y, width: barWidth, height: height - padY - y, class: "chart-chat" });
       });
@@ -199,8 +201,8 @@ export class ConnectionDashboard {
       make("text", { x: width - 4, y: padY + 4, class: "chart-label chart-label-end" }).textContent = `${maxChat} 則`;
     }
     svg.replaceChildren(...nodes);
-    const minutes = this.points.length > 1 ? Math.round((this.points.at(-1).at - this.points[0].at) / 60_000) : 0;
-    const label = this.points.length
+    const minutes = series.length > 1 ? Math.round((series.at(-1).at - series[0].at) / 60_000) : 0;
+    const label = series.length
       ? `本場約 ${minutes} 分鐘：觀看人數最多 ${maxViewers} 人，每 15 秒留言最多 ${maxChat} 則。`
       : "開播後每 15 秒記錄一次觀看人數與留言量。";
     svg.setAttribute("aria-label", label);
