@@ -65,6 +65,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/thumbnail.js",
     "static/js/performance.js", "static/js/audio-stats.js",
     "static/js/captions.js", "static/css/captions.css",
+    "static/js/lyrics.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )

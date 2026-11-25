@@ -536,6 +536,10 @@ export class StudioCaptions {
     this.status = null;
     // 這一場送過字幕、還沒清除；停止時才需要送出清除。
     this.dirty = false;
+    // 歌詞字幕（lyrics.js）：顯示中的那一行；有歌詞時語音字幕暫停送出。
+    this.lyric = null;
+    this.lyricResult = null;
+    this.lyricListeners = new Set();
     this.sender = new CaptionSender({ deliver: (payload) => this.deliver(payload), streamId: () => this.streamId, now });
     this.recognizer = support?.supported ? new CaptionRecognizer({
       ...recognizer,
@@ -565,11 +569,49 @@ export class StudioCaptions {
       else this.recognizer.pause();
     }
     this.render();
+    this.notifyLyric();
+  }
+
+  // ===== 歌詞字幕 =====
+  // 與語音字幕共用同一個 sender：seq 才會一路遞增，觀眾端不會把其中一邊當成晚到的舊訊息。
+  subscribeLyric(listener) {
+    this.lyricListeners.add(listener);
+    listener({ live: this.streamId !== null, lyric: this.lyric });
+  }
+
+  notifyLyric() {
+    for (const listener of this.lyricListeners) listener({ live: this.streamId !== null, lyric: this.lyric });
+  }
+
+  // 送出一行歌詞；回傳是否送出。伺服器的回應交給 onResult（{ ok, code, error }）。
+  sendLyric(text, onResult = () => {}) {
+    const clean = normalizeCaption(text);
+    if (!clean || this.streamId === null || !this.socket?.connected) return false;
+    this.lyric = clean;
+    this.lyricResult = onResult;
+    const payload = this.sender.emit(lastCharacters(clean, MAX_CAPTION_LENGTH), true);
+    this.lyricResult = null;
+    this.previewText = payload?.text ?? "";
+    this.render();
+    return !!payload;
+  }
+
+  // 清除歌詞；語音字幕從下一次辨識結果開始恢復送出。
+  clearLyric() {
+    if (this.lyric === null) return false;
+    this.lyric = null;
+    if (this.streamId !== null) this.sender.clear();
+    this.dirty = false;
+    this.previewText = "";
+    this.render();
+    this.notifyLyric();
+    return true;
   }
 
   async toggle() {
     if (this.recognizer?.running) {
-      this.stop();
+      // 只停語音辨識：正在顯示的歌詞不受影響。
+      this.stop({ keepLyric: true });
       return;
     }
     await this.start();
@@ -583,8 +625,14 @@ export class StudioCaptions {
   }
 
   // 停止辨識；這一場送過字幕時送出清除，觀眾頁立即清空。也是離開頁面（pagehide）時的掛勾。
-  stop() {
+  stop({ keepLyric = false } = {}) {
     this.recognizer?.stop();
+    if (keepLyric && this.lyric !== null) {
+      this.sendError = "";
+      this.render();
+      return;
+    }
+    this.lyric = null;
     if (this.dirty) this.sender.clear();
     this.dirty = false;
     this.previewText = "";
@@ -594,13 +642,17 @@ export class StudioCaptions {
 
   clearCaption() {
     if (this.streamId === null) return;
+    this.lyric = null;
     this.sender.clear();
     this.dirty = false;
     this.previewText = "";
     this.render();
+    this.notifyLyric();
   }
 
   handleText(text, final) {
+    // 歌詞優先：顯示中不送語音辨識的文字。
+    if (this.lyric !== null) return;
     const payload = this.sender.caption(text, final);
     if (!payload) return;
     this.previewText = payload.text;
@@ -611,7 +663,14 @@ export class StudioCaptions {
     const socket = this.socket;
     if (!socket?.connected || typeof socket.timeout !== "function") return;
     this.dirty = payload.text !== "";
+    const lyricResult = this.lyricResult;
     socket.timeout(CAPTION_ACK_TIMEOUT_MS).emit("caption:send", payload, (error, response) => {
+      if (lyricResult) {
+        lyricResult(error
+          ? { ok: false, error: "伺服器沒有確認歌詞，請檢查網路連線。" }
+          : { ok: response?.ok === true, code: response?.code, error: typeof response?.error === "string" ? response.error : "" });
+        return;
+      }
       // 換場或停止後才到的回應（包含停播時送出的清除）不改畫面。
       if (payload.stream_id !== this.streamId || !this.recognizer?.running) return;
       if (error) this.sendError = "伺服器沒有確認字幕，請檢查網路連線。";
@@ -624,6 +683,7 @@ export class StudioCaptions {
   statusText() {
     if (!this.recognizer) return this.support?.reason || UNSUPPORTED_MESSAGE;
     const running = this.recognizer.running;
+    if (running && this.lyric !== null) return "歌詞顯示中，語音字幕暫停送出；清除歌詞後恢復。";
     if (running && this.sendError) return this.sendError;
     if (this.status && (running || this.status.state === "error")) return this.status.message;
     return this.streamId !== null ? "按「開始字幕」後開始辨識，觀眾頁會即時顯示字幕。" : "開播後才能開始字幕。";
@@ -688,6 +748,12 @@ export function initCaptionPage(doc = globalThis.document, { overlay = {}, studi
     // 主播頁（broadcast.js）：每次更新按鈕時 sync；離開頁面時在停播之前 stop。
     sync: (state) => { host?.sync(state); },
     stop: () => { host?.stop(); },
+    // 歌詞字幕（lyrics.js）；觀看頁沒有。
+    lyrics: host ? Object.freeze({
+      send: (text, onResult) => host.sendLyric(text, onResult),
+      clear: () => host.clearLyric(),
+      subscribe: (listener) => host.subscribeLyric(listener),
+    }) : null,
   });
 }
 
