@@ -218,7 +218,12 @@ class RoomRegistry:
 class RoomSocketIO:
     """所有已註冊事件共用固定綁定與輸出規則，避免新增事件忘記房間範圍。"""
 
-    LIMITS = {"webrtc:ice": (120, 10), "webrtc:offer": (30, 10), "webrtc:answer": (30, 10),
+    # WebRTC signaling 的每連線上限只當整體防洗版；真正的限制在 webrtc.relay，以「每一對配對、
+    # 每個方向」計數（ICE 120、offer／answer 各 30，10 秒內；#20）。主播只有一條連線，開播時要同時為
+    # 所有等待中的觀眾送訊號：每位觀眾約 1 個 offer、約 15 個 ICE（host／srflx candidate 與
+    # end-of-candidates，依網卡數量而定），所以 ICE 1200、offer 120（10 秒內）約可承受 80 位觀眾
+    # 同時開播（1200 ÷ 15 = 80）。answer 由觀眾送出（每次協商 1 個），與 offer 同為 120。
+    LIMITS = {"webrtc:ice": (1200, 10), "webrtc:offer": (120, 10), "webrtc:answer": (120, 10),
               "viewer:retry": (10, 10), "broadcast:start": (5, 30), "broadcast:stop": (10, 10),
               "broadcast:media": (30, 10), "gift:send": (10, 5), "gift:sync": (10, 5),
               "points:claim": (5, 10), "poll:create": (5, 30), "poll:vote": (10, 5), "poll:close": (5, 10)}

@@ -29,6 +29,14 @@ REACTION_WINDOW_SECONDS = 1.0
 MAX_TITLE_LENGTH = 40
 # 觀眾自選畫質（quality.py）的預設值；LiveRoom.viewer_quality 只記住不是「自動」的選擇。
 AUTO_QUALITY = "auto"
+# WebRTC signaling 限流（#20）：以「每一對配對（connection_id）、每個方向、每種事件」計數，任意 10 秒內的上限。
+# 主播只有一條連線，開播時要同時為所有等待中的觀眾送 offer 與 ICE；按配對計數，總量才會隨觀眾數放大。
+# 每一對的數值沿用原本每條連線的上限：ICE 120（一次協商約 10～15 個 candidate，重新協商仍有餘裕）、offer／answer 各 30。
+SIGNAL_WINDOW_SECONDS = 10.0
+SIGNAL_LIMITS = {"webrtc:ice": 120, "webrtc:offer": 30, "webrtc:answer": 30}
+# 主播送給觀眾、觀眾送給主播各自計數，一方送太多不會用掉另一方的額度。
+HOST_TO_VIEWER = "host_to_viewer"
+VIEWER_TO_HOST = "viewer_to_host"
 
 
 def ice_servers_from_setting(value):
@@ -79,6 +87,10 @@ class LiveRoom:
     # 已 viewer:join 的連線即為觀看人數（含訪客、不含主播連線）。
     viewers: set = field(default_factory=set)
     pairs: dict = field(default_factory=dict)
+    # 每一對配對的 signaling 限流紀錄（#20）：connection_id → {(方向, 事件): deque[放行時間]}。
+    # 只在 relay 通過配對驗證後建立，不以 target_id 為 key；remove_pair（觀眾離開、viewer:retry 換新
+    # connection_id）與 stop（停播、主播斷線、登出撤銷）時清除，數量不會超過目前的配對數。
+    signal_times: dict = field(default_factory=dict)
     # 每位觀眾最近幾次已轉發表情的時間；斷線時移除。
     reaction_times: dict = field(default_factory=dict)
     # 觀眾自選畫質：觀眾連線 sid → "high"／"medium"／"low"（「自動」不記）。跨場保留、斷線移除；
@@ -108,6 +120,21 @@ class LiveRoom:
         now = self.clock()
         recent = self.reaction_times.setdefault(sid, deque(maxlen=REACTION_LIMIT))
         if len(recent) == REACTION_LIMIT and now - recent[0] < REACTION_WINDOW_SECONDS:
+            return False
+        recent.append(now)
+        return True
+
+    def allow_signal(self, connection_id, direction, event):
+        """滑動視窗限流（#20）：同一對、同一方向、同一事件在 10 秒內超過上限就拒絕。
+
+        只記錄放行的訊號，被拒的不延長等待。使用 self.clock，測試可替換成假時鐘。
+        呼叫端須持有 lock，且 connection_id 已通過配對驗證。
+        """
+        now = self.clock()
+        recent = self.signal_times.setdefault(connection_id, {}).setdefault((direction, event), deque())
+        while recent and now - recent[0] >= SIGNAL_WINDOW_SECONDS:
+            recent.popleft()
+        if len(recent) >= SIGNAL_LIMITS[event]:
             return False
         recent.append(now)
         return True
@@ -241,6 +268,8 @@ def register_webrtc_handlers(socketio):
 
     def remove_pair(live_room, viewer_id):
         connection_id = live_room.pairs.pop(viewer_id, None)
+        # 這一對的限流紀錄跟著配對移除（觀眾離開；viewer:retry 先移除舊配對，再以新 connection_id 從零計數）。
+        live_room.signal_times.pop(connection_id, None)
         if connection_id and live_room.broadcaster_id:
             emit("viewer:left", {
                 "viewer_id": viewer_id, "stream_id": live_room.stream_id,
@@ -264,6 +293,7 @@ def register_webrtc_handlers(socketio):
         # 縮圖只在這一場有效：停播、主播斷線或登出撤銷都在這裡釋放，舊網址立即失效。
         live_room.thumbnail = None
         live_room.pairs.clear()
+        live_room.signal_times.clear()
         # 觀眾註冊保留；下次開播自動重新配對。
         emit_state(live_room)
 
@@ -440,11 +470,14 @@ def register_webrtc_handlers(socketio):
                     return failure
                 viewer_id = target
                 allowed = direction != "answer"
+                origin = HOST_TO_VIEWER
             elif target == live_room.broadcaster_id:
                 viewer_id = sender
                 allowed = direction != "offer"
+                origin = VIEWER_TO_HOST
             else:
                 return _failure("WebRTC 訊號只能傳給已配對的另一端。")
+            # 只讀 pairs，不為任意 target_id 建立狀態。
             connection_id = live_room.pairs.get(viewer_id)
             if (
                 not allowed or not live_room.stream_id or not connection_id
@@ -452,6 +485,9 @@ def register_webrtc_handlers(socketio):
                 or data.get("connection_id") != connection_id
             ):
                 return _failure("WebRTC 連線已過期或傳送方向不正確。")
+            # 通過配對驗證後才計數（#20）：被拒的訊號不占用任何一對的額度，限流紀錄也不會因假 target 增長。
+            if not live_room.allow_signal(connection_id, origin, event):
+                return {"ok": False, "code": "RATE_LIMITED", "error": "WebRTC 訊號太頻繁，請稍後再試。"}
             emit(event, {
                 "sender_id": sender, "stream_id": live_room.stream_id,
                 "connection_id": connection_id, **payload,
