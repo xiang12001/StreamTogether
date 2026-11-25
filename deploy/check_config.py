@@ -112,6 +112,8 @@ def validate_settings(settings):
     if str(settings.get("PORT", "5000")) != "5000":
         errors.append("PORT：Gunicorn 與 Caddy 範本固定使用本機 5000。")
     errors += validate_turn(settings)
+    if str(settings.get("COHOST_ENABLED") or "1") not in ("0", "1"):
+        errors.append("COHOST_ENABLED：只能是 0 或 1（連麥功能開關，預設 1）。")
     for name in ("SECRET_KEY", "MYSQL_PASSWORD", "APP_DOMAIN", "ACME_EMAIL"):
         value = settings.get(name)
         if isinstance(value, str) and any(ord(char) < 32 or ord(char) == 127 for char in value):

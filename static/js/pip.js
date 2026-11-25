@@ -18,11 +18,11 @@ export const PIP_CORNERS = Object.freeze({
 });
 
 // 無痕視窗或封鎖網站資料時 localStorage 可能不存在或丟出例外：用預設值、不記住。
-export function loadPip(storage = () => globalThis.localStorage, key = PIP_STORAGE_KEY) {
+export function loadPip(storage = () => globalThis.localStorage, key = PIP_STORAGE_KEY, defaults = DEFAULT_PIP) {
   try {
-    return normalizePip(JSON.parse(storage()?.getItem(key) || "null"));
+    return normalizePip(JSON.parse(storage()?.getItem(key) || "null"), defaults);
   } catch {
-    return normalizePip(null);
+    return normalizePip(null, defaults);
   }
 }
 
@@ -71,15 +71,20 @@ export function positionFromCorner(x, y, layout, canvasWidth, canvasHeight, curr
   return { x: ratio(x, layout.width, canvasWidth, current.x), y: ratio(y, layout.height, canvasHeight, current.y) };
 }
 
+// 同一個元件可以建立多份：我的鏡頭（預設）與連麥來賓（#24，cohost-host.js 以自己的 storageKey 與預設值建立）。
 export class PipControls {
-  constructor({ handle = null, stage = null, sizes = {}, shapes = {}, corners = {} }, { storage = () => globalThis.localStorage } = {}) {
+  constructor({ handle = null, stage = null, sizes = {}, shapes = {}, corners = {} }, {
+    storage = () => globalThis.localStorage, storageKey = PIP_STORAGE_KEY, defaults = DEFAULT_PIP,
+  } = {}) {
     this.handle = handle;
     this.stage = stage;
     this.sizes = sizes;
     this.shapes = shapes;
     this.corners = corners;
     this.storage = storage;
-    this.pip = loadPip(storage);
+    this.storageKey = storageKey;
+    this.defaults = defaults;
+    this.pip = loadPip(storage, storageKey, defaults);
     this.host = null;
     this.drag = null;
     for (const [size, button] of Object.entries(sizes)) button?.addEventListener("click", () => this.update({ size }));
@@ -102,8 +107,8 @@ export class PipControls {
   }
 
   update(change, { store = true } = {}) {
-    this.pip = normalizePip({ ...this.pip, ...change });
-    if (store) storePip(this.pip, this.storage);
+    this.pip = normalizePip({ ...this.pip, ...change }, this.defaults);
+    if (store) storePip(this.pip, this.storage, this.storageKey);
     this.host?.apply(this.options());
     this.sync();
   }
@@ -143,7 +148,7 @@ export class PipControls {
     if (!this.drag) return;
     this.drag = null;
     this.handle.classList.toggle("is-dragging", false);
-    storePip(this.pip, this.storage);
+    storePip(this.pip, this.storage, this.storageKey);
   }
 
   // broadcast.js 更新畫面、canvas 尺寸改變或視窗縮放時呼叫：把手跟著小視窗移動，沒有小視窗時隱藏。

@@ -15,6 +15,10 @@
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     {# 即時字幕（captions.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherCaptions，watch.js 只經這個掛勾轉交字幕。 #}
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
+    {% if config.COHOST_ENABLED %}
+    {# 連麥（cohost-guest.js，#24）須在 watch.js 之前：它建立 globalThis.StreamTogetherCohostGuest。COHOST_ENABLED=0 時不載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/cohost-guest.js') }}"></script>
+    {% endif %}
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {# 連線類型（直連／穿透 NAT／經 TURN 中繼）：沿用 watch.js 的 getStats 報告。 #}
@@ -113,6 +117,8 @@
               <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
               {# 主播分享螢幕時由 watch.js 依 stream:state 的 screen_sharing 顯示。 #}
               <span id="screen-badge" class="badge badge-screen" hidden>螢幕分享中</span>
+              {% if config.COHOST_ENABLED %}{# 連麥中由 cohost-guest.js 顯示「與 某某 連麥中」。 #}
+              <span id="cohost-live-badge" class="badge badge-cohost" hidden></span>{% endif %}
             </div>
           </div>
           <div class="stream-actions">
@@ -123,6 +129,38 @@
             <a class="button gift-jump" href="#gift-panel">🎁 送禮</a>
           </div>
         </section>
+
+        {% if config.COHOST_ENABLED %}
+        {# 連麥（#24）：登入觀眾申請上台，或接受主播的邀請；按「上台」才開鏡頭與麥克風。文字與按鈕由 cohost-guest.js 設定。 #}
+        <section id="cohost-guest" class="cohost-guest card" aria-labelledby="cohost-guest-heading" data-logged-in="{{ '1' if current_user else '0' }}" hidden>
+          <div class="cohost-guest-head">
+            <h2 id="cohost-guest-heading" class="cohost-guest-title">連麥</h2>
+            <button id="cohost-request" class="secondary-button cohost-request" type="button" aria-pressed="false" disabled hidden>申請上台</button>
+            <a id="cohost-login" class="button secondary" href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}" hidden>登入後可申請上台</a>
+          </div>
+          <p id="cohost-guest-status" class="stats-note" aria-live="polite"></p>
+          <p id="cohost-guest-error" class="media-error" role="alert"></p>
+          <div id="cohost-invite" class="cohost-invite" role="group" aria-labelledby="cohost-invite-text" hidden>
+            <p><strong id="cohost-invite-text"></strong> <span id="cohost-invite-timer" class="cohost-timer"></span></p>
+            <div class="cohost-actions">
+              <button id="cohost-preview" class="secondary-button" type="button" disabled>預覽我的鏡頭</button>
+              <button id="cohost-accept" type="button" disabled>上台</button>
+              <button id="cohost-decline" class="secondary-button" type="button" disabled>不要</button>
+            </div>
+            <p class="stats-note">請戴耳機，避免直播的聲音從喇叭再被麥克風收進去。</p>
+          </div>
+          {# 自己的鏡頭預覽：預覽或上台時顯示（靜音）。 #}
+          <video id="cohost-self" class="cohost-self" autoplay playsinline muted hidden aria-label="我的鏡頭預覽（靜音）"></video>
+          <div id="cohost-stage" class="cohost-stage" role="group" aria-label="上台中的控制" hidden>
+            <div class="cohost-actions">
+              <button id="cohost-camera" class="secondary-button" type="button" aria-pressed="false" disabled>關閉鏡頭</button>
+              <button id="cohost-mic" class="secondary-button" type="button" aria-pressed="false" disabled>麥克風靜音</button>
+              <button id="cohost-leave" class="cohost-leave" type="button" disabled>下台</button>
+            </div>
+            <p class="stats-note">你聽到的直播聲音不含自己的聲音。請戴耳機；離開這一頁就會自動下台。</p>
+          </div>
+        </section>
+        {% endif %}
 
         <section class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">

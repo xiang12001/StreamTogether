@@ -586,3 +586,85 @@ body:has(.watch-page.theater-mode) .app-shell {
     transition: none;
   }
 }
+
+/* ===== 連麥（#24）：觀眾申請上台、邀請卡片與上台控制 ===== */
+.cohost-guest {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cohost-guest[hidden],
+.cohost-invite[hidden],
+.cohost-stage[hidden],
+.cohost-self[hidden],
+.cohost-request[hidden],
+#cohost-login[hidden] {
+  display: none;
+}
+
+.cohost-guest-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cohost-guest-title {
+  margin: 0;
+  font-size: var(--fs-base);
+}
+
+.cohost-guest p {
+  margin: 0;
+}
+
+.cohost-guest .stats-note:empty,
+.cohost-guest .media-error:empty {
+  display: none;
+}
+
+.cohost-invite {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.cohost-timer {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cohost-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.cohost-actions button,
+.cohost-request,
+#cohost-login {
+  min-height: 44px;
+}
+
+.cohost-self {
+  width: min(100%, 320px);
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  background: #000;
+  object-fit: cover;
+}
+
+/* 資訊列的「與 某某 連麥中」：與聊天室的來賓徽章同色，白字對比約 7:1。 */
+.badge-cohost {
+  color: #fff;
+  background: #6d28d9;
+}
+
+.badge-cohost[hidden] {
+  display: none;
+}

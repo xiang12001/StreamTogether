@@ -962,3 +962,9 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 - **沒有實測**：coturn 的安裝與設定（撰寫的電腦沒有 coturn）、NSG、TLS 憑證、真實的轉送與不同網路。本節的指令是依 Ubuntu 24.04 的 coturn 套件撰寫，實際執行時若版本不同，以 `man turnserver` 為準，並把差異補回本節。
 - 帳密到期只影響之後新建立的轉送；前端在一半時間自動更新。已建立的轉送是否受影響，以部署後的長時間驗收為準。
 - `/api/ice` 對訪客開放（訪客觀眾同樣需要 TURN），目前沒有另外限流；以 coturn 的 `total-quota`、`max-bps` 限制用量。轉送會使用 VM 的對外流量，觀眾多時要留意費用。
+
+## 18. 連麥開關（feature/24-cohost）
+
+- 連麥（#24）預設開啟，不需要資料庫遷移，也不需要新的連接埠；影音走瀏覽器之間的 WebRTC，跨網路時與觀看相同，需要 TURN（第 17 節）。
+- 要關閉時，在 `/etc/streamtogether/streamtogether.env` 設 `COHOST_ENABLED=0` 後重啟服務：頁面不顯示連麥，伺服器拒絕所有連麥事件，其他功能不受影響。`check_config.py` 只接受 0 或 1。
+- 鏡頭只在 HTTPS 或 localhost 可用；來賓必須用 HTTPS 網址開觀看頁。細節見根目錄的 `COHOST.md`。

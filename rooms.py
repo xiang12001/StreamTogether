@@ -231,9 +231,9 @@ class RoomSocketIO:
               "points:claim": (5, 10), "poll:create": (5, 30), "poll:vote": (10, 5), "poll:close": (5, 10),
               # 即時字幕（captions.py）：主播頁的暫時文字最快每 250 ms 一則。不列入 WRITES：帳號寫入額度
               # （每個事件 10 秒 20 次）會先擋下字幕；登入與主播身分由 captions.py 的主播檢查保證。
-              "caption:send": (60, 10),
-              # 連麥（cohost.py）的上行訊號：真正的限制在 cohost.py（每條上行、每個方向）；這裡只當整體防洗版。
-              "cohost:ice": (240, 10), "cohost:offer": (20, 10), "cohost:answer": (20, 10)}
+              "caption:send": (60, 10)}
+    # 連麥（cohost.py）的事件沿用預設的外層上限（每連線 10 秒 60 次）；一次協商約 10～15 個 ICE，足夠使用，
+    # 真正的限制在 cohost.py（每條上行、每個方向）。
     # 連麥的申請、邀請、接受等會建立狀態的事件也列入帳號寫入額度；上行訊號（ICE 等）不列入。
     WRITES = frozenset({"chat:send", "gift:send", "points:claim", "poll:create", "poll:vote", "poll:close",
                         "moderation:delete", "moderation:pin", "moderation:unpin", "broadcast:start",
