@@ -316,6 +316,8 @@ export class PeerSession {
     // addTrack 建立的 sender，依 kind 記住；換濾鏡或混音時以 replaceTrack 替換，不重新協商。
     this.senders = new Map();
     this.pendingCandidates = [];
+    // 加入失敗而略過的 remote ICE candidate 數（#21）；只供測試與除錯讀取，不影響協商流程。
+    this.candidateFailures = 0;
     this.operations = Promise.resolve();
     this.pc.onicecandidate = ({ candidate }) => {
       if (!this.closed) onIce?.(candidate ? candidate.toJSON() : null);
@@ -357,12 +359,27 @@ export class PeerSession {
     }
   }
 
+  // 加入一個 remote ICE candidate（#21）：單一 candidate 失敗只略過並計數，不拋錯，其餘 candidate 與協商照常進行；
+  // 連線真的建立不起來時，仍由 connectionState 的 failed／逾時流程處理。這是防禦性修正，真實環境的觸發條件尚未實測。
+  // 已關閉時不加入；關閉途中的失敗是關閉造成的，不計數。
+  async addRemoteCandidate(candidate) {
+    if (this.closed) return false;
+    try {
+      await this.pc.addIceCandidate(candidate);
+      return true;
+    } catch {
+      if (!this.closed) this.candidateFailures += 1;
+      return false;
+    }
+  }
+
+  // setRemoteDescription 本身的錯誤照舊拋出；暫存的 candidate 經 addRemoteCandidate 逐一加入。
   async setRemote(description) {
     await this.pc.setRemoteDescription(description);
     if (this.closed) return;
     for (const candidate of this.pendingCandidates.splice(0)) {
       if (this.closed) return;
-      await this.pc.addIceCandidate(candidate);
+      await this.addRemoteCandidate(candidate);
     }
   }
 
@@ -421,7 +438,7 @@ export class PeerSession {
       this.pendingCandidates.push(candidate);
       return Promise.resolve();
     }
-    return this.enqueue(() => this.pc.addIceCandidate(candidate));
+    return this.enqueue(() => this.addRemoteCandidate(candidate));
   }
 
   close() {
