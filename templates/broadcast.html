@@ -20,6 +20,8 @@
     {# 連麥（cohost-host.js，#24）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCohost。COHOST_ENABLED=0 時不載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/cohost-host.js') }}"></script>
     {% endif %}
+    {# 連線品質儀表板（connection-dashboard.js，#23）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherDashboard。 #}
+    <script type="module" src="{{ url_for('static', filename='js/connection-dashboard.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -372,6 +374,26 @@
             <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
             <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
             <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+          </section>
+          {# 連線品質儀表板（#23）：每位觀眾約 5 秒回報一次，以「觀眾 1、2…」標示；人數與留言量每 15 秒記一點。
+             表格與 SVG 圖表由 connection-dashboard.js 以 textContent／屬性產生，停播後清除。 #}
+          <section id="dashboard" class="dashboard card" aria-labelledby="dashboard-heading">
+            <h2 id="dashboard-heading" class="card-title">連線品質<span class="muted">每位觀眾約 5 秒更新</span></h2>
+            <p id="dashboard-summary" class="dashboard-summary" aria-live="polite">開播後顯示每位觀眾收到的品質；停播後清除。</p>
+            <div class="dashboard-table-wrap">
+              <table class="dashboard-table">
+                <caption class="visually-hidden">每位觀眾收到的連線品質</caption>
+                <thead>
+                  <tr><th scope="col">觀眾</th><th scope="col">延遲（RTT）</th><th scope="col">掉包</th><th scope="col">位元率</th><th scope="col">畫面</th><th scope="col">連線</th></tr>
+                </thead>
+                <tbody id="dashboard-rows"></tbody>
+              </table>
+            </div>
+            <p id="dashboard-empty" class="media-note">尚未開播。</p>
+            <h3 class="section-label dashboard-chart-title">觀看人數（線）與留言量（長條）</h3>
+            <svg id="dashboard-chart" class="dashboard-chart" viewBox="0 0 600 160" role="img" aria-label="開播後每 15 秒記錄一次觀看人數與留言量。"></svg>
+            <p id="dashboard-chart-note" class="stats-note">開播後每 15 秒記錄一次觀看人數與留言量。</p>
+            <p class="stats-note">延遲超過 300 ms 或掉包超過 5% 的觀眾會標成紅色。資料只在這一頁，不會存檔。</p>
           </section>
           <section class="card" aria-labelledby="quality-heading">
             <h2 id="quality-heading" class="card-title">連線數據</h2>

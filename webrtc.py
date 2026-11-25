@@ -509,7 +509,7 @@ def register_webrtc_handlers(socketio):
                 emit_viewer_count(live_room)
         # 互動、延遲測試與畫質模組的每連線限流紀錄在斷線時一併清除；連麥在來賓斷線時結束。不在房間鎖內呼叫。
         for name in ("interaction_connection_closed", "latency_connection_closed", "quality_connection_closed",
-                     "cohost_connection_closed"):
+                     "cohost_connection_closed", "connection_stats_connection_closed"):
             closed = current_app.extensions.get(name)
             if closed is not None:
                 closed(request.sid)

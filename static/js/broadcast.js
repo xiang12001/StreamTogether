@@ -1538,6 +1538,9 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted && configuration) socket.connect();
 });
 
+// 連線品質儀表板（connection-dashboard.js，#23）：自己監聽 stats:viewer、viewers:count 與 danmaku:show；沒載入時不動作。
+globalThis.StreamTogetherDashboard?.attach({ socket });
+
 updateControls();
 loadIce().then((value) => {
   if (typeof globalThis.RTCPeerConnection !== "function") throw new Error("這個瀏覽器不支援 WebRTC，請使用新版 Chrome。");
