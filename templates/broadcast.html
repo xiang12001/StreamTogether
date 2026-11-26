@@ -30,6 +30,8 @@
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
     {# 主播短暫斷線恢復（broadcast-resume.js，#22）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherResume。 #}
     <script type="module" src="{{ url_for('static', filename='js/broadcast-resume.js') }}"></script>
+    {# 進階濾鏡按鈕（filters-plus.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherFilters。 #}
+    <script type="module" src="{{ url_for('static', filename='js/filters-plus.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -181,6 +183,9 @@
             <div class="studio-group-body">
               {# 按鈕由 broadcast.js 依 studio-effects.js 的 FILTERS 產生；瀏覽器不支援時自動改回原始畫面。 #}
               <div id="filter-bar" class="filter-bar" role="group" aria-label="濾鏡（直播中才能切換）"></div>
+              {# 進階濾鏡（濾鏡加強）：按鈕由 filters-plus.js 產生，與上面共用同一條 canvas；iPhone 相容模式效果相同。 #}
+              <h4 class="section-label filter-extra-label">進階</h4>
+              <div id="filter-bar-extra" class="filter-bar filter-bar-extra" role="group" aria-label="進階濾鏡（直播中才能切換）"></div>
               {# 分享螢幕時才顯示：濾鏡暫停，切回鏡頭後恢復原本的選擇。 #}
               <p id="filter-note" class="stats-note" hidden></p>
             </div>

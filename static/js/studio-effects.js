@@ -31,6 +31,39 @@ export const FILTERS = Object.freeze([
     compat: [{ operation: "overlay", self: 0.45 }] },
 ].map((item) => Object.freeze({ ...item, compat: Object.freeze(item.compat.map((step) => Object.freeze(step))) })));
 
+// ===== 進階濾鏡（濾鏡加強）=====
+// 在基本畫面之後另外畫的步驟（effects），以及用縮小再放大畫主畫面的 base；都不需要 ctx.filter，
+// 所以 iPhone 的相容模式也是同樣的效果。每一步都只多畫一兩次小圖或一次填色，CPU 負擔與基本濾鏡相近：
+//   柔焦：把畫面縮到 1/8 再放大（便宜的模糊），以 screen 疊 35%，有柔光感。
+//   暗角：放射狀漸層，四角變暗。
+//   像素化：縮到每格 16 像素再不平滑放大。
+//   漫畫：提高對比與飽和（相容模式以 overlay 自疊近似），再以 multiply 疊網點。
+export const EXTRA_FILTERS = Object.freeze([
+  { code: "softfocus", label: "柔焦", filter: "brightness(1.04) saturate(1.05)", tint: null, compat: [],
+    effects: [{ kind: "glow", scale: 0.125, alpha: 0.35, operation: "screen" }] },
+  { code: "vignette", label: "暗角", filter: "contrast(1.05)", tint: null, compat: [],
+    effects: [{ kind: "vignette", strength: 0.62 }] },
+  { code: "pixelate", label: "像素化", filter: null, tint: null, compat: [], base: { kind: "pixelate", block: 16 } },
+  { code: "comic", label: "漫畫", filter: "contrast(1.5) saturate(1.6)", tint: null,
+    compat: [{ operation: "overlay", self: 0.5 }], effects: [{ kind: "halftone", size: 7, alpha: 0.22 }] },
+].map((item) => Object.freeze({
+  ...item,
+  compat: Object.freeze(item.compat.map((step) => Object.freeze(step))),
+  effects: Object.freeze((item.effects || []).map((step) => Object.freeze(step))),
+  base: item.base ? Object.freeze(item.base) : null,
+})));
+// 主播後台的濾鏡按鈕：基本六種＋進階四種。
+export const ALL_FILTERS = Object.freeze([...FILTERS, ...EXTRA_FILTERS]);
+
+function defaultScratchCanvas() {
+  try {
+    if (typeof globalThis.OffscreenCanvas === "function") return new globalThis.OffscreenCanvas(1, 1);
+    return globalThis.document?.createElement?.("canvas") || null;
+  } catch {
+    return null;
+  }
+}
+
 // 有 ctx.filter 才用 CSS 濾鏡語法；否則改用上面的 compat 步驟。
 export function supportsContextFilter(context) {
   return !!context && "filter" in context;
@@ -45,7 +78,7 @@ function defaultNow() {
 
 // 以 === 比對代號，未知字串（含 __proto__ 等原型鍵）一律回傳 null。
 export function findFilter(code) {
-  return FILTERS.find((item) => item.code === code) || null;
+  return ALL_FILTERS.find((item) => item.code === code) || null;
 }
 
 export const DEFAULT_FRAME_RATE = 30;
@@ -219,6 +252,7 @@ export class FrameTicker {
 export class FilterPipeline {
   constructor(source, canvas, {
     frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, pip = null, now = defaultNow,
+    createScratch = defaultScratchCanvas,
   } = {}) {
     this.source = source;
     this.canvas = canvas;
@@ -234,6 +268,10 @@ export class FilterPipeline {
     this.now = now;
     // 每個來源 <video> 上次請它繼續播放的時間。
     this.resumedAt = new WeakMap();
+    // 進階濾鏡用的小 canvas（縮小再放大）與快取的漸層、網點圖樣；第一次用到時才建立。
+    this.createScratch = createScratch;
+    this.scratch = null;
+    this.effectCache = null;
     this.marker = null;
     this.current = null;
     this.context = null;
@@ -356,7 +394,7 @@ export class FilterPipeline {
       context.globalAlpha = 1;
       // 相容模式不碰 filter 屬性，避免在沒有這個屬性的 context 上留下無效的設定。
       if (this.contextFilter) context.filter = current.filter || "none";
-      context.drawImage(source, 0, 0, width, height);
+      if (!current.base || !this.drawBase(source, current.base, width, height)) context.drawImage(source, 0, 0, width, height);
       if (!this.contextFilter) this.drawCompat(source, current.compat, width, height);
       if (current.tint) {
         if (this.contextFilter) context.filter = "none";
@@ -365,6 +403,7 @@ export class FilterPipeline {
         context.fillRect(0, 0, width, height);
         context.globalCompositeOperation = "source-over";
       }
+      if (current.effects?.length) this.drawEffects(source, current.effects, width, height);
     } catch {
       // 來源暫時無法繪製（例如裝置切換中）時略過這一格，下一次再畫。
       return false;
@@ -384,6 +423,107 @@ export class FilterPipeline {
       }
     }
     return true;
+  }
+
+  // ===== 進階濾鏡 =====
+  // 縮小用的小 canvas：回傳已畫好來源的 { canvas, width, height }；瀏覽器不支援時回傳 null。
+  shrink(source, width, height) {
+    if (!this.scratch) this.scratch = this.createScratch?.() || null;
+    const scratch = this.scratch;
+    const context = scratch?.getContext?.("2d");
+    if (!context) return null;
+    if (scratch.width !== width || scratch.height !== height) {
+      scratch.width = width;
+      scratch.height = height;
+    }
+    context.imageSmoothingEnabled = true;
+    context.drawImage(source, 0, 0, width, height);
+    return { canvas: scratch, width, height };
+  }
+
+  // 主畫面的特殊畫法（像素化）；畫不出來時回傳 false，改用一般畫法。
+  drawBase(source, base, width, height) {
+    if (base.kind !== "pixelate") return false;
+    const small = this.shrink(source, Math.max(1, Math.ceil(width / base.block)), Math.max(1, Math.ceil(height / base.block)));
+    if (!small) return false;
+    const { context } = this;
+    context.imageSmoothingEnabled = false;
+    try {
+      context.drawImage(small.canvas, 0, 0, small.width, small.height, 0, 0, width, height);
+    } finally {
+      context.imageSmoothingEnabled = true;
+    }
+    return true;
+  }
+
+  drawEffects(source, effects, width, height) {
+    const { context } = this;
+    for (const effect of effects) {
+      context.save();
+      try {
+        if (this.contextFilter) context.filter = "none";
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = "source-over";
+        if (effect.kind === "glow") this.drawGlow(source, effect, width, height);
+        else if (effect.kind === "vignette") this.drawVignette(effect, width, height);
+        else if (effect.kind === "halftone") this.drawHalftone(effect, width, height);
+      } catch {
+        // 單一效果失敗只略過這一步，畫面照常送出。
+      } finally {
+        context.restore();
+      }
+    }
+  }
+
+  drawGlow(source, effect, width, height) {
+    const small = this.shrink(source, Math.max(1, Math.round(width * effect.scale)), Math.max(1, Math.round(height * effect.scale)));
+    if (!small) return;
+    const { context } = this;
+    context.globalCompositeOperation = effect.operation;
+    context.globalAlpha = effect.alpha;
+    context.imageSmoothingEnabled = true;
+    context.drawImage(small.canvas, 0, 0, small.width, small.height, 0, 0, width, height);
+  }
+
+  cached(key, create) {
+    if (!this.effectCache || this.effectCache.context !== this.context) this.effectCache = { context: this.context, items: new Map() };
+    if (!this.effectCache.items.has(key)) this.effectCache.items.set(key, create());
+    return this.effectCache.items.get(key);
+  }
+
+  drawVignette(effect, width, height) {
+    const { context } = this;
+    const gradient = this.cached(`vignette:${width}x${height}:${effect.strength}`, () => {
+      const radius = Math.hypot(width, height) / 2;
+      const value = context.createRadialGradient(width / 2, height / 2, radius * 0.45, width / 2, height / 2, radius);
+      value.addColorStop(0, "rgba(0, 0, 0, 0)");
+      value.addColorStop(1, `rgba(0, 0, 0, ${effect.strength})`);
+      return value;
+    });
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+  }
+
+  drawHalftone(effect, width, height) {
+    const { context } = this;
+    const pattern = this.cached(`halftone:${effect.size}`, () => {
+      const tile = this.createScratch?.();
+      const tileContext = tile?.getContext?.("2d");
+      if (!tileContext) return null;
+      tile.width = effect.size;
+      tile.height = effect.size;
+      tileContext.fillStyle = "#000";
+      tileContext.beginPath();
+      tileContext.arc(effect.size / 2, effect.size / 2, effect.size * 0.3, 0, Math.PI * 2);
+      tileContext.fill();
+      return context.createPattern(tile, "repeat");
+    });
+    if (!pattern) return;
+    context.globalCompositeOperation = "multiply";
+    if (context.globalCompositeOperation !== "multiply") return;
+    context.globalAlpha = effect.alpha;
+    context.fillStyle = pattern;
+    context.fillRect(0, 0, width, height);
   }
 
   // 相容模式：依序以混合模式疊色或自疊畫面；結束時回到一般合成。
