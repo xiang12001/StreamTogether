@@ -224,7 +224,14 @@ def register_chat_handlers(socketio):
 
     def send_message(data=None):
         with extension("chat_message_lock"):
-            return save_and_broadcast(data)
+            result = save_and_broadcast(data)
+        # 本場留言數（#25 直播結束摘要）：只算直播中送出的；在聊天鎖外取得房間鎖，避免鎖順序反轉。
+        if result.get("ok"):
+            live_room = extension("webrtc_room")
+            with live_room.lock:
+                if live_room.stream_id is not None:
+                    live_room.stream_chat += 1
+        return result
 
     def save_and_broadcast(data=None):
         limiter = extension("chat_rate_limiter")

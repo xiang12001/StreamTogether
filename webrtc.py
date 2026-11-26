@@ -72,6 +72,8 @@ class LiveRoom:
     broadcaster_session_id: str | None = None
     # 主播帳號 id：禮物紀錄的 receiver_id，也用來拒絕主播送禮給自己；不放進 state()。
     broadcaster_user_id: int | None = None
+    # 頻道擁有者（多房間由 rooms.py 帶入；單房間為 None）：自己的觀看頁不算觀看人數（#25）。
+    owner_user_id: int | None = None
     # 主播的帳號名稱（與聊天室顯示的名稱相同）：直播資訊列與首頁卡片顯示用，不含帳號 id。停播時清除。
     host_name: str = ""
     # 開播時間（Unix 毫秒）：觀眾頁與首頁據此計算「已直播時間」。停播時清除。
@@ -84,8 +86,18 @@ class LiveRoom:
     # 主播正在分享螢幕；只影響觀眾頁的「螢幕分享中」標籤，影音換軌由主播端 replaceTrack 完成。
     screen_sharing: bool = False
     connected: set = field(default_factory=set)
-    # 已 viewer:join 的連線即為觀看人數（含訪客、不含主播連線）。
+    # 已 viewer:join 的連線（含訪客、不含主播連線）；觀看人數由 audience() 依帳號去重後計算（#25）。
     viewers: set = field(default_factory=set)
+    # 觀看連線 → {user_id, name, token}；訪客為 None。只在記憶體，不放進 state()，帳號 id 不送出去。
+    viewer_accounts: dict = field(default_factory=dict)
+    # 上一次廣播的觀看人數；人數沒變時不重送 viewers:count。
+    last_count: int | None = None
+    # 本場統計（#25）：峰值、累計不重複觀眾（帳號 "u:id"、訪客 "g:sid"）、本場留言數；開播時重設。
+    stream_peak: int = 0
+    stream_audience: set = field(default_factory=set)
+    stream_chat: int = 0
+    # 上一場的摘要（停播時留下，只給同一次登入的主播讀取；下一次開播時清除）。
+    last_summary: dict | None = None
     pairs: dict = field(default_factory=dict)
     # 每一對配對的 signaling 限流紀錄（#20）：connection_id → {(方向, 事件): deque[放行時間]}。
     # 只在 relay 通過配對驗證後建立，不以 target_id 為 key；remove_pair（觀眾離開、viewer:retry 換新
@@ -138,6 +150,24 @@ class LiveRoom:
             return False
         recent.append(now)
         return True
+
+    def audience(self):
+        """呼叫端須持有 lock：目前觀眾的代號集合（#25）。
+
+        同一帳號多個分頁算一人；目前開播的主播帳號與頻道擁有者自己的觀看頁不算；訪客依連線計算。
+        """
+        excluded = {self.broadcaster_user_id, self.owner_user_id} - {None}
+        keys = set()
+        for sid in self.viewers:
+            account = self.viewer_accounts.get(sid)
+            if account is None:
+                keys.add(f"g:{sid}")
+            elif account["user_id"] not in excluded:
+                keys.add(f"u:{account['user_id']}")
+        return keys
+
+    def audience_count(self):
+        return len(self.audience())
 
     def state(self):
         return {
@@ -253,7 +283,18 @@ def register_webrtc_handlers(socketio):
 
     def emit_viewer_count(live_room, target=None):
         # 不放進 stream:state：觀眾頁收到 state 會判斷是否換場，人數變動不該觸發。
-        emit("viewers:count", {"count": len(live_room.viewers)}, target)
+        emit("viewers:count", {"count": live_room.audience_count()}, target)
+
+    def refresh_audience(live_room):
+        """呼叫端須持有 lock：重算人數；直播中更新本場峰值與累計，人數有變才廣播 viewers:count。"""
+        keys = live_room.audience()
+        if live_room.stream_id is not None:
+            live_room.stream_peak = max(live_room.stream_peak, len(keys))
+            live_room.stream_audience |= keys
+        # 還沒廣播過時視為 0：沒有觀眾就開播或停播時不多送一次 0。
+        if len(keys) != (live_room.last_count or 0):
+            live_room.last_count = len(keys)
+            emit("viewers:count", {"count": len(keys)})
 
     def pair(live_room, viewer_id):
         connection_id = str(uuid4())
@@ -278,6 +319,18 @@ def register_webrtc_handlers(socketio):
             }, live_room.broadcaster_id)
 
     def stop(live_room):
+        # 本場摘要（#25）：停播、主播斷線或登出都留下，只有同一次登入的主播能讀取（audience.py）。
+        if live_room.stream_id is not None:
+            ended = live_room.now_ms()
+            live_room.last_summary = {
+                "token": live_room.broadcaster_session_id, "stream_id": live_room.stream_id,
+                "title": live_room.title, "started_at": live_room.started_at, "ended_at": ended,
+                "duration_ms": max(0, ended - live_room.started_at) if live_room.started_at is not None else None,
+                "peak": live_room.stream_peak, "unique": len(live_room.stream_audience), "chat": live_room.stream_chat,
+            }
+        live_room.stream_peak = 0
+        live_room.stream_audience = set()
+        live_room.stream_chat = 0
         live_room.broadcaster_id = None
         live_room.broadcaster_session_id = None
         live_room.broadcaster_user_id = None
@@ -297,6 +350,8 @@ def register_webrtc_handlers(socketio):
         live_room.signal_times.clear()
         # 觀眾註冊保留；下次開播自動重新配對。
         emit_state(live_room)
+        # 不再有開播主播：主播帳號另開的觀看頁（單房間）重新算進人數；沒有變化時不重送。
+        refresh_audience(live_room)
 
     def publisher_authorization(live_room, require_owner=False):
         """回傳 (failure, user)；通過時 failure 為 None，開播用 user 記錄主播帳號。"""
@@ -342,8 +397,8 @@ def register_webrtc_handlers(socketio):
                 if live_room.broadcaster_id == request.sid:
                     return {"ok": True, "state": live_room.state()}
                 return _failure("目前已有主播正在直播。")
-            was_viewer = request.sid in live_room.viewers
             live_room.viewers.discard(request.sid)
+            live_room.viewer_accounts.pop(request.sid, None)
             # 主播連線不再是觀眾，畫質選擇也一併移除。
             live_room.viewer_quality.pop(request.sid, None)
             live_room.broadcaster_id = request.sid
@@ -357,11 +412,15 @@ def register_webrtc_handlers(socketio):
             live_room.mic_enabled = data["mic_enabled"]
             # 每一場都從鏡頭開始，開播後由 broadcast:media 更新。
             live_room.screen_sharing = False
+            # 新的一場從目前的觀眾開始統計（主播帳號自己的觀看頁不算）。
+            live_room.last_summary = None
+            live_room.stream_peak = 0
+            live_room.stream_audience = set()
+            live_room.stream_chat = 0
             emit_state(live_room)
             for viewer_id in sorted(live_room.viewers):
                 pair(live_room, viewer_id)
-            if was_viewer:
-                emit_viewer_count(live_room)
+            refresh_audience(live_room)
             return {"ok": True, "state": live_room.state()}
 
     def broadcaster_matches(live_room, data):
@@ -409,12 +468,21 @@ def register_webrtc_handlers(socketio):
             if live_room.broadcaster_id == request.sid:
                 return _failure("主播不能使用相同連線加入觀眾。")
             joined = request.sid not in live_room.viewers
+            if joined:
+                # 依帳號計算人數（#25）：在房間鎖內查登入，與開播相同；登出時 revoke_broadcast 改回訪客。
+                try:
+                    user = get_current_user()
+                except StorageError:
+                    user = None
+                live_room.viewer_accounts[request.sid] = {
+                    "user_id": user["id"], "name": user["username"], "token": session_token_hash(),
+                } if user is not None else None
             live_room.viewers.add(request.sid)
             if live_room.broadcaster_id and request.sid not in live_room.pairs:
                 pair(live_room, request.sid)
-            # 重複 join 不改變人數，也不重發。
+            # 重複 join 不改變人數，也不重發；同帳號的新分頁人數不變時也不重發。
             if joined:
-                emit_viewer_count(live_room)
+                refresh_audience(live_room)
             # server_time：觀眾頁用來校正自己和伺服器的時差，「已直播時間」不受裝置時鐘誤差影響。
             return {"ok": True, "state": live_room.state(), "server_time": live_room.now_ms()}
 
@@ -505,11 +573,12 @@ def register_webrtc_handlers(socketio):
                 stop(live_room)
             elif request.sid in live_room.viewers:
                 live_room.viewers.discard(request.sid)
+                live_room.viewer_accounts.pop(request.sid, None)
                 remove_pair(live_room, request.sid)
-                emit_viewer_count(live_room)
+                refresh_audience(live_room)
         # 互動、延遲測試與畫質模組的每連線限流紀錄在斷線時一併清除；連麥在來賓斷線時結束。不在房間鎖內呼叫。
         for name in ("interaction_connection_closed", "latency_connection_closed", "quality_connection_closed",
-                     "cohost_connection_closed", "connection_stats_connection_closed"):
+                     "cohost_connection_closed", "connection_stats_connection_closed", "audience_connection_closed"):
             closed = current_app.extensions.get(name)
             if closed is not None:
                 closed(request.sid)
@@ -519,6 +588,14 @@ def register_webrtc_handlers(socketio):
         with live_room.lock:
             if live_room.broadcaster_session_id == token_hash:
                 stop(live_room)
+            # 登出的觀看分頁改算訪客（#25）：連線還在，但不再代表那個帳號。
+            changed = False
+            for sid, account in live_room.viewer_accounts.items():
+                if account is not None and account["token"] == token_hash:
+                    live_room.viewer_accounts[sid] = None
+                    changed = True
+            if changed:
+                refresh_audience(live_room)
 
     # 發送端的登入驗證在鎖內完成；資料庫連線有 timeout，影音資料不經過這裡。
     handlers = {

@@ -1540,6 +1540,8 @@ window.addEventListener("pageshow", (event) => {
 
 // 連線品質儀表板（connection-dashboard.js，#23）：自己監聽 stats:viewer、viewers:count 與 danmaku:show；沒載入時不動作。
 globalThis.StreamTogetherDashboard?.attach({ socket });
+// 在線觀眾、本場峰值與累計、直播結束摘要（audience.js，#25）；沒載入時不動作。
+globalThis.StreamTogetherAudience?.attach({ socket });
 
 updateControls();
 loadIce().then((value) => {
