@@ -32,6 +32,8 @@
     <script type="module" src="{{ url_for('static', filename='js/broadcast-resume.js') }}"></script>
     {# 進階濾鏡按鈕（filters-plus.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherFilters。 #}
     <script type="module" src="{{ url_for('static', filename='js/filters-plus.js') }}"></script>
+    {# 音樂頻譜與自動避讓（music-extras.js，#63）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherMusic。 #}
+    <script type="module" src="{{ url_for('static', filename='js/music-extras.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -257,6 +259,16 @@
                 <input id="music-monitor" type="checkbox" disabled>
                 <span>本機監聽音樂（請戴耳機；用喇叭時麥克風會再收進音樂）</span>
               </label>
+              {# 音樂頻譜與自動避讓（#63）：由 music-extras.js 處理。頻譜畫進送出的畫面，觀眾看得到。 #}
+              <label class="monitor-field" for="music-visualizer">
+                <input id="music-visualizer" type="checkbox">
+                <span>在畫面底部顯示音樂頻譜（觀眾看得到）</span>
+              </label>
+              <label class="monitor-field" for="music-ducking">
+                <input id="music-ducking" type="checkbox" checked>
+                <span>我講話時自動降低背景音樂</span>
+              </label>
+              <p id="music-ducking-note" class="stats-note" aria-live="polite"></p>
               <p id="music-note" class="stats-note">音樂與麥克風混音後送給觀眾，循環播放；麥克風靜音時音樂照常播放。音檔只在這台電腦讀取，不會上傳。</p>
             </div>
           </details>

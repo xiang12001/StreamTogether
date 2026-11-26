@@ -288,6 +288,8 @@ function updateControls() {
   // 點歌清單（songs.js，#57）跟著開播、停播讀取或清空；沒載入時不動作。
   globalThis.StreamTogetherSongs?.sync?.();
   globalThis.StreamTogetherHype?.check?.();
+  // 音樂頻譜與自動避讓（music-extras.js，#63）跟著開播、停播與演出模式更新；沒載入時不動作。
+  globalThis.StreamTogetherMusic?.sync?.();
   renderEffects();
   renderLatency();
   renderThumbnail();
@@ -550,8 +552,11 @@ async function syncVideo() {
   setVideoPreference(sharing ? SCREEN_DEGRADATION_PREFERENCE : DEGRADATION_PREFERENCE);
   // 連麥中（#24）的來賓畫面：{ element, pip }；沒有連麥時為 null。
   const guest = globalThis.StreamTogetherCohost?.layer() ?? null;
+  // 音樂頻譜（music-extras.js，#63）：開著時畫進送出畫面的底部，所以也要經 canvas。
+  const visualizer = globalThis.StreamTogetherMusic?.visualizer() ?? null;
   // 延遲測試與連麥期間一律經 canvas，才能把標記或來賓畫進送出的畫面；結束後換回原本的軌道。
-  const useCanvas = (sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER) || latencyMarking() || !!guest;
+  const useCanvas = (sharing ? !!screenPip.checked : filterCode !== ORIGINAL_FILTER) || latencyMarking() || !!guest
+    || !!visualizer;
 
   if (!useCanvas) {
     const target = sharing ? sharing.track : cameraTrack;
@@ -595,6 +600,7 @@ async function syncVideo() {
       // 第一格就帶標記：排程從第一次畫上標記起算。
       pipeline.setMarker(latencyMarker());
       if (guest) pipeline.setGuest(guest.element, guest.pip);
+      if (visualizer) pipeline.setVisualizer(visualizer);
       pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
@@ -603,6 +609,7 @@ async function syncVideo() {
       pipeline.setOverlay(overlay);
       pipeline.setMarker(latencyMarker());
       if (guest || pipeline.guest) pipeline.setGuest(guest?.element ?? null, guest?.pip);
+      if (visualizer || pipeline.visualizer) pipeline.setVisualizer(visualizer);
     }
     const current = pipeline;
     const track = await pipelineReady;
@@ -1651,6 +1658,14 @@ globalThis.StreamTogetherAudience?.attach({ socket });
 globalThis.StreamTogetherSongs?.attachHost?.({ socket, live: () => (canUseEffects() ? streamId : null) });
 // 熱度列車（hype.js，#59）：熱度條與升級特效（疊在預覽上，不畫進串流）；沒載入時不動作。
 globalThis.StreamTogetherHype?.attach({ socket, live: () => (canUseEffects() ? streamId : null) });
+// 音樂頻譜與背景音樂自動避讓（music-extras.js，#63）：用同一個混音器與送出畫面；沒載入時不動作。
+globalThis.StreamTogetherMusic?.attach({
+  ensureMixer: () => ensureMixer(),
+  mixer: () => mixer,
+  syncVideo: () => syncVideo(),
+  live: () => (canUseEffects() ? streamId : null),
+  mixingSupported: () => mixingSupported,
+});
 
 updateControls();
 loadIce().then((value) => {
