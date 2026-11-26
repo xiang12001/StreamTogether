@@ -11,6 +11,8 @@
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
     {% include '_platform_head.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
+    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}

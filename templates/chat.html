@@ -12,6 +12,8 @@
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     {% include '_platform_head.html' %}
+    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}

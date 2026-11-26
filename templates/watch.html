@@ -38,6 +38,8 @@
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
+    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% include '_account_nav.html' %}
