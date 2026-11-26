@@ -1638,6 +1638,17 @@ async function resumeBroadcast(recovery) {
     status.textContent = "直播中（網站連線中斷後已恢復，仍是同一場直播）。";
   } catch (failure) {
     if (generation !== token) return;
+    // 送出恢復後又斷線，或伺服器沒在時限內回應：寬限還沒到就不釋放，連上後（或 1 秒後）再送一次。
+    if ((failure?.code === "ACK_TIMEOUT" || !socket.connected) && recovery.keepWaiting()) {
+      status.textContent = "網站連線不穩，正在重新恢復直播…";
+      if (socket.connected) {
+        setTimeout(() => {
+          if (generation === token && socket.connected && recovery.active && localStream) void resumeBroadcast(recovery);
+        }, 1000);
+      }
+      updateControls();
+      return;
+    }
     recovery.failed();
     ++generation;
     releaseMedia();

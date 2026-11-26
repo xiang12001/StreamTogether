@@ -115,6 +115,8 @@ class LiveRoom:
     resume_generation: int = 0
     # 開播時產生、只放在開播 ACK 給主播頁；恢復成功就換新，停播清除。不放進 state()。
     resume_token: str | None = None
+    # 上一次恢復前的 token：恢復成功的 ACK 若因為又斷線而沒送到，主播頁手上仍是舊的；接受一次。
+    previous_resume_token: str | None = None
     pairs: dict = field(default_factory=dict)
     # 每一對配對的 signaling 限流紀錄（#20）：connection_id → {(方向, 事件): deque[放行時間]}。
     # 只在 relay 通過配對驗證後建立，不以 target_id 為 key；remove_pair（觀眾離開、viewer:retry 換新
@@ -362,6 +364,7 @@ def register_webrtc_handlers(socketio):
         # 寬限計時器立即結束（房間的背景工作數歸零）；恢復用的 token 失效。
         cancel_grace(live_room)
         live_room.resume_token = None
+        live_room.previous_resume_token = None
         live_room.broadcaster_id = None
         live_room.broadcaster_session_id = None
         live_room.broadcaster_user_id = None
@@ -746,9 +749,13 @@ def register_webrtc_handlers(socketio):
                 return {"ok": False, "code": "CHANNEL_OWNER_REQUIRED", "error": "只能管理自己的頻道。"}
             if live_room.stream_id is None or data["stream_id"] != live_room.stream_id:
                 return {"ok": False, "code": "RESUME_EXPIRED", "error": "直播已結束，請重新開播。"}
+            # 目前的 token，或上一次恢復前的 token（ACK 沒送到時主播頁手上的那一個）；舊的只能用一次，
+            # 而且只在寬限中（恢復後的那條連線已經斷了）才接受，不能拿來從還在線上的主播連線手上搶走直播。
+            current = bool(live_room.resume_token) and hmac.compare_digest(token.encode(), live_room.resume_token.encode())
+            previous = (not current and live_room.reconnecting is not None and bool(live_room.previous_resume_token)
+                        and hmac.compare_digest(token.encode(), live_room.previous_resume_token.encode()))
             if (session_token_hash() != live_room.broadcaster_session_id or user["id"] != live_room.broadcaster_user_id
-                    or not live_room.resume_token
-                    or not hmac.compare_digest(token.encode(), live_room.resume_token.encode())):
+                    or not (current or previous)):
                 return {"ok": False, "code": "RESUME_REJECTED", "error": "無法恢復這一場直播。"}
             grace = live_room.reconnecting
             if grace is not None and live_room.clock() >= grace["deadline"]:
@@ -759,6 +766,8 @@ def register_webrtc_handlers(socketio):
             live_room.viewers.discard(request.sid)
             live_room.viewer_accounts.pop(request.sid, None)
             live_room.viewer_quality.pop(request.sid, None)
+            # 用目前的 token 恢復：記住它，萬一這次的 ACK 沒送到還能再用一次；用舊的恢復：舊的就作廢。
+            live_room.previous_resume_token = live_room.resume_token if current else None
             live_room.resume_token = secrets.token_urlsafe(24)
             # 主播頁宣稱仍持有的配對，只採用目前真的存在的 connection_id（數量不超過配對數）。
             existing = set(live_room.pairs.values())
