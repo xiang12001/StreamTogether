@@ -1859,3 +1859,12 @@ body:has(.watch-page.theater-mode) .account-nav {
     transition: none;
   }
 }
+/* 前後鏡頭切換（#65）：只有直播中且有兩個以上鏡頭時才顯示；按鈕樣式與攝影機、麥克風按鈕相同。 */
+.live-page .studio-controls button[hidden],
+.live-page .switch-camera-note[hidden] {
+  display: none;
+}
+
+.live-page .switch-camera-note {
+  margin: 0.25rem 0 0;
+}

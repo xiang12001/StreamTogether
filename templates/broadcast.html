@@ -34,6 +34,8 @@
     <script type="module" src="{{ url_for('static', filename='js/filters-plus.js') }}"></script>
     {# 音樂頻譜與自動避讓（music-extras.js，#63）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherMusic。 #}
     <script type="module" src="{{ url_for('static', filename='js/music-extras.js') }}"></script>
+    {# 前後鏡頭切換（camera-switch.js，#65）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCameraSwitch。 #}
+    <script type="module" src="{{ url_for('static', filename='js/camera-switch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -124,7 +126,10 @@
               <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
               <button id="toggle-camera" class="secondary-button" type="button" disabled>關閉攝影機</button>
               <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
+              {# 前後鏡頭切換（#65）：直播中且有兩個以上鏡頭時由 camera-switch.js 顯示；只有一個鏡頭時一直隱藏。 #}
+              <button id="switch-camera" class="secondary-button" type="button" hidden aria-describedby="switch-camera-note">切換鏡頭</button>
             </div>
+            <p id="switch-camera-note" class="stats-note switch-camera-note" aria-live="polite" hidden></p>
             <p id="broadcast-error" class="media-error" role="alert"></p>
             <h3 id="status-heading" class="visually-hidden">直播狀態</h3>
             <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
