@@ -85,7 +85,8 @@ def register_quality_handlers(socketio):
                 live_room.viewer_quality[request.sid] = quality
             connection_id = live_room.pairs.get(request.sid)
             # 只在直播中、已配對且真的改變時轉給主播；沒開播時只記住，下次配對放進 viewer:joined。
-            forwarded = bool(quality != previous and live_room.broadcaster_id
+            # 主播斷線寬限中（#22）不轉給已斷線的舊 SID；恢復時由配對快照帶入目前的畫質。
+            forwarded = bool(quality != previous and live_room.host_reachable()
                              and live_room.stream_id and connection_id)
             if forwarded:
                 emit("viewer:quality", {
