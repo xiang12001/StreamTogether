@@ -290,6 +290,8 @@ function updateControls() {
   globalThis.StreamTogetherHype?.check?.();
   // 音樂頻譜與自動避讓（music-extras.js，#63）跟著開播、停播與演出模式更新；沒載入時不動作。
   globalThis.StreamTogetherMusic?.sync?.();
+  // 前後鏡頭切換（camera-switch.js，#65）：直播中且有兩個以上鏡頭時才顯示按鈕；沒載入時不動作。
+  globalThis.StreamTogetherCameraSwitch?.sync?.();
   renderEffects();
   renderLatency();
   renderThumbnail();
@@ -1097,6 +1099,43 @@ globalThis.StreamTogetherPerformance?.attach({
     renderQuality();
   },
   sessions: () => [...peers.values()].map((peer) => peer.session),
+});
+
+// ===== 前後鏡頭切換（#65）=====
+// 換掉鏡頭（camera-switch.js 在直播中切換時呼叫）：更新 localStream 與預覽，再依目前送出的畫面換軌。
+// 直接送鏡頭時由 syncVideo 以 replaceTrack 換給所有觀眾；經 canvas（濾鏡、小視窗、連麥、頻譜）時 canvas 軌不變，
+// 只是畫面來源（預覽）換成新的鏡頭。都不重新協商；攝影機的開關狀態沿用。換上後才停止舊的鏡頭。
+async function replaceCamera(stream) {
+  const next = stream?.getVideoTracks?.()[0] || null;
+  if (!next || !canUseEffects()) return false;
+  const previous = localStream.getVideoTracks()[0] || null;
+  next.enabled = previous?.enabled ?? true;
+  next.onended = () => { void stopBroadcast("影音裝置已中斷，直播已停止。請確認裝置後重新開播。"); };
+  localStream.addTrack(next);
+  if (previous) {
+    previous.onended = null;
+    localStream.removeTrack(previous);
+  }
+  captureSummary = describeCapture(localStream);
+  // 重新指定同一個 stream，各瀏覽器的預覽都會改播新的鏡頭（canvas 也從這裡取畫面）。
+  video.srcObject = localStream;
+  void video.play().catch(() => {});
+  try {
+    await syncVideo();
+  } finally {
+    previous?.stop();
+  }
+  renderQuality();
+  updateControls();
+  return true;
+}
+
+globalThis.StreamTogetherCameraSwitch?.attach({
+  live: () => (canUseEffects() ? streamId : null),
+  token: () => generation,
+  camera: () => localStream?.getVideoTracks()[0] || null,
+  replaceCamera,
+  lost: (message) => { void stopBroadcast(message); },
 });
 
 // ===== 連麥（#24）=====
