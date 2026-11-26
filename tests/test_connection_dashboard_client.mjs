@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { REPORT_EVERY, StatsReporter, lossPercent, lossSample, reportPayload } from "../static/js/stats-report.js";
 import {
-  ConnectionDashboard, MAX_POINTS, SAMPLE_MS, STALE_MS, chartPoints, formatRow, poor,
+  CHART_WARMUP_MS, ConnectionDashboard, MAX_POINTS, SAMPLE_MS, STALE_MS, chartPoints, formatRow, poor,
 } from "../static/js/connection-dashboard.js";
 
 function stats(entries) {
@@ -157,6 +157,12 @@ test("沒有回報超過 15 秒標成等待；人數峰值與留言數；折線�
   assert.equal(elements.rows.children[0].className, "is-stale");
   assert.match(elements.summary.textContent, /目前 3 人・本場峰值 5 人・本場留言 2 則/);
   assert.deepEqual(dashboard.points.map((point) => [point.viewers, point.chat]), [[2, 0], [3, 2]]);
+  // #78：資料不到 1 分鐘只寫「資料累積中」，不畫線。
+  assert.equal(elements.chart.children.some((node) => node.tagName === "polyline"), false);
+  assert.ok(elements.chart.children.some((node) => node.tagName === "text" && node.textContent === "資料累積中"));
+  assert.match(elements.chart.attributes["aria-label"], /資料累積中/);
+  advance(CHART_WARMUP_MS);
+  timers[0].callback();
   const svg = elements.chart.children;
   assert.ok(svg.some((node) => node.tagName === "polyline"));
   assert.equal(svg.filter((node) => node.tagName === "rect").length, 1, "只有有留言的點畫長條");
@@ -172,8 +178,9 @@ test("格式與座標", () => {
   assert.deepEqual(formatRow({ route: "unknown" }), { rtt: "—", loss: "—", bitrate: "—", video: "—", route: "—" });
   assert.equal(poor({ loss_pct: 5.1 }), true);
   assert.equal(poor({ rtt_ms: 300, loss_pct: 5 }), false);
-  assert.deepEqual(chartPoints([0, 10], 10), [[36, 146], [564, 14]]);
-  assert.deepEqual(chartPoints([4], 0), [[36, 146 - 4 * 132]], "最大值至少 1");
+  // #78：圖表高度 160 → 108。
+  assert.deepEqual(chartPoints([0, 10], 10), [[36, 94], [564, 14]]);
+  assert.deepEqual(chartPoints([4], 0), [[36, 94 - 4 * 80]], "最大值至少 1");
 });
 
 test("名稱只當文字顯示：觀眾欄位不放任何回報內容", () => {

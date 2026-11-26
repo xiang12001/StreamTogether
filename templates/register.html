@@ -9,12 +9,15 @@
     {% include '_platform_head.html' %}
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
+    {# 顯示密碼按鈕（#78）。 #}
+    <script type="module" src="{{ url_for('static', filename='js/auth-ui.js') }}"></script>
   </head>
   <body>
     {% include '_account_nav.html' %}
-    <main class="auth-page">
+    {# 桌機左右兩欄（#78）：左邊品牌區、右邊表單；手機品牌區縮成上方一小塊。 #}
+    <main class="auth-page auth-split">
+      {% include '_auth_brand.html' %}
       <section class="auth-card" aria-labelledby="auth-heading">
-        <p class="eyebrow">StreamTogether</p>
         <h1 id="auth-heading">註冊帳號</h1>
         <p class="auth-intro">註冊後即可在聊天室發言，或進入主播頁面開始直播。</p>
         {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
@@ -25,10 +28,16 @@
           <input id="username" name="username" type="text" value="{{ username }}" maxlength="30" autocomplete="username" aria-describedby="username-help" required>
           <p id="username-help" class="auth-help">1～30 字，限文字、數字或底線。英文字母不分大小寫，全形字會正規化；聊天室顯示此名稱。</p>
           <label for="password">密碼</label>
-          <input id="password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-help" required>
+          <div class="password-field">
+            <input id="password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-help" required>
+            <button class="secondary-button password-toggle" type="button" aria-controls="password" aria-pressed="false" hidden>顯示密碼</button>
+          </div>
           <p id="password-help" class="auth-help">8～128 字，不可全部為空白。請勿與其他網站共用密碼。</p>
           <label for="password-confirm">再次輸入密碼</label>
-          <input id="password-confirm" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+          <div class="password-field">
+            <input id="password-confirm" name="password_confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+            <button class="secondary-button password-toggle" type="button" aria-controls="password-confirm" aria-pressed="false" hidden>顯示密碼</button>
+          </div>
           <button type="submit">註冊並登入</button>
         </form>
         <p class="auth-switch">已有帳號？<a href="{{ url_for('auth.login', next=next_destination) }}">前往登入</a></p>

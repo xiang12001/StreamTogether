@@ -27,6 +27,15 @@ export function hostNameOf(value) {
   return name && Array.from(name).length <= 30 ? name : "";
 }
 
+// 沒有標題時的預設名稱（#78）：首頁、觀看頁、左側欄統一成「{主播名稱} 的直播」；不知道主播名稱時用各頁原本的預設。
+export function streamTitleOf(title, hostName, fallback) {
+  const text = typeof title === "string" ? title.trim() : "";
+  if (text) return text;
+  // 多房間傳入的是頻道名稱（可能超過帳號名稱的 30 字），所以只去掉頭尾空白。
+  const name = typeof hostName === "string" ? hostName.trim() : "";
+  return name ? `${name} 的直播` : fallback;
+}
+
 // 頭像顯示主播名稱的第一個字（英文轉大寫）；沒有主播時顯示站名縮寫。
 export function hostInitial(name) {
   const first = Array.from(hostNameOf(name))[0];

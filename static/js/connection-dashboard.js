@@ -14,7 +14,10 @@ export const MAX_POINTS = 960;
 export const POOR_RTT_MS = 300;
 export const POOR_LOSS_PCT = 5;
 const SVG_NS = "http://www.w3.org/2000/svg";
-export const CHART = Object.freeze({ width: 600, height: 160, padX: 36, padY: 14 });
+// 圖表高度縮小約三分之一（#78，原本 160）；template 的 viewBox 要一致。
+export const CHART = Object.freeze({ width: 600, height: 108, padX: 36, padY: 14 });
+// 資料不到 1 分鐘時只寫「資料累積中」，不畫線（一兩個點的線看不出趨勢）。
+export const CHART_WARMUP_MS = 60_000;
 
 export function formatRow(metrics) {
   const dash = "—";
@@ -191,8 +194,12 @@ export class ConnectionDashboard {
       return node;
     };
     const { width, height, padX, padY } = CHART;
+    const span = series.length > 1 ? series.at(-1).at - series[0].at : 0;
+    const warming = !!this.stream && span < CHART_WARMUP_MS;
     make("line", { x1: padX, y1: height - padY, x2: width - padX, y2: height - padY, class: "chart-axis" });
-    if (series.length) {
+    if (warming) {
+      make("text", { x: width / 2, y: height / 2 + 4, class: "chart-label chart-label-center" }).textContent = "資料累積中";
+    } else if (series.length) {
       const bars = chartPoints(chat, maxChat);
       const barWidth = Math.max(2, (width - padX * 2) / Math.max(1, series.length) * 0.6);
       bars.forEach(([x, y], index) => {
@@ -203,10 +210,10 @@ export class ConnectionDashboard {
       make("text", { x: width - 4, y: padY + 4, class: "chart-label chart-label-end" }).textContent = `${maxChat} 則`;
     }
     svg.replaceChildren(...nodes);
-    const minutes = series.length > 1 ? Math.round((series.at(-1).at - series[0].at) / 60_000) : 0;
-    const label = series.length
-      ? `本場約 ${minutes} 分鐘：觀看人數最多 ${maxViewers} 人，每 15 秒留言最多 ${maxChat} 則。`
-      : "開播後每 15 秒記錄一次觀看人數與留言量。";
+    const minutes = Math.round(span / 60_000);
+    let label = "開播後每 15 秒記錄一次觀看人數與留言量。";
+    if (warming) label = "資料累積中：開播約 1 分鐘後開始畫圖，每 15 秒記錄一次觀看人數與留言量。";
+    else if (series.length) label = `本場約 ${minutes} 分鐘：觀看人數最多 ${maxViewers} 人，每 15 秒留言最多 ${maxChat} 則。`;
     svg.setAttribute("aria-label", label);
     if (this.el.chartNote) this.el.chartNote.textContent = label;
   }

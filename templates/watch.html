@@ -48,6 +48,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
+    {% from '_icons.html' import icon %}
     {% include '_account_nav.html' %}
     <div class="app-shell">
     {% include '_sidebar.html' %}
@@ -86,7 +87,7 @@
             {# 瀏覽器擋下自動播放時由 watch.js 顯示。 #}
             <button id="play-media" class="stage-play" type="button" hidden>播放影像與聲音</button>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
-            <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
+            <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
           </div>
 
           {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。
@@ -145,16 +146,21 @@
           <div class="stream-actions">
             <ul class="stream-facts" aria-label="直播資訊">
               <li><span class="stream-fact-label">已直播</span> <strong id="stream-uptime">—</strong></li>
-              <li class="viewer-count" title="目前在直播間的觀看分頁數"><span aria-hidden="true">👁</span> <strong id="viewer-count">—</strong> 人觀看</li>
+              <li class="viewer-count" title="目前在直播間的觀看分頁數">{{ icon('eye', 16) }} <strong id="viewer-count">—</strong> 人觀看</li>
             </ul>
             <a class="button gift-jump" href="#gift-panel">🎁 送禮</a>
+            {% if config.COHOST_ENABLED %}
+            {# 連麥（#24、#78）：直播中才顯示；狀態與邀請在下方的連麥卡片。文字與按鈕由 cohost-guest.js 設定。 #}
+            <button id="cohost-request" class="secondary-button cohost-request" type="button" aria-pressed="false" aria-controls="cohost-guest" disabled hidden>申請上台</button>
+            <a id="cohost-login" class="button secondary cohost-login" href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}" hidden>登入後可申請上台</a>
+            {% endif %}
           </div>
         </section>
 
 
         <section class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">
-            <h2 id="chat-heading">即時聊天室</h2>
+            <h2 id="chat-heading">{{ icon('chat') }}即時聊天室</h2>
           </div>
           {% include '_chat_panel.html' %}
           <div class="points-row chat-points{% if not current_user %} is-guest{% endif %}">
@@ -167,12 +173,11 @@
         <div class="watch-details">
           {# 連麥卡片放在下方資訊的最前面：桌面在直播資訊列正下方。 #}
           {% if config.COHOST_ENABLED %}
-          {# 連麥（#24）：登入觀眾申請上台，或接受主播的邀請；按「上台」才開鏡頭與麥克風。文字與按鈕由 cohost-guest.js 設定。 #}
+          {# 連麥（#24）：登入觀眾申請上台，或接受主播的邀請；按「上台」才開鏡頭與麥克風。文字與按鈕由 cohost-guest.js 設定。
+             「申請上台」在資訊列；這張卡片只在申請中、受邀、上台中，或有結果要看時顯示（#78）。 #}
           <section id="cohost-guest" class="cohost-guest card" aria-labelledby="cohost-guest-heading" data-logged-in="{{ '1' if current_user else '0' }}" hidden>
             <div class="cohost-guest-head">
-              <h2 id="cohost-guest-heading" class="cohost-guest-title">連麥</h2>
-              <button id="cohost-request" class="secondary-button cohost-request" type="button" aria-pressed="false" disabled hidden>申請上台</button>
-              <a id="cohost-login" class="button secondary" href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}" hidden>登入後可申請上台</a>
+              <h2 id="cohost-guest-heading" class="cohost-guest-title">{{ icon('cohost') }}連麥</h2>
             </div>
             <p id="cohost-guest-status" class="stats-note" aria-live="polite"></p>
             <p id="cohost-guest-error" class="media-error" role="alert"></p>
@@ -197,9 +202,42 @@
             </div>
           </section>
           {% endif %}
+          <div class="interact-card card">
+            <div class="reaction-row">
+              <h3 class="section-label">{{ icon('smile') }}表情反應</h3>
+              <div class="reaction-bar" role="group" aria-label="表情反應（直播中才能使用）">
+                <button id="reaction-heart" class="reaction-button" type="button" disabled aria-label="送出愛心" title="愛心">❤️</button>
+                <button id="reaction-laugh" class="reaction-button" type="button" disabled aria-label="送出大笑" title="大笑">😂</button>
+                <button id="reaction-clap" class="reaction-button" type="button" disabled aria-label="送出拍手" title="拍手">👏</button>
+                <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
+              </div>
+            </div>
+            <section id="gift-panel" class="gift-panel" aria-labelledby="gift-heading">
+              <div class="gift-panel-heading">
+                <h3 id="gift-heading" class="section-label">{{ icon('gift') }}送禮物</h3>
+              </div>
+              {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
+              <div class="title-field gift-message-field">
+                <div class="title-field-heading">
+                  <label for="gift-message">斗內留言</label>
+                  <span class="muted">選填，按下禮物時一起送出，會被念出來</span>
+                </div>
+                <input id="gift-message" name="gift-message" type="text" autocomplete="off" placeholder="例如：加油！" aria-describedby="gift-message-count">
+                <output id="gift-message-count" class="title-count" for="gift-message">0 / 50 字</output>
+              </div>
+              {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
+              <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
+              <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
+              {% if not current_user %}
+              <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
+              {% endif %}
+              <p id="gift-error" class="media-error" role="alert"></p>
+              <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點，登入後每天（台灣時間）可再領 500 點。</p>
+            </section>
+          </div>
           {# 點歌（#57）：花點數點歌，顯示正在唱與接下來的歌；直播中才顯示。文字與按鈕由 songs.js 以 textContent 設定。 #}
           <section id="song-panel" class="song-panel card" aria-labelledby="song-heading" data-logged-in="{{ '1' if current_user else '0' }}" hidden>
-            <h2 id="song-heading" class="song-heading">點歌<span class="muted">每首 100 點，跳過會退點</span></h2>
+            <h2 id="song-heading" class="song-heading">{{ icon('music') }}點歌<span class="muted">每首 100 點，跳過會退點</span></h2>
             <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-now">—</strong></p>
             <ol id="song-upcoming" class="song-list" aria-label="接下來的歌"></ol>
             <p id="song-upcoming-empty" class="stats-note">還沒有人點歌。</p>
@@ -214,13 +252,21 @@
             <p id="song-status" class="stats-note" aria-live="polite"></p>
             <p id="song-error" class="media-error" role="alert"></p>
           </section>
-          <div class="details-top">
+          {# 投票與本場斗內排行榜並排（#78）；窄螢幕上下排。 #}
+          <div class="details-grid">
             {% include '_poll_panel.html' %}
-            {# 播放狀態：主播的鏡頭／麥克風與重新連線；畫質在播放器控制列，直播標題與主播資訊在影片正下方的資訊列。 #}
+            <section class="gift-board card" aria-labelledby="gift-board-heading">
+              <h3 id="gift-board-heading" class="card-title">{{ icon('trophy') }}本場斗內排行榜<span class="muted">前 5 名</span></h3>
+              <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+              <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+            </section>
+          </div>
+          <div class="details-top">
+            {# 播放狀態（#78 排在投票與排行榜之後）：主播的鏡頭／麥克風與重新連線；畫質在播放器控制列，直播標題與主播資訊在影片正下方的資訊列。 #}
             <section class="streamer-card card" aria-labelledby="playback-heading">
               <div class="streamer-row">
                 <div class="streamer-meta">
-                  <h2 id="playback-heading" class="section-label">播放狀態</h2>
+                  <h2 id="playback-heading" class="section-label">{{ icon('playback') }}播放狀態</h2>
                   <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
                 </div>
                 <div class="media-controls streamer-actions">
@@ -239,63 +285,24 @@
             </section>
             {% include '_channel_profile.html' %}
           </div>
-
-          <div class="details-grid">
-            <div class="interact-card card">
-              <div class="reaction-row">
-                <h3 class="section-label">表情反應</h3>
-                <div class="reaction-bar" role="group" aria-label="表情反應（直播中才能使用）">
-                  <button id="reaction-heart" class="reaction-button" type="button" disabled aria-label="送出愛心" title="愛心">❤️</button>
-                  <button id="reaction-laugh" class="reaction-button" type="button" disabled aria-label="送出大笑" title="大笑">😂</button>
-                  <button id="reaction-clap" class="reaction-button" type="button" disabled aria-label="送出拍手" title="拍手">👏</button>
-                  <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
-                </div>
-              </div>
-              <section id="gift-panel" class="gift-panel" aria-labelledby="gift-heading">
-                <div class="gift-panel-heading">
-                  <h3 id="gift-heading" class="section-label">送禮物</h3>
-                </div>
-                {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
-                <div class="title-field gift-message-field">
-                  <div class="title-field-heading">
-                    <label for="gift-message">斗內留言</label>
-                    <span class="muted">選填，按下禮物時一起送出，會被念出來</span>
-                  </div>
-                  <input id="gift-message" name="gift-message" type="text" autocomplete="off" placeholder="例如：加油！" aria-describedby="gift-message-count">
-                  <output id="gift-message-count" class="title-count" for="gift-message">0 / 50 字</output>
-                </div>
-                {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
-                <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
-                <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
-                {% if not current_user %}
-                <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
-                {% endif %}
-                <p id="gift-error" class="media-error" role="alert"></p>
-                <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點，登入後每天（台灣時間）可再領 500 點。</p>
-              </section>
-            </div>
-
-            <section class="gift-board card" aria-labelledby="gift-board-heading">
-              <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
-              <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
-              <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
-            </section>
-          </div>
-
           {# 實測延遲與下方的估計延遲分開：只有主播按「延遲測試」時才量，結果由 watch.js 以 textContent 顯示。 #}
           <section id="latency-card" class="latency-card card" aria-labelledby="latency-heading">
-            <h3 id="latency-heading" class="card-title">實測延遲：畫面送出到觀眾顯示<span class="muted">主播按「延遲測試」時量測</span></h3>
+            <h3 id="latency-heading" class="card-title">{{ icon('clock') }}實測延遲：畫面送出到觀眾顯示<span class="muted">主播按「延遲測試」時量測</span></h3>
             <p id="latency-status" class="media-status" role="status">主播尚未進行延遲測試。</p>
             <p id="latency-summary" class="latency-summary">—</p>
             {# 聲音延遲（latency-audio.js）：測試開始後顯示。 #}
             <p id="latency-audio-summary" class="latency-summary latency-audio-summary" aria-live="polite" hidden></p>
             <ol id="latency-results" class="latency-results" aria-label="每次量測結果"></ol>
             <p id="latency-error" class="stats-note" hidden></p>
-            <p class="stats-note">從主播的畫面送進編碼器，到這個分頁實際顯示為止：含編碼、網路、緩衝、解碼與顯示，<strong>不含鏡頭感光</strong>到瀏覽器取得畫面的時間，所以仍比碼表同框量到的短。測試約 13 秒，期間畫面左上角會出現黑白方塊；請讓這個分頁保持在前景並正在播放。</p>
+            {# 長說明收進「這是什麼？」（#78）：原生 <details>，鍵盤與螢幕閱讀器都能展開。 #}
+            <details class="latency-help">
+              <summary>這是什麼？</summary>
+              <p class="stats-note">從主播的畫面送進編碼器，到這個分頁實際顯示為止：含編碼、網路、緩衝、解碼與顯示，<strong>不含鏡頭感光</strong>到瀏覽器取得畫面的時間，所以仍比碼表同框量到的短。測試約 13 秒，期間畫面左上角會出現黑白方塊；請讓這個分頁保持在前景並正在播放。</p>
+            </details>
           </section>
-
-          <details id="watch-stats" class="media-stats card" open>
-            <summary>連線數據<span class="muted">每秒更新</span></summary>
+          {# 連線數據預設收合（#78）：收起時照常每秒更新。 #}
+          <details id="watch-stats" class="media-stats card">
+            <summary>{{ icon('gauge') }}連線數據<span class="muted">每秒更新</span></summary>
             <dl class="stats-grid">
               <div><dt>估計延遲（RTT/2＋緩衝）</dt><dd id="stat-latency">—</dd></div>
               <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>

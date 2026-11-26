@@ -4,7 +4,7 @@
  * 所有文字以 textContent 寫入，連結與圖片只接受同站路徑。讀取失敗時保留目前畫面，下一輪再試。
  */
 import { LiveCardUpdater, channelUrl, normalizeLiveInfo } from "./home.js";
-import { formatViewers } from "./live-info.js";
+import { formatViewers, streamTitleOf } from "./live-info.js";
 import { fillCategoryTag, findCategory, normalizeCategory } from "./stream-categories.js";
 
 export const SIDEBAR_PREFERENCE_KEY = "streamtogether.sidebar";
@@ -46,7 +46,7 @@ export function singleRoomItems(value, watchUrl) {
   if (!info.live || !url) return [];
   // 直播分類（#72）：認得的代號才帶 category，沒有時與原本的項目相同。
   const category = normalizeCategory(value.category);
-  return [{ name: info.hostName || "直播間", detail: info.title || "正在直播", viewers: info.viewers,
+  return [{ name: info.hostName || "直播間", detail: streamTitleOf(info.title, info.hostName, "正在直播"), viewers: info.viewers,
     live: true, url, avatar: null, ...(category ? { category } : {}) }];
 }
 
@@ -61,7 +61,7 @@ export function channelItems(value) {
     const live = row.live === true;
     const title = typeof row.title === "string" ? row.title.trim() : "";
     const category = live ? normalizeCategory(row.stream_category) : null;
-    items.push({ name, detail: live ? title || "正在直播" : "未開播", live, url,
+    items.push({ name, detail: live ? streamTitleOf(title, name, "正在直播") : "未開播", live, url,
       viewers: live && Number.isInteger(row.viewers) && row.viewers >= 0 ? row.viewers : null,
       avatar: localPath(row.avatar_url), ...(category ? { category } : {}) });
     if (items.length >= SIDEBAR_MAX_ITEMS) break;
@@ -127,6 +127,83 @@ export class SidebarList {
   }
 }
 
+/**
+ * 觀看頁（#78）：目前這場直播的那一列跟資訊列用同一份即時狀態更新，不等下一輪讀取。
+ * watch.js 收到 stream:state 時呼叫 state()、收到 viewers:count 時呼叫 viewers()；其他列照常每 30 秒讀取。
+ * 還沒收到即時狀態時（例如首頁），完全照伺服器清單顯示。
+ */
+export class CurrentStreamSync {
+  constructor({ single = true, watchUrl = "", path = "" } = {}) {
+    this.single = single;
+    this.watchUrl = watchUrl;
+    this.path = path;
+    this.live = undefined;
+    this.count = undefined;
+    this.sections = [];
+    this.missingFor = null;
+  }
+
+  /** 每個側欄分區登記一次；render(items) 傳入伺服器清單，回傳畫面上實際顯示的項目。 */
+  section({ list, view = "live", refresh = () => {} }) {
+    const entry = {
+      list, view, refresh, items: [],
+      render: (items) => {
+        entry.items = items;
+        const shown = this.patch(items, entry);
+        list.render(shown);
+        return shown;
+      },
+    };
+    this.sections.push(entry);
+    return entry;
+  }
+
+  state(state) {
+    this.live = state && typeof state === "object" ? state : { live: false };
+    this.rerender();
+  }
+
+  viewers(count) {
+    this.count = Number.isInteger(count) && count >= 0 ? count : null;
+    this.rerender();
+  }
+
+  rerender() {
+    for (const entry of this.sections) entry.list.render(this.patch(entry.items, entry));
+  }
+
+  patch(items, entry) {
+    const state = this.live;
+    if (state === undefined) return items;
+    const viewers = (item) => (this.count === undefined ? item?.viewers ?? null : this.count);
+    if (this.single) {
+      if (state.live !== true) return [];
+      return singleRoomItems({
+        live: true, title: state.title, host_name: state.host_name, category: state.category, viewers: viewers(items[0]),
+      }, this.watchUrl);
+    }
+    const index = items.findIndex((item) => item.url === this.path);
+    if (index < 0) {
+      // 伺服器清單還沒有這一場（剛開播）：立刻重新讀取一次，拿到頭像等完整資料。
+      if (state.live === true && entry.view === "live" && this.missingFor !== state.stream_id) {
+        this.missingFor = state.stream_id;
+        entry.refresh();
+      }
+      return items;
+    }
+    if (state.live !== true) {
+      if (entry.view === "live") return items.filter((_, at) => at !== index);
+      const { category: _category, ...rest } = items[index];
+      return items.map((item, at) => (at === index ? { ...rest, live: false, detail: "未開播", viewers: null } : item));
+    }
+    const { category: _category, ...rest } = items[index];
+    const category = normalizeCategory(state.category);
+    const current = { ...rest, live: true, detail: streamTitleOf(state.title, rest.name, "正在直播"), viewers: viewers(rest),
+      ...(category ? { category } : {}) };
+    return items.map((item, at) => (at === index ? current : item));
+  }
+}
+
 export class SidebarCollapse {
   constructor({ root, button }, { collapsed = loadSidebarCollapsed(), key = SIDEBAR_PREFERENCE_KEY } = {}) {
     this.root = root;
@@ -164,6 +241,7 @@ export function initSidebar(doc = globalThis.document) {
   if (!root) return null;
   const collapse = new SidebarCollapse({ root, button: doc.getElementById("sidebar-toggle") });
   const single = root.dataset.source !== "channels";
+  const sync = new CurrentStreamSync({ single, watchUrl: root.dataset.watchUrl, path: doc.location?.pathname || "" });
   const updaters = [];
   for (const section of root.querySelectorAll(".sidebar-section")) {
     const list = new SidebarList({
@@ -172,14 +250,18 @@ export function initSidebar(doc = globalThis.document) {
     const view = section.dataset.view;
     const path = single ? channelUrl("/api/live", doc.body?.dataset?.channel || "")
       : `/api/channels?view=${view === "following" ? "following" : "live"}`;
+    const entry = sync.section({ list, view: view === "following" ? "following" : "live" });
     const updater = new LiveCardUpdater({
-      render: (value) => list.render(single ? singleRoomItems(value, root.dataset.watchUrl) : channelItems(value)),
+      render: (value) => entry.render(single ? singleRoomItems(value, root.dataset.watchUrl) : channelItems(value)),
     }, { fetchLive: () => fetchJson(path), isVisible: () => doc.visibilityState !== "hidden", interval: SIDEBAR_REFRESH_MS });
+    entry.refresh = () => { void updater.refresh(); };
     updaters.push(updater);
     void updater.refresh();
   }
   doc.addEventListener("visibilitychange", () => { for (const updater of updaters) updater.visibilityChanged(); });
-  return { collapse, updaters };
+  // 觀看頁的 watch.js 經這個掛勾送來即時狀態（其他頁不會呼叫）。
+  globalThis.StreamTogetherSidebar = sync;
+  return { collapse, updaters, sync };
 }
 
 initSidebar();

@@ -202,3 +202,85 @@ button.secondary-button:hover:not(:disabled),
     transform: none;
   }
 }
+
+/* ===== UI 第二輪（#78）：區塊標題的線條圖示（_icons.html），和分類圖示同一種畫法；emoji 只留在禮物和表情反應。 ===== */
+.section-icon {
+  flex: 0 0 auto;
+  vertical-align: -0.2em;
+}
+
+.card-title > .section-icon,
+.section-label > .section-icon,
+.song-heading > .section-icon,
+.home-section-title > .section-icon,
+.cohost-guest-title > .section-icon,
+.media-stats summary > .section-icon,
+.tip-list .section-icon,
+.feature-icon .section-icon,
+#chat-heading > .section-icon,
+#preview-heading > .section-icon {
+  color: var(--accent-text);
+}
+
+/* 有圖示的卡片標題：圖示緊貼文字，右邊的小字推到最右。 */
+.card-title:has(> .section-icon) {
+  justify-content: flex-start;
+  column-gap: var(--space-2);
+}
+
+.card-title:has(> .section-icon) > .muted {
+  margin-left: auto;
+}
+
+.section-label:has(> .section-icon),
+.home-section-title:has(> .section-icon),
+.cohost-guest-title:has(> .section-icon),
+#chat-heading:has(> .section-icon),
+#preview-heading:has(> .section-icon) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.live-page .song-heading:has(> .section-icon) {
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.live-page .song-heading:has(> .section-icon) > .muted {
+  margin-left: auto;
+}
+
+/* ===== 觀看頁（#78）：資訊列的「申請上台」、投票與排行榜並排、實測延遲的「這是什麼？」 ===== */
+.stream-actions .cohost-request,
+.stream-actions .cohost-login {
+  min-height: 2.75rem;
+}
+
+.stream-actions .cohost-request[hidden],
+.stream-actions .cohost-login[hidden] {
+  display: none;
+}
+
+.watch-details .details-grid .poll-panel {
+  margin: 0;
+}
+
+.latency-help summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.latency-help .stats-note {
+  margin: 0;
+}
+
+.live-page .tts-unlock .section-icon {
+  width: 1.1em;
+  height: 1.1em;
+}

@@ -71,7 +71,9 @@ export function renderChannelCard(document, item, origin) {
     `${item.display_name || "頻道"} 的直播預覽`, "channel-card-thumbnail", 640, 360);
   preview.appendChild(make("span", item.live ? "badge badge-live is-live" : "badge", item.live ? "LIVE" : "離線"));
   const body = make("div", "channel-card-body");
-  body.appendChild(make("h2", "channel-card-title", item.title || item.display_name || "頻道"));
+  // 直播中沒有標題時（#78）：「{頻道名稱} 的直播」，與首頁、觀看頁、左側欄相同。
+  const liveName = item.live === true && typeof item.display_name === "string" ? item.display_name.trim() : "";
+  body.appendChild(make("h2", "channel-card-title", item.title || (liveName ? `${liveName} 的直播` : item.display_name || "頻道")));
   const owner = make("div", "channel-card-owner");
   const avatar = make("span", "channel-avatar channel-card-avatar channel-image-frame");
   const avatarImageUrl = avatarUrl(item, origin);
