@@ -148,6 +148,15 @@ def clean_text(value, max_length, *, label="訊息", allow_empty=False):
     return text
 
 
+def is_muted(user_id):
+    """本場禁言名單（interactions.py 的 InteractionState.muted，只在記憶體）；沒有互動模組時視為沒有禁言。"""
+    interactions = room_extensions().get("interactions")
+    if interactions is None:
+        return False
+    with interactions.mute_lock:
+        return user_id in interactions.muted
+
+
 def validate_message(data):
     """只接受訊息內容；帳號名稱由伺服器查詢，忽略偽造的 nickname。"""
     if not isinstance(data, dict):
@@ -241,6 +250,9 @@ def register_chat_handlers(socketio):
             if user is None:
                 return {"ok": False, "code": "AUTH_REQUIRED", "error": "請重新登入後聊天。"}
             content = validate_message(data)
+            # 本場被主播禁言（#31，interactions.py）：不存檔、不廣播、不產生彈幕，也不占限流名額。
+            if is_muted(user["id"]):
+                return {"ok": False, "code": "MUTED", "error": "主播已在本場禁止你發言；下一場直播會自動解除。"}
             # 格式錯誤的訊息不占名額；超過上限直接回錯誤，不寫資料庫也不廣播或產生彈幕。
             user_id = user["id"]
             stamp = limiter.acquire(user_id)

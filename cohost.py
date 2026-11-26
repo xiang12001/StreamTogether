@@ -19,7 +19,7 @@ from uuid import uuid4
 from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
-from chat import CHAT_NAMESPACE, CHAT_ROOM, author_key
+from chat import CHAT_NAMESPACE, CHAT_ROOM, author_key, is_muted
 from database import StorageError
 from interactions import SlidingWindowLimiter
 from rooms import extension, room_extensions
@@ -273,6 +273,9 @@ def register_cohost_handlers(socketio):
                 return _failure("JOIN_REQUIRED")
             if user["id"] == live_room.broadcaster_user_id:
                 return _failure("SELF_GUEST", "主播帳號不能申請上台。")
+            # 本場被禁言的帳號（#31）不能申請上台。
+            if is_muted(user["id"]):
+                return _failure("MUTED", "主播已在本場禁止你發言，不能申請上台。")
             expire(cohost, live_room)
             if cohost.session is not None and cohost.session["guest_user_id"] == user["id"]:
                 return _failure("COHOST_BUSY", "你已經被邀請或正在連麥。")

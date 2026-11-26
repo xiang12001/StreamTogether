@@ -29,7 +29,7 @@ import time
 from flask import current_app, request
 
 from auth import get_current_user, session_token_hash
-from chat import (CHAT_NAMESPACE, CHAT_ROOM, clean_text, clear_pinned_message, public_message,
+from chat import (CHAT_NAMESPACE, CHAT_ROOM, author_key, clean_text, clear_pinned_message, public_message,
                   set_pinned_message)
 from database import StorageError
 from interaction_store import InteractionError
@@ -45,6 +45,8 @@ MODERATION_LIMIT = 5
 MODERATION_WINDOW_SECONDS = 10.0
 # 置頂與取消置頂共用一個額度，與刪留言分開計算（同一個限流器的另一種 kind），上限與視窗相同。
 PIN_KIND = "pin"
+# 禁言（#31）與刪留言共用限流器，分開計數。
+MUTE_KIND = "mute"
 # 短時間內的多次投票變更合併成一次廣播；設定 POLL_CHANGE_DELAY 可調整，None 代表只由 flush() 送出（測試用）。
 POLL_CHANGE_DELAY = 0.3
 # 換場時未能結束舊投票，每隔幾秒在背景重試，直到成功（或下一次換場成功）；
@@ -192,6 +194,10 @@ class InteractionState:
         self.retry_lock = Lock()
         self.sync_limiter = SlidingWindowLimiter(SYNC_LIMIT, SYNC_WINDOW_SECONDS)
         self.moderation_limiter = SlidingWindowLimiter(MODERATION_LIMIT, MODERATION_WINDOW_SECONDS)
+        # 本場禁言名單（#31）：帳號 id → {author（聊天室徽章代號）, name}。只在記憶體、只屬於目前這一場，
+        # 換場（停播、開新的一場）時清空；mute_lock 是最內層的鎖，聊天存檔時也會讀取。
+        self.muted = {}
+        self.mute_lock = Lock()
         self.notifier = PollChangeNotifier(socketio, app, app.config.get("POLL_CHANGE_DELAY", POLL_CHANGE_DELAY))
 
 
@@ -261,7 +267,9 @@ def register_interaction_handlers(socketio):
         if not allowed or stream_id != live.stream_id:
             after_message_id = None
         # after_message_id：id 大於它的才是本場留言；None 代表這場無法刪除（不是主播或起點未知）。
-        return {"ok": True, "can_moderate": allowed, "after_message_id": after_message_id}
+        # muted：本場禁言名單（只給主播；只有徽章代號與名稱，沒有帳號 id）。
+        return {"ok": True, "can_moderate": allowed, "after_message_id": after_message_id,
+                "muted": muted_view(state()) if allowed and stream_id == live.stream_id else []}
 
     def poll_sync(data):
         live = live_snapshot()
@@ -380,6 +388,61 @@ def register_interaction_handlers(socketio):
             changed = clear_pinned_message(message_id)
         return {"ok": True, "changed": changed}
 
+    # ===== 禁言（#31）=====
+    def muted_view(current):
+        with current.mute_lock:
+            return [{"author": item["author"], "name": item["name"]}
+                    for item in sorted(current.muted.values(), key=lambda item: item["name"])]
+
+    def mute_limited(token_hash):
+        # 通過主播檢查與格式檢查才計數；與刪留言共用限流器，分開計數。
+        if not state().moderation_limiter.allow(token_hash, MUTE_KIND):
+            raise InteractionError("RATE_LIMITED", "禁言操作太快，請稍候再試。")
+
+    def mute_author(data):
+        """以本場的一則留言指定對象：伺服器查出帳號，前端與廣播都不會看到帳號 id。"""
+        live = live_snapshot()
+        user = require_host(live)
+        message_id = positive_id(data, "message_id")
+        mute_limited(session_token_hash())
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live)
+            after_message_id = current.stream[1]
+            if after_message_id is None:
+                raise InteractionError("MODERATION_UNAVAILABLE", "暫時無法確認本場留言範圍，本場無法禁言。")
+            if message_id <= after_message_id:
+                raise InteractionError("NOT_CURRENT_STREAM", "只能用本場直播的留言禁言。")
+            try:
+                message = store().pinnable_message(message_id)
+            except InteractionError as error:
+                if error.code == "MESSAGE_DELETED":
+                    raise InteractionError("MESSAGE_DELETED", "這則留言已被移除；請先禁言再刪除留言。") from None
+                raise
+            target = message.get("user_id")
+            if target is None:
+                raise InteractionError("NOT_MUTABLE", "這則留言沒有帳號，不能禁言。")
+            if target == user["id"]:
+                raise InteractionError("SELF_MUTE", "不能禁言自己。")
+            with current.mute_lock:
+                current.muted[target] = {"author": author_key(target), "name": message["nickname"]}
+        return {"ok": True, "muted": muted_view(current)}
+
+    def unmute_author(data):
+        live = live_snapshot()
+        require_host(live)
+        author = data.get("author") if isinstance(data, dict) else None
+        if not isinstance(author, str) or not 0 < len(author) <= 64:
+            raise ValueError("禁言對象格式不正確。")
+        mute_limited(session_token_hash())
+        current = state()
+        with current.write_lock:
+            require_same_stream(current, live)
+            with current.mute_lock:
+                for user_id in [user_id for user_id, item in current.muted.items() if item["author"] == author]:
+                    del current.muted[user_id]
+        return {"ok": True, "muted": muted_view(current)}
+
     def close_stale_locked(current, active_stream_id):
         """呼叫端須持有 write_lock：結束不屬於 active_stream_id 的進行中投票，回傳結束的題數。
 
@@ -452,8 +515,10 @@ def register_interaction_handlers(socketio):
                     current_app.logger.error("未能取得本場留言起點；本場暫停刪留言，請確認資料庫。")
             current.stream = (new_stream, after_message_id)
             current.moderation_limiter.clear()
-            # 置頂只屬於一場：停播（或開新的一場）時清除，聊天室收到 chat:pinned 後移除頂端的訊息。
+            # 置頂與禁言都只屬於一場：停播（或開新的一場）時清除，聊天室收到 chat:pinned 後移除頂端的訊息。
             clear_pinned_message()
+            with current.mute_lock:
+                current.muted.clear()
             pending = current.stale_polls_pending
         if closed:
             current.notifier.mark()
@@ -475,6 +540,7 @@ def register_interaction_handlers(socketio):
         "poll:sync": rate_limited("poll:sync", poll_sync),
         "moderation:delete": delete_message,
         "moderation:pin": pin_message, "moderation:unpin": unpin_message,
+        "moderation:mute": mute_author, "moderation:unmute": unmute_author,
         "poll:create": create, "poll:vote": vote, "poll:close": close,
     }.items():
         socketio.on_event(event, guarded(handler), namespace=WEBRTC_NAMESPACE)

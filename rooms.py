@@ -236,7 +236,8 @@ class RoomSocketIO:
     # 真正的限制在 cohost.py（每條上行、每個方向）。
     # 連麥的申請、邀請、接受等會建立狀態的事件也列入帳號寫入額度；上行訊號（ICE 等）不列入。
     WRITES = frozenset({"chat:send", "gift:send", "points:claim", "poll:create", "poll:vote", "poll:close",
-                        "moderation:delete", "moderation:pin", "moderation:unpin", "broadcast:start",
+                        "moderation:delete", "moderation:pin", "moderation:unpin", "moderation:mute",
+                        "moderation:unmute", "broadcast:start",
                         "broadcast:stop", "broadcast:media", "broadcast:title", "broadcast:thumbnail",
                         "latency:start", "latency:mark", "latency:stop", "quality:report",
                         "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline"})
