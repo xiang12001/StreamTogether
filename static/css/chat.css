@@ -477,6 +477,14 @@
 .delete-message + .unpin-message {
     margin-left: var(--space-2);
 }
+/* 禁言（#31）：放在置頂後面。 */
+.mute-author,
+.unmute-author {
+    margin-top: var(--space-2);
+    margin-left: var(--space-2);
+    min-height: 2rem;
+    font-size: var(--fs-xs);
+}
 .poll-panel {
     margin-bottom: var(--space-4);
     overflow-wrap: anywhere;

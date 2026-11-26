@@ -76,6 +76,11 @@ export function createInteractions(doc, socket, {
     });
   }
 
+  function mutedList(list) {
+    const authors = Array.isArray(list) ? list.map((item) => item?.author).filter((author) => typeof author === "string") : [];
+    notify("host:muted", { authors });
+  }
+
   function normalize(poll) {
     return poll ? { ...poll, voted_option: poll.voted_option ?? null } : null;
   }
@@ -210,6 +215,8 @@ export function createInteractions(doc, socket, {
     try {
       const result = await call("moderation:sync");
       if (version !== moderationSyncVersion || sid !== socket.id || !socket.connected) return;
+      // 先更新禁言名單，再通知權限（聊天室最後依權限重畫一次）。
+      mutedList(result.muted);
       permissions(result.can_moderate === true, result.after_message_id);
     } catch (failure) {
       if (version !== moderationSyncVersion || sid !== socket.id || !socket.connected) return;
@@ -233,8 +240,10 @@ export function createInteractions(doc, socket, {
     render();
     let succeeded = false;
     try {
-      await call(event, payload);
+      const result = await call(event, payload);
       succeeded = true;
+      // 禁言名單（#31）：ACK 帶回目前名單，聊天室依此切換「禁言／解除禁言」。
+      if (event === "moderation:mute" || event === "moderation:unmute") mutedList(result.muted);
       if (event === "poll:create") createForm.reset();
       if (event === "poll:vote" && snapshot?.id === payload.poll_id) {
         // 自己的選擇直接由 ACK 標記，票數等合併廣播更新，不必回頭查詢。
@@ -271,6 +280,13 @@ export function createInteractions(doc, socket, {
   });
   doc.addEventListener("host:unpin-message", (event) => {
     void perform("moderation:unpin", { message_id: event.detail.id });
+  });
+  // 禁言／解除禁言（#31）：只在本場有效，伺服器以留言 id 查出帳號。
+  doc.addEventListener("host:mute-message", (event) => {
+    void perform("moderation:mute", { message_id: event.detail.id });
+  });
+  doc.addEventListener("host:unmute-author", (event) => {
+    void perform("moderation:unmute", { author: event.detail.author });
   });
   element("interaction-refresh").addEventListener("click", () => { error.textContent = ""; void sync(); });
   socket.on("connect", () => { void sync(); });

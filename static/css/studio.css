@@ -841,3 +841,54 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* ===== 禁言（#31）：與刪除、置頂同一組管理按鈕，排在最右邊；有禁言按鈕時，刪除與置頂往左移。 ===== */
+.host-chat .mute-author,
+.host-chat .unmute-author {
+  min-height: 2.75rem;
+  margin-top: 4px;
+}
+
+@media (hover: hover) {
+  .host-chat #messages .mute-author,
+  .host-chat #messages .unmute-author {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    z-index: 1;
+    margin: 0;
+    box-shadow: var(--shadow-card);
+    opacity: 0;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .host-chat #messages .chat-message:has(.mute-author) :is(.pin-message, .unpin-message) {
+    right: 4.25rem;
+  }
+
+  .host-chat #messages .chat-message:has(.mute-author) .delete-message:has(+ .pin-message) {
+    right: 8.5rem;
+  }
+
+  .host-chat #messages .chat-message:has(.mute-author) .delete-message:has(+ .unpin-message) {
+    right: 10rem;
+  }
+
+  .host-chat #messages .chat-message:has(.unmute-author) :is(.pin-message, .unpin-message) {
+    right: 5.75rem;
+  }
+
+  .host-chat #messages .chat-message:has(.unmute-author) .delete-message:has(+ .pin-message) {
+    right: 10rem;
+  }
+
+  .host-chat #messages .chat-message:has(.unmute-author) .delete-message:has(+ .unpin-message) {
+    right: 11.5rem;
+  }
+
+  .host-chat #messages .chat-message:hover :is(.mute-author, .unmute-author),
+  .host-chat #messages .chat-message:focus-within :is(.mute-author, .unmute-author) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

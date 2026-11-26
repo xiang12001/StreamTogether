@@ -28,6 +28,8 @@
   let moderationGranted = false;
   // 本場留言起點：只有 id 大於它的留言（本場直播期間的留言）才顯示刪除按鈕；伺服器也會檢查。
   let moderationAfterId = null;
+  // 本場被禁言的帳號代號（#31，interactions.js 以 host:muted 通知；只有主播管理頁收到）。
+  let mutedAuthors = new Set();
   // 禮物行（含斗內留言）只即時顯示、不存入聊天紀錄；anchor 是收到當下最新的訊息 id，重繪時位置不變。
   const giftLines = new Map();
   const MAX_GIFT_LINES = 50;
@@ -259,6 +261,20 @@
     return button;
   }
 
+  function muteButton(id, author, muted) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = muted ? "secondary-button unmute-author" : "secondary-button mute-author";
+    button.textContent = muted ? "解除禁言" : "禁言";
+    button.title = muted ? "讓這位觀眾在本場可以再發言" : "本場禁止這位觀眾發言（停播或下一場自動解除）";
+    onAction(button, () => {
+      document.dispatchEvent(muted
+        ? new CustomEvent("host:unmute-author", { detail: { author } })
+        : new CustomEvent("host:mute-message", { detail: { id } }));
+    });
+    return button;
+  }
+
   function renderPinned() {
     if (!pinnedBox) return;
     // 已被移除的留言不再顯示原文（伺服器也會一併取消置頂）。
@@ -317,6 +333,12 @@
           item.append(button);
         }
         if (canPin(row.message)) item.append(pinButton(row.message.id, pinned?.id === row.message.id));
+        // 禁言（#31）：本場有帳號的觀眾留言旁邊；已禁言的帳號改成「解除禁言」。放在最後，不改變既有按鈕的位置。
+        const author = validAuthor(row.message.author);
+        if (canPin(row.message) && author !== null && author !== hostAuthor
+            && row.message.nickname !== moderationPanel?.dataset.username) {
+          item.append(muteButton(row.message.id, author, mutedAuthors.has(author)));
+        }
         fragment.append(item);
       } else {
         const { gift } = row;
@@ -403,6 +425,11 @@
     if (!Number.isInteger(message?.id)) return;
     deletedMessages.add(message.id);
     if (messages.has(message.id)) addMessage({ ...messages.get(message.id), deleted: true });
+    renderMessages();
+  });
+  onDom(document, "host:muted", (event) => {
+    const authors = Array.isArray(event.detail?.authors) ? event.detail.authors : [];
+    mutedAuthors = new Set(authors.map(validAuthor).filter((author) => author !== null));
     renderMessages();
   });
   onDom(document, "host:permissions", (event) => {
@@ -581,6 +608,7 @@
     pinned = null;
     pinnedKey = "";
     moderationGranted = false;
+    mutedAuthors = new Set();
     moderationAfterId = null;
     historyReady = false;
     sending = false;
