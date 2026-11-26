@@ -765,3 +765,14 @@ body:has(.watch-page.theater-mode) .app-shell {
 .song-count.over-limit {
   color: var(--danger);
 }
+/* 低延遲播放的勾選：整列可點、至少 44px，與主播後台的勾選相同大小。 */
+.watch-page .low-latency-field {
+  min-height: 2.75rem;
+  margin-top: var(--space-2);
+  cursor: pointer;
+}
+
+.watch-page .low-latency-field input {
+  width: 1.25rem;
+  height: 1.25rem;
+}

@@ -25,6 +25,8 @@
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
     {# 熱度列車（hype.js，#59）須在 watch.js 之前：它建立 globalThis.StreamTogetherHype。 #}
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
+    {# 低延遲播放（low-latency.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLowLatency。 #}
+    <script type="module" src="{{ url_for('static', filename='js/low-latency.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {# 連線類型（直連／穿透 NAT／經 TURN 中繼）：沿用 watch.js 的 getStats 報告。 #}
@@ -223,6 +225,12 @@
               </div>
               <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
               <p id="watch-error" class="media-error" role="alert"></p>
+              {# 低延遲播放：預設開啟，記在這個瀏覽器；由 low-latency.js 處理，直播中切換會自動重新連線一次。 #}
+              <label class="monitor-field low-latency-field" for="low-latency">
+                <input id="low-latency" type="checkbox" checked aria-describedby="low-latency-note">
+                <span>低延遲播放（畫面與聲音不強制對齊）</span>
+              </label>
+              <p id="low-latency-note" class="stats-note"></p>
               <p class="stats-note playback-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按畫面中央的「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
             </section>
             {% include '_channel_profile.html' %}
