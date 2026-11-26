@@ -152,7 +152,7 @@ const thumbnailEmpty = document.getElementById("thumbnail-empty");
 let thumbnailShown = null;
 let thumbnailUrl = null;
 
-// 濾鏡按鈕依 FILTERS 產生；文字以 textContent 設定。
+// 濾鏡按鈕依 FILTERS 產生；文字以 textContent 設定。進階濾鏡的按鈕由 filters-plus.js 產生（掛勾見 selectFilter 下方）。
 const filterButtons = FILTERS.map((item) => {
   const button = document.createElement("button");
   button.type = "button";
@@ -234,6 +234,8 @@ function renderEffects() {
     ? "分享螢幕時濾鏡暫停；切回鏡頭後可再選擇。"
     : `分享螢幕時濾鏡暫停；切回鏡頭後恢復「${restoring?.label}」。`;
   filterNote.hidden = !sharing;
+  // 進階濾鏡（filters-plus.js）：啟用條件與選取狀態和上面的按鈕相同；沒載入時不動作。
+  globalThis.StreamTogetherFilters?.sync();
   filterCanvas.hidden = !canvasActive();
   screenVideo.hidden = !sharing;
   const supported = screenSupported();
@@ -648,6 +650,13 @@ async function selectFilter(code) {
   updateControls();
   await syncVideo();
 }
+
+// 進階濾鏡（filters-plus.js，柔焦、暗角、像素化、漫畫）：與基本濾鏡共用同一條 canvas 與切換流程。
+globalThis.StreamTogetherFilters?.attach({
+  select: (code) => { void selectFilter(code); },
+  current: () => filterCode,
+  usable: () => canUseEffects() && !screen && !screenPending,
+});
 
 // ===== 延遲測試 =====
 // 校正時鐘 → latency:start → 送出的畫面改經 canvas，左上角畫編號標記（latency-test.js）→

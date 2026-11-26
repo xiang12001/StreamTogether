@@ -988,3 +988,11 @@
 .song-count.over-limit {
   color: var(--danger);
 }
+/* ===== 進階濾鏡（濾鏡加強）===== */
+.studio-page .filter-extra-label {
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.studio-page .filter-bar-extra {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
