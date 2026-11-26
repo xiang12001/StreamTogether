@@ -68,8 +68,7 @@
   grid-area: side;
 }
 
-/* 左欄與右欄固定在視窗內，各自捲動。 */
-.studio-tools,
+/* 右欄（聊天室）固定在視窗內；左欄不在內部捲動，跟著頁面一起捲（#78）。 */
 .studio-side {
   position: sticky;
   top: calc(var(--topbar-h) + var(--space-3));
@@ -78,11 +77,8 @@
 .studio-tools {
   display: grid;
   gap: var(--space-2);
-  max-height: calc(100vh - var(--topbar-h) - 4.5rem - var(--space-3) * 2);
-  max-height: calc(100dvh - var(--topbar-h) - 4.5rem - var(--space-3) * 2);
-  padding-right: 2px;
-  overflow-y: auto;
-  scrollbar-color: var(--border-strong) transparent;
+  align-content: start;
+  min-width: 0;
 }
 
 .studio-tools-title {
@@ -139,8 +135,16 @@
 }
 
 .studio-group > summary h3 {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
   font-size: var(--fs-sm);
+}
+
+.studio-group > summary h3 .section-icon {
+  color: var(--accent-text);
 }
 
 .studio-group-body {
@@ -168,12 +172,24 @@
 }
 
 .studio-state {
+  flex: 0 0 auto;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
   background: var(--surface-3);
   font-size: var(--fs-xs);
   font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 狀態小標（#78）：使用中是紫色；沒在用時不顯示（演出模式一直顯示「開／關」）。 */
+.studio-state.is-on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.studio-chip[hidden] {
+  display: none;
 }
 
 .studio-hint {
@@ -435,12 +451,89 @@
   margin-top: var(--space-2);
 }
 
+/* 預覽下方：本場摘要（停播後）＋四個分頁（#78）。分頁只切換 hidden，卡片排法和原本相同。 */
 .studio-cards {
   display: grid;
   grid-area: cards;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.studio-tab-panel {
+  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
   gap: var(--space-4);
   align-items: start;
+  min-width: 0;
+}
+
+.studio-tab-panel[hidden] {
+  display: none;
+}
+
+.studio-tabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.studio-tabs .studio-tab {
+  position: relative;
+  flex: 1 0 auto;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.studio-tabs .studio-tab:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.studio-tabs .studio-tab[aria-selected="true"],
+.studio-tabs .studio-tab[aria-selected="true"]:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.studio-tabs .studio-tab[aria-selected="true"] .section-icon {
+  color: var(--accent-text);
+}
+
+/* 提示點：有新的點歌或連麥申請，而且該分頁沒在顯示。 */
+.tab-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.tab-dot[hidden] {
+  display: none;
+}
+
+/* 手機：四個分頁排成兩列，不用左右滑。 */
+@media (max-width: 38rem) {
+  .studio-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* ===== 聊天室管理：撐滿右欄高度 ===== */
@@ -529,12 +622,6 @@
       "main side"
       "tools side"
       "cards side";
-  }
-
-  .studio-tools {
-    position: static;
-    max-height: none;
-    overflow: visible;
   }
 }
 
@@ -727,9 +814,16 @@
 .dashboard-chart {
   width: 100%;
   height: auto;
-  max-height: 180px;
+  /* 高度縮小約三分之一（#78，原本 180px）。 */
+  max-height: 120px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
+}
+
+/* 資料不到 1 分鐘：圖表中央寫「資料累積中」。 */
+.dashboard-chart .chart-label-center {
+  font-size: 14px;
+  text-anchor: middle;
 }
 
 .dashboard-chart .chart-axis {

@@ -4,7 +4,7 @@
  * 所有文字都以 textContent 寫入。沒開播時顯示「目前沒有直播」，整張卡片仍是進入觀眾頁的連結。
  * 縮圖：主播在後台設定（自動每 30 秒、固定畫面或上傳圖片），版本改變時才換圖；沒有縮圖或讀不到時顯示圓點。
  */
-import { UptimeClock, formatViewers, hostNameOf } from "./live-info.js";
+import { UptimeClock, formatViewers, hostNameOf, streamTitleOf } from "./live-info.js";
 import { fillCategoryTag } from "./stream-categories.js";
 
 // 頁面在前景時每 15 秒更新一次；切到背景時暫停，回到前景立即更新。
@@ -75,7 +75,7 @@ export class LiveCard {
     badge.classList.toggle("is-live", info.live);
     dot.textContent = info.live ? "●" : "◌";
     this.showThumbnail(thumbnailUrl(value, this.channel));
-    heading.textContent = info.live ? info.title || "主播正在直播" : "目前沒有直播";
+    heading.textContent = info.live ? streamTitleOf(info.title, info.hostName, "主播正在直播") : "目前沒有直播";
     heading.classList.toggle("live-card-title", info.live && !!info.title);
     meta.hidden = !info.live;
     if (info.live) card.setAttribute("aria-describedby", "live-card-meta");

@@ -5,7 +5,7 @@
     <span class="badge{% if item.live %} badge-live is-live{% endif %}">{% if item.live %}LIVE{% else %}離線{% endif %}</span>
   </div>
   <div class="channel-card-body">
-    <h2 class="channel-card-title">{{ item.title or item.display_name }}</h2>
+    <h2 class="channel-card-title">{{ item.title or (item.display_name ~ ' 的直播' if item.live else item.display_name) }}</h2>
     <div class="channel-card-owner">
       <span class="channel-avatar channel-card-avatar channel-image-frame">
         <span class="channel-image-fallback" role="img" aria-label="{{ item.display_name }} 的預設頭像" aria-hidden="{{ 'true' if item.avatar_url else 'false' }}">ST</span>

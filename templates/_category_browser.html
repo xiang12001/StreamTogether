@@ -4,7 +4,8 @@
 <section id="category-browser" class="category-browser" aria-labelledby="category-heading"
          data-source="{{ 'channels' if config.get('CHANNEL_PAGES_ENABLED') else 'single' }}"
          data-watch-url="{{ url_for('watch', channel=socket_channel or none) }}">
-  <h2 id="category-heading" class="home-section-title">瀏覽分類</h2>
+  {% from '_icons.html' import icon %}
+  <h2 id="category-heading" class="home-section-title">{{ icon('grid') }}瀏覽分類</h2>
   <ul id="category-grid" class="category-grid">
     {% for card in category_cards %}
     <li><button type="button" class="category-card{% if card.count %} is-live{% endif %}" data-category="{{ card.code }}" aria-expanded="false" aria-controls="category-panel">

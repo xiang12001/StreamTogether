@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
+    {% from '_icons.html' import icon %}
     {% include '_account_nav.html' %}
     <div class="app-shell">
     {% include '_sidebar.html' %}
@@ -27,13 +28,13 @@
           <p class="home-lead">低延遲 WebRTC 直播，邊看邊聊，送出表情與禮物替主播加油。</p>
         </div>
         <div class="home-actions">
-          <a class="button large" href="{{ url_for('watch', channel=socket_channel or none) }}">▶ 進入直播間</a>
+          <a class="button large" href="{{ url_for('watch', channel=socket_channel or none) }}">{{ icon('play') }}進入直播間</a>
           <a class="button large secondary" href="{{ url_for('broadcast', channel=socket_channel or none) }}">開始直播</a>
         </div>
       </section>
 
       <section class="home-featured" aria-label="精選直播">
-        <h2 class="home-section-title">精選直播</h2>
+        <h2 class="home-section-title">{{ icon('video') }}精選直播</h2>
         {# 直播卡片：先以載入當下的狀態顯示；home.js 每 15 秒向 /api/live 更新，已直播時間每秒往上加。
            標題與主播名稱由使用者輸入，Jinja 自動跳脫、home.js 以 textContent 寫入，都只當作文字顯示。 #}
         <a id="live-card" class="live-card card{% if live.live %} is-live{% endif %}" href="{{ url_for('watch', channel=socket_channel or none) }}" aria-labelledby="live-card-heading"{% if live.live %} aria-describedby="live-card-meta"{% endif %}>
@@ -52,7 +53,7 @@
             {% if live.live and live.title %}
             <h2 id="live-card-heading" class="live-card-title">{{ live.title }}</h2>
             {% elif live.live %}
-            <h2 id="live-card-heading">主播正在直播</h2>
+            <h2 id="live-card-heading">{{ live.host_name ~ ' 的直播' if live.host_name else '主播正在直播' }}</h2>
             {% else %}
             <h2 id="live-card-heading">目前沒有直播</h2>
             {% endif %}
@@ -63,7 +64,7 @@
             </dl>
             <p id="live-card-summary">{% if live.live %}點這裡進入直播間，和其他觀眾一起看、一起聊。{% else %}可以先進入直播間等待，主播開播後會自動連線。{% endif %}</p>
             {# 整張卡片就是連結，這裡只是外觀；文字依卡片的 is-live 切換。 #}
-            <span class="button live-card-cta" aria-hidden="true"><span class="cta-live">▶ 觀看直播</span><span class="cta-idle">進入直播間等待</span></span>
+            <span class="button live-card-cta" aria-hidden="true"><span class="cta-live">{{ icon('play') }}觀看直播</span><span class="cta-idle">進入直播間等待</span></span>
           </div>
         </a>
       </section>
@@ -71,20 +72,20 @@
       {% include '_category_browser.html' %}
 
       <section class="home-features" aria-label="平台功能">
-        <h2 class="home-section-title">平台功能</h2>
+        <h2 class="home-section-title">{{ icon('sparkle') }}平台功能</h2>
         <ul class="feature-grid">
           <li class="card">
-            <span class="feature-icon" aria-hidden="true">🎥</span>
+            <span class="feature-icon" aria-hidden="true">{{ icon('bolt', 22) }}</span>
             <h3>低延遲影音</h3>
             <p>主播與觀眾以 WebRTC 直接連線，顯示延遲、解析度與位元率等連線數據。</p>
           </li>
           <li class="card">
-            <span class="feature-icon" aria-hidden="true">💬</span>
+            <span class="feature-icon" aria-hidden="true">{{ icon('chat', 22) }}</span>
             <h3>即時聊天室</h3>
             <p>訪客也能閱讀最近 50 則與即時訊息，登入後以帳號名稱發言，訊息同時化為彈幕飄過畫面。</p>
           </li>
           <li class="card">
-            <span class="feature-icon" aria-hidden="true">🎁</span>
+            <span class="feature-icon" aria-hidden="true">{{ icon('smile', 22) }}</span>
             <h3>表情與禮物</h3>
             <p>送出表情反應，或用 Demo 點數送禮，登上本場斗內排行榜。</p>
           </li>

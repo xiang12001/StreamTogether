@@ -47,6 +47,8 @@
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {# 歌詞字幕（lyrics.js）：經 captions.js 的掛勾送出，所以放在它後面。 #}
     <script type="module" src="{{ url_for('static', filename='js/lyrics.js') }}"></script>
+    {# 版面輔助（studio-layout.js，#78）：左欄收合記憶與狀態小標、預覽下方的分頁；只處理顯示。 #}
+    <script type="module" src="{{ url_for('static', filename='js/studio-layout.js') }}"></script>
     {% include '_platform_head.html' %}
     <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
     {# 主播後台版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
@@ -56,6 +58,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
+    {% from '_icons.html' import icon %}
     {% include '_account_nav.html' %}
     {# 桌面：左欄功能分區（可收合）｜中間預覽與控制｜右欄聊天室管理；窄螢幕依序排成預覽 → 功能 → 聊天室。 #}
     <main class="live-page studio-page">
@@ -82,7 +85,7 @@
         <div class="studio-main">
           <section class="video-panel card" aria-labelledby="preview-heading">
             <div class="card-title">
-              <h2 id="preview-heading">本機預覽</h2>
+              <h2 id="preview-heading">{{ icon('video') }}本機預覽</h2>
               {# 熱度列車（#59）：直播中才顯示。 #}
               <div id="hype-meter" class="hype-meter" hidden>
                 <span id="hype-level" class="hype-level">熱度列車 0 級</span>
@@ -125,7 +128,7 @@
               <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
               <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
               {# 瀏覽器擋下語音時由 broadcast.js 顯示；點這裡或頁面任何地方都會開始念。 #}
-              <button id="tts-unlock" class="tts-unlock" type="button" hidden>🔈 點一下啟用語音</button>
+              <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
             </div>
             <div class="media-controls studio-controls" role="group" aria-label="直播控制">
               <button id="start-broadcast" type="button">開始直播</button>
@@ -172,40 +175,123 @@
           </section>
         </div>
 
-        {# 左欄：功能分區，<details> 原生收合，收起時 JavaScript 照常運作。
+        {# 左欄：功能分區，<details> 原生收合，收起時 JavaScript 照常運作；左欄跟著頁面一起捲動（#78）。
            螢幕分享、濾鏡與背景音樂都在這台電腦處理後送出；以 replaceTrack 替換送出的軌道，觀眾不需要重新連線。 #}
         <section class="studio-tools effects-panel" aria-labelledby="effects-heading">
           <h2 id="effects-heading" class="studio-tools-title">直播功能<span class="muted">直播中可隨時切換，觀眾不會斷線</span></h2>
           {# 放在分區外面：收合時也看得到錯誤。 #}
           <p id="effects-error" class="media-error" role="alert"></p>
 
-          {# 首頁直播卡片的縮圖：自動每 30 秒抓一次送給觀眾的畫面、固定目前畫面，或上傳圖片。都在這台電腦縮小並重新壓成 JPEG
-             （不含照片的位置等資訊）後上傳；伺服器檢查格式與大小，只存在記憶體，停播後清除。狀態與預覽由 broadcast.js 設定。 #}
-          <details class="studio-group thumbnail-panel">
-            <summary><h3 id="thumbnail-heading">直播設定：首頁縮圖</h3></summary>
+          {# 分區順序（#78）：唱歌最常用的在上面。全部預設收合；展開與收合記在這個瀏覽器（studio-layout.js），
+             標題旁的狀態小標也由它依各分區的按鈕狀態顯示。收起時 JavaScript 照常運作。 #}
+          {# 演出模式（#39）：唱歌與演奏用的音質。文字、狀態與按鈕由 performance.js 設定。 #}
+          <details id="performance-group" class="studio-group studio-slot" data-slot="performance-mode" data-group="performance">
+            <summary><h3 id="performance-heading">{{ icon('wave') }}演出模式</h3><span id="performance-state" class="studio-state">關</span></summary>
+            <section class="studio-group-body performance-panel" aria-labelledby="performance-heading">
+              <button id="performance-toggle" class="secondary-button performance-toggle" type="button" aria-pressed="false" aria-describedby="performance-note">演出模式：關</button>
+              <label class="monitor-field" for="performance-echo">
+                <input id="performance-echo" type="checkbox" checked>
+                <span>保留回音消除（沒戴耳機時請勾選）</span>
+              </label>
+              <p id="performance-status" class="stats-note" aria-live="polite">開播前或直播中都可以切換，觀眾不會斷線。</p>
+              <p id="performance-bitrate" class="stats-note"></p>
+              <p id="performance-error" class="media-error" role="alert"></p>
+              <p id="performance-note" class="stats-note">唱歌或演奏時開啟：關閉降噪與自動增益，送給每位觀眾的聲音提高到 128 kbps（一般約 32 kbps）。建議戴耳機；沒戴耳機時保留回音消除，否則可能有回音或嘯叫。背景音樂混音照常使用。切換時聲音可能中斷不到一秒。</p>
+            </section>
+          </details>
+
+          <details class="studio-group" data-group="music">
+            <summary><h3>{{ icon('music') }}背景音樂</h3><span class="studio-state studio-chip" data-chip="music" hidden></span></summary>
             <div class="studio-group-body">
-              <div class="thumbnail-layout">
-                <div class="thumbnail-frame">
-                  <img id="thumbnail-preview" class="thumbnail-preview" alt="目前的首頁縮圖" hidden>
-                  <span id="thumbnail-empty" class="thumbnail-empty">尚無縮圖</span>
-                </div>
-                <div class="thumbnail-controls">
-                  <div class="thumbnail-modes" role="group" aria-label="首頁縮圖來源（直播中才能切換）">
-                    <button id="thumbnail-auto" class="secondary-button" type="button" aria-pressed="false" disabled>自動</button>
-                    <button id="thumbnail-fix" class="secondary-button" type="button" aria-pressed="false" disabled>固定目前畫面</button>
-                    <button id="thumbnail-upload" class="secondary-button" type="button" aria-pressed="false" disabled>上傳圖片</button>
-                    <input id="thumbnail-file" class="visually-hidden" type="file" accept="image/*" tabindex="-1" aria-hidden="true" disabled>
-                  </div>
-                  <p id="thumbnail-note" class="stats-note">開播後可設定首頁直播卡片的縮圖；縮圖只在這一場有效，停播後清除。</p>
-                  <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
-                </div>
+              <div class="music-picker">
+                <input id="music-file" class="visually-hidden" type="file" accept="audio/*">
+                <label for="music-file" class="button secondary music-file-button">選擇音樂檔</label>
+                <span id="music-name" class="music-name">尚未選擇音樂</span>
+                <button id="music-toggle" class="secondary-button music-toggle" type="button" disabled>播放音樂</button>
               </div>
-              {% if profile %}<section class="profile-form studio-profile" aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">我的頻道資訊</h3><p class="muted">分類、標籤與介紹會顯示在目錄及頻道頁。儲存資料不會中斷直播；直播中的標題請使用預覽下方的「更新標題」。</p><a class="button secondary" href="{{ url_for('channel_settings') }}" target="_blank" rel="noopener">另開頻道與圖片設定</a><details><summary>編輯頻道與開播資訊</summary>{% include '_channel_form.html' %}</details></section>{% endif %}
+              <div class="volume-grid">
+                <label class="volume-field" for="music-volume">
+                  <span>音樂音量</span>
+                  <input id="music-volume" type="range" min="0" max="100" step="1" value="50" disabled>
+                  <output id="music-volume-value" for="music-volume">50%</output>
+                </label>
+                <label class="volume-field" for="mic-volume">
+                  <span>麥克風音量</span>
+                  <input id="mic-volume" type="range" min="0" max="100" step="1" value="100" disabled>
+                  <output id="mic-volume-value" for="mic-volume">100%</output>
+                </label>
+              </div>
+              <label class="monitor-field" for="music-monitor">
+                <input id="music-monitor" type="checkbox" disabled>
+                <span>本機監聽音樂（請戴耳機；用喇叭時麥克風會再收進音樂）</span>
+              </label>
+              {# 音樂頻譜與自動避讓（#63）：由 music-extras.js 處理。頻譜畫進送出的畫面，觀眾看得到。 #}
+              <label class="monitor-field" for="music-visualizer">
+                <input id="music-visualizer" type="checkbox">
+                <span>在畫面底部顯示音樂頻譜（觀眾看得到）</span>
+              </label>
+              <label class="monitor-field" for="music-ducking">
+                <input id="music-ducking" type="checkbox" checked>
+                <span>我講話時自動降低背景音樂</span>
+              </label>
+              <p id="music-ducking-note" class="stats-note" aria-live="polite"></p>
+              <p id="music-note" class="stats-note">音樂與麥克風混音後送給觀眾，循環播放；麥克風靜音時音樂照常播放。音檔只在這台電腦讀取，不會上傳。</p>
             </div>
           </details>
 
-          <details class="studio-group" open>
-            <summary><h3>濾鏡</h3></summary>
+          {# 歌詞字幕（#46）：主播貼上歌詞，一行一行送到觀眾的字幕圖層；不需要語音辨識，不存檔。文字與按鈕狀態由 lyrics.js 設定。 #}
+          <details id="lyrics-group" class="studio-group" data-group="lyrics">
+            <summary><h3 id="lyrics-heading">{{ icon('lyrics') }}歌詞字幕</h3><span class="studio-state studio-chip" data-chip="lyrics" hidden></span></summary>
+            <section class="studio-group-body lyrics-panel" aria-labelledby="lyrics-heading">
+              <label for="lyrics-text">歌詞<span class="muted">一行一句，空白行會略過</span></label>
+              <textarea id="lyrics-text" rows="5" maxlength="20000" autocomplete="off" spellcheck="false" placeholder="把歌詞貼在這裡" aria-describedby="lyrics-note"></textarea>
+              <div class="lyrics-lines">
+                <p><span class="section-label">觀眾看到</span><strong id="lyrics-current"></strong></p>
+                <p><span class="section-label">下一行</span><span id="lyrics-upcoming"></span></p>
+              </div>
+              <div class="lyrics-controls" role="group" aria-label="歌詞控制（直播中才能使用）">
+                <button id="lyrics-advance" type="button" disabled>下一行</button>
+                <button id="lyrics-previous" class="secondary-button" type="button" disabled>上一行</button>
+                <button id="lyrics-clear" class="secondary-button" type="button" disabled>清除</button>
+                <button id="lyrics-restart" class="secondary-button" type="button" disabled>從頭開始</button>
+              </div>
+              <label class="monitor-field" for="lyrics-keys">
+                <input id="lyrics-keys" type="checkbox" checked>
+                <span>用方向鍵控制：↓ → 下一行，↑ ← 上一行</span>
+              </label>
+              <p id="lyrics-status" class="stats-note" aria-live="polite">貼上歌詞後，開播時就能一行一行送出。</p>
+              <p id="lyrics-note" class="stats-note">觀眾在影片下方的字幕看到，可自行關閉。歌詞不會存檔，重新整理就沒有了；和語音字幕同時開時歌詞優先。方向鍵在這一區展開、沒有在打字時才有作用。</p>
+            </section>
+          </details>
+
+          {# 即時字幕：主播的瀏覽器語音辨識轉成文字，經伺服器轉送給同一頻道的觀眾，不存檔。直播中才能開啟；麥克風靜音時暫停，
+             停播或離開頁面時停止並清除觀眾頁的字幕。按鈕、狀態與預覽由 captions.js 的 StudioCaptions 設定。 #}
+          <details class="studio-group" data-group="captions">
+            <summary><h3 id="caption-heading">{{ icon('captions') }}即時字幕</h3><span class="studio-state studio-chip" data-chip="captions" hidden></span></summary>
+            <section id="caption-panel" class="caption-panel studio-group-body" aria-labelledby="caption-heading">
+              <p class="muted studio-hint">直播中才能開啟，觀眾可自行關閉</p>
+              <div class="caption-controls">
+                <button id="caption-start" class="secondary-button caption-start" type="button" aria-pressed="false" disabled>開始字幕</button>
+                <div class="quality-field caption-lang-field">
+                  <label for="caption-lang">辨識語言</label>
+                  <select id="caption-lang">
+                    <option value="zh-TW" selected>中文（台灣）</option>
+                    <option value="en-US">English</option>
+                  </select>
+                </div>
+                <button id="caption-clear" class="secondary-button" type="button" disabled>清除字幕</button>
+              </div>
+              <p id="caption-status" class="stats-note caption-status" aria-live="polite">開播後才能開始字幕。</p>
+              <div class="caption-preview-box">
+                <span class="section-label">目前字幕</span>
+                <p id="caption-preview" class="caption-preview"></p>
+              </div>
+              <p class="stats-note">字幕使用瀏覽器的語音辨識。雲端辨識時，Chrome 會把語音送到 Google、Edge 送到微軟處理；裝置端辨識不外送。字幕不會存檔。唱歌時建議關閉字幕。</p>
+            </section>
+          </details>
+
+          <details class="studio-group" data-group="filters">
+            <summary><h3>{{ icon('filter') }}濾鏡</h3><span class="studio-state studio-chip" data-chip="filters" hidden></span></summary>
             <div class="studio-group-body">
               {# 按鈕由 broadcast.js 依 studio-effects.js 的 FILTERS 產生；瀏覽器不支援時自動改回原始畫面。 #}
               <div id="filter-bar" class="filter-bar" role="group" aria-label="濾鏡（直播中才能切換）"></div>
@@ -217,8 +303,8 @@
             </div>
           </details>
 
-          <details class="studio-group" open>
-            <summary><h3>螢幕分享與鏡頭</h3></summary>
+          <details class="studio-group" data-group="screen">
+            <summary><h3>{{ icon('screen') }}螢幕分享與鏡頭</h3><span class="studio-state studio-chip" data-chip="screen" hidden></span></summary>
             <div class="studio-group-body">
               {# 按鈕文字、aria-pressed 與說明由 broadcast.js 設定；瀏覽器沒有 getDisplayMedia（例如手機）時停用並說明原因。 #}
               <div class="screen-share-row">
@@ -258,65 +344,10 @@
             </div>
           </details>
 
-          <details class="studio-group">
-            <summary><h3>背景音樂</h3></summary>
-            <div class="studio-group-body">
-              <div class="music-picker">
-                <input id="music-file" class="visually-hidden" type="file" accept="audio/*">
-                <label for="music-file" class="button secondary music-file-button">選擇音樂檔</label>
-                <span id="music-name" class="music-name">尚未選擇音樂</span>
-                <button id="music-toggle" class="secondary-button music-toggle" type="button" disabled>播放音樂</button>
-              </div>
-              <div class="volume-grid">
-                <label class="volume-field" for="music-volume">
-                  <span>音樂音量</span>
-                  <input id="music-volume" type="range" min="0" max="100" step="1" value="50" disabled>
-                  <output id="music-volume-value" for="music-volume">50%</output>
-                </label>
-                <label class="volume-field" for="mic-volume">
-                  <span>麥克風音量</span>
-                  <input id="mic-volume" type="range" min="0" max="100" step="1" value="100" disabled>
-                  <output id="mic-volume-value" for="mic-volume">100%</output>
-                </label>
-              </div>
-              <label class="monitor-field" for="music-monitor">
-                <input id="music-monitor" type="checkbox" disabled>
-                <span>本機監聽音樂（請戴耳機；用喇叭時麥克風會再收進音樂）</span>
-              </label>
-              {# 音樂頻譜與自動避讓（#63）：由 music-extras.js 處理。頻譜畫進送出的畫面，觀眾看得到。 #}
-              <label class="monitor-field" for="music-visualizer">
-                <input id="music-visualizer" type="checkbox">
-                <span>在畫面底部顯示音樂頻譜（觀眾看得到）</span>
-              </label>
-              <label class="monitor-field" for="music-ducking">
-                <input id="music-ducking" type="checkbox" checked>
-                <span>我講話時自動降低背景音樂</span>
-              </label>
-              <p id="music-ducking-note" class="stats-note" aria-live="polite"></p>
-              <p id="music-note" class="stats-note">音樂與麥克風混音後送給觀眾，循環播放；麥克風靜音時音樂照常播放。音檔只在這台電腦讀取，不會上傳。</p>
-            </div>
-          </details>
-
-          {# 演出模式（#39）：唱歌與演奏用的音質。文字、狀態與按鈕由 performance.js 設定。 #}
-          <details id="performance-group" class="studio-group studio-slot" data-slot="performance-mode">
-            <summary><h3 id="performance-heading">演出模式</h3><span id="performance-state" class="studio-state">關</span></summary>
-            <section class="studio-group-body performance-panel" aria-labelledby="performance-heading">
-              <button id="performance-toggle" class="secondary-button performance-toggle" type="button" aria-pressed="false" aria-describedby="performance-note">演出模式：關</button>
-              <label class="monitor-field" for="performance-echo">
-                <input id="performance-echo" type="checkbox" checked>
-                <span>保留回音消除（沒戴耳機時請勾選）</span>
-              </label>
-              <p id="performance-status" class="stats-note" aria-live="polite">開播前或直播中都可以切換，觀眾不會斷線。</p>
-              <p id="performance-bitrate" class="stats-note"></p>
-              <p id="performance-error" class="media-error" role="alert"></p>
-              <p id="performance-note" class="stats-note">唱歌或演奏時開啟：關閉降噪與自動增益，送給每位觀眾的聲音提高到 128 kbps（一般約 32 kbps）。建議戴耳機；沒戴耳機時保留回音消除，否則可能有回音或嘯叫。背景音樂混音照常使用。切換時聲音可能中斷不到一秒。</p>
-            </section>
-          </details>
-
           {% if config.COHOST_ENABLED %}
           {# 連麥（#24）：核准觀眾的上台申請，或邀請在線的登入觀眾；同時最多一位來賓。文字、列表與按鈕由 cohost-host.js 設定。 #}
-          <details id="cohost-group" class="studio-group">
-            <summary><h3 id="cohost-heading">連麥</h3><span id="cohost-count" class="studio-state cohost-count" hidden></span></summary>
+          <details id="cohost-group" class="studio-group" data-group="cohost">
+            <summary><h3 id="cohost-heading">{{ icon('cohost') }}連麥</h3><span class="studio-state studio-chip" data-chip="cohost" hidden></span><span id="cohost-count" class="studio-state cohost-count" title="上台申請" hidden></span></summary>
             <section class="studio-group-body cohost-panel" aria-labelledby="cohost-heading">
               <p id="cohost-status" class="stats-note cohost-status" aria-live="polite">開播後可以核准觀眾的上台申請，或邀請在線的登入觀眾。</p>
               <h4 class="section-label">上台申請</h4>
@@ -362,61 +393,35 @@
           </details>
           {% endif %}
 
-          {# 即時字幕：主播的瀏覽器語音辨識轉成文字，經伺服器轉送給同一頻道的觀眾，不存檔。直播中才能開啟；麥克風靜音時暫停，
-             停播或離開頁面時停止並清除觀眾頁的字幕。按鈕、狀態與預覽由 captions.js 的 StudioCaptions 設定。 #}
-          <details class="studio-group">
-            <summary><h3 id="caption-heading">即時字幕</h3></summary>
-            <section id="caption-panel" class="caption-panel studio-group-body" aria-labelledby="caption-heading">
-              <p class="muted studio-hint">直播中才能開啟，觀眾可自行關閉</p>
-              <div class="caption-controls">
-                <button id="caption-start" class="secondary-button caption-start" type="button" aria-pressed="false" disabled>開始字幕</button>
-                <div class="quality-field caption-lang-field">
-                  <label for="caption-lang">辨識語言</label>
-                  <select id="caption-lang">
-                    <option value="zh-TW" selected>中文（台灣）</option>
-                    <option value="en-US">English</option>
-                  </select>
-                </div>
-                <button id="caption-clear" class="secondary-button" type="button" disabled>清除字幕</button>
-              </div>
-              <p id="caption-status" class="stats-note caption-status" aria-live="polite">開播後才能開始字幕。</p>
-              <div class="caption-preview-box">
-                <span class="section-label">目前字幕</span>
-                <p id="caption-preview" class="caption-preview"></p>
-              </div>
-              <p class="stats-note">字幕使用瀏覽器的語音辨識。雲端辨識時，Chrome 會把語音送到 Google、Edge 送到微軟處理；裝置端辨識不外送。字幕不會存檔。唱歌時建議關閉字幕。</p>
-            </section>
-          </details>
-
-          {# 歌詞字幕（#46）：主播貼上歌詞，一行一行送到觀眾的字幕圖層；不需要語音辨識，不存檔。文字與按鈕狀態由 lyrics.js 設定。 #}
-          <details id="lyrics-group" class="studio-group">
-            <summary><h3 id="lyrics-heading">歌詞字幕</h3></summary>
-            <section class="studio-group-body lyrics-panel" aria-labelledby="lyrics-heading">
-              <label for="lyrics-text">歌詞<span class="muted">一行一句，空白行會略過</span></label>
-              <textarea id="lyrics-text" rows="5" maxlength="20000" autocomplete="off" spellcheck="false" placeholder="把歌詞貼在這裡" aria-describedby="lyrics-note"></textarea>
-              <div class="lyrics-lines">
-                <p><span class="section-label">觀眾看到</span><strong id="lyrics-current"></strong></p>
-                <p><span class="section-label">下一行</span><span id="lyrics-upcoming"></span></p>
-              </div>
-              <div class="lyrics-controls" role="group" aria-label="歌詞控制（直播中才能使用）">
-                <button id="lyrics-advance" type="button" disabled>下一行</button>
-                <button id="lyrics-previous" class="secondary-button" type="button" disabled>上一行</button>
-                <button id="lyrics-clear" class="secondary-button" type="button" disabled>清除</button>
-                <button id="lyrics-restart" class="secondary-button" type="button" disabled>從頭開始</button>
-              </div>
-              <label class="monitor-field" for="lyrics-keys">
-                <input id="lyrics-keys" type="checkbox" checked>
-                <span>用方向鍵控制：↓ → 下一行，↑ ← 上一行</span>
-              </label>
-              <p id="lyrics-status" class="stats-note" aria-live="polite">貼上歌詞後，開播時就能一行一行送出。</p>
-              <p id="lyrics-note" class="stats-note">觀眾在影片下方的字幕看到，可自行關閉。歌詞不會存檔，重新整理就沒有了；和語音字幕同時開時歌詞優先。方向鍵在這一區展開、沒有在打字時才有作用。</p>
-            </section>
-          </details>
-
-          <details class="studio-group">
-            <summary><h3>投票</h3></summary>
+          <details class="studio-group" data-group="poll">
+            <summary><h3>{{ icon('poll') }}投票</h3><span class="studio-state studio-chip" data-chip="poll" hidden></span></summary>
             <div class="studio-group-body">
               {% include '_poll_panel.html' %}
+            </div>
+          </details>
+
+          {# 首頁直播卡片的縮圖：自動每 30 秒抓一次送給觀眾的畫面、固定目前畫面，或上傳圖片。都在這台電腦縮小並重新壓成 JPEG
+             （不含照片的位置等資訊）後上傳；伺服器檢查格式與大小，只存在記憶體，停播後清除。狀態與預覽由 broadcast.js 設定。 #}
+          <details class="studio-group thumbnail-panel" data-group="thumbnail">
+            <summary><h3 id="thumbnail-heading">{{ icon('image') }}首頁縮圖</h3><span class="studio-state studio-chip" data-chip="thumbnail" hidden></span></summary>
+            <div class="studio-group-body">
+              <div class="thumbnail-layout">
+                <div class="thumbnail-frame">
+                  <img id="thumbnail-preview" class="thumbnail-preview" alt="目前的首頁縮圖" hidden>
+                  <span id="thumbnail-empty" class="thumbnail-empty">尚無縮圖</span>
+                </div>
+                <div class="thumbnail-controls">
+                  <div class="thumbnail-modes" role="group" aria-label="首頁縮圖來源（直播中才能切換）">
+                    <button id="thumbnail-auto" class="secondary-button" type="button" aria-pressed="false" disabled>自動</button>
+                    <button id="thumbnail-fix" class="secondary-button" type="button" aria-pressed="false" disabled>固定目前畫面</button>
+                    <button id="thumbnail-upload" class="secondary-button" type="button" aria-pressed="false" disabled>上傳圖片</button>
+                    <input id="thumbnail-file" class="visually-hidden" type="file" accept="image/*" tabindex="-1" aria-hidden="true" disabled>
+                  </div>
+                  <p id="thumbnail-note" class="stats-note">開播後可設定首頁直播卡片的縮圖；縮圖只在這一場有效，停播後清除。</p>
+                  <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
+                </div>
+              </div>
+              {% if profile %}<section class="profile-form studio-profile" aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">我的頻道資訊</h3><p class="muted">分類、標籤與介紹會顯示在目錄及頻道頁。儲存資料不會中斷直播；直播中的標題請使用預覽下方的「更新標題」。</p><a class="button secondary" href="{{ url_for('channel_settings') }}" target="_blank" rel="noopener">另開頻道與圖片設定</a><details><summary>編輯頻道與開播資訊</summary>{% include '_channel_form.html' %}</details></section>{% endif %}
             </div>
           </details>
         </section>
@@ -424,7 +429,7 @@
         <div class="studio-cards">
           {# 直播結束摘要（#25）：停播後由 audience.js 顯示，下一次開播或按關閉時隱藏。 #}
           <section id="stream-summary" class="stream-summary card" aria-labelledby="stream-summary-heading" hidden>
-            <h2 id="stream-summary-heading" class="card-title">本場摘要</h2>
+            <h2 id="stream-summary-heading" class="card-title">{{ icon('summary') }}本場摘要</h2>
             <dl class="summary-grid">
               <div><dt>直播時間</dt><dd id="summary-duration">—</dd></div>
               <div><dt>觀看峰值</dt><dd id="summary-peak">—</dd></div>
@@ -435,80 +440,97 @@
             <p class="stats-note">同一帳號多個分頁算一人；主播自己的觀看頁不算。摘要只在這一頁，不會存檔。</p>
             <button id="stream-summary-close" class="secondary-button" type="button">關閉摘要</button>
           </section>
-          {# 斗內大卡片：一次一張、其餘排隊；禮物越貴停留越久。內容由 gifts.js 以 textContent 產生。 #}
-          <section class="superchat-panel card" aria-labelledby="superchat-heading">
-            <h2 id="superchat-heading" class="card-title">💬 斗內留言<span class="muted">越貴顯示越久</span></h2>
-            <div id="superchat-stage" class="superchat-stage" aria-live="polite"></div>
-            <p id="superchat-empty" class="media-note superchat-empty">開播後，觀眾的禮物與留言會在這裡放大顯示。</p>
-            <p id="superchat-queue" class="superchat-queue" hidden></p>
-          </section>
-          <section class="gift-board card" aria-labelledby="gift-board-heading">
-            <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
-            <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
-            <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
-          </section>
-          {# 點歌清單（#57）：觀眾花點數點歌；開始唱、跳過（退點）、唱完。由 songs.js 以 textContent 產生。 #}
-          <section id="song-queue" class="song-queue card" aria-labelledby="song-queue-heading">
-            <h2 id="song-queue-heading" class="card-title">點歌清單<span id="song-queue-count" class="muted"></span></h2>
-            <div class="song-now-row">
-              <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-queue-now">—</strong></p>
-              <div class="song-actions">
-                <button id="song-finish" class="secondary-button" type="button" disabled>唱完了</button>
-                <button id="song-skip-current" class="secondary-button" type="button" disabled>跳過（退點）</button>
+          {# 預覽下方的卡片分成四個分頁（#78）：只切換顯示（hidden），元素都留在頁面上，JavaScript 照常更新。
+             切換與提示點由 studio-layout.js 處理；預設「互動」。有新的點歌（互動）或連麥申請（觀眾）時，標籤出現提示點。 #}
+          <div class="studio-tabs" role="tablist" aria-label="直播資訊">
+            <button id="studio-tab-interact" class="studio-tab" type="button" role="tab" aria-selected="true" aria-controls="studio-panel-interact" data-tab="interact">{{ icon('sparkle') }}<span>互動</span><span class="tab-dot" data-dot="interact" hidden><span class="visually-hidden">（有新的點歌）</span></span></button>
+            <button id="studio-tab-audience" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-audience" data-tab="audience" tabindex="-1">{{ icon('users') }}<span>觀眾</span><span class="tab-dot" data-dot="audience" hidden><span class="visually-hidden">（有新的連麥申請）</span></span></button>
+            <button id="studio-tab-quality" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-quality" data-tab="quality" tabindex="-1">{{ icon('gauge') }}<span>連線數據</span></button>
+            <button id="studio-tab-tips" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-tips" data-tab="tips" tabindex="-1">{{ icon('bulb') }}<span>使用提示</span></button>
+          </div>
+          <div id="studio-panel-interact" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-interact" data-tab="interact">
+            {# 斗內大卡片：一次一張、其餘排隊；禮物越貴停留越久。內容由 gifts.js 以 textContent 產生。 #}
+            <section class="superchat-panel card" aria-labelledby="superchat-heading">
+              <h2 id="superchat-heading" class="card-title">{{ icon('message') }}斗內留言<span class="muted">越貴顯示越久</span></h2>
+              <div id="superchat-stage" class="superchat-stage" aria-live="polite"></div>
+              <p id="superchat-empty" class="media-note superchat-empty">開播後，觀眾的禮物與留言會在這裡放大顯示。</p>
+              <p id="superchat-queue" class="superchat-queue" hidden></p>
+            </section>
+            <section class="gift-board card" aria-labelledby="gift-board-heading">
+              <h3 id="gift-board-heading" class="card-title">{{ icon('trophy') }}本場斗內排行榜<span class="muted">前 5 名</span></h3>
+              <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+              <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+            </section>
+            {# 點歌清單（#57）：觀眾花點數點歌；開始唱、跳過（退點）、唱完。由 songs.js 以 textContent 產生。 #}
+            <section id="song-queue" class="song-queue card" aria-labelledby="song-queue-heading">
+              <h2 id="song-queue-heading" class="card-title">{{ icon('music') }}點歌清單<span id="song-queue-count" class="muted"></span></h2>
+              <div class="song-now-row">
+                <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-queue-now">—</strong></p>
+                <div class="song-actions">
+                  <button id="song-finish" class="secondary-button" type="button" disabled>唱完了</button>
+                  <button id="song-skip-current" class="secondary-button" type="button" disabled>跳過（退點）</button>
+                </div>
               </div>
-            </div>
-            <ol id="song-queue-list" class="song-list" aria-label="等待中的點歌"></ol>
-            <p id="song-queue-empty" class="stats-note">開播後，觀眾點的歌會出現在這裡。</p>
-            <p id="song-queue-status" class="stats-note" aria-live="polite"></p>
-          </section>
-          {# 在線觀眾（#25）：只列登入觀眾的名稱，訪客只顯示人數；可直接邀請連麥。由 audience.js 以 textContent 產生。 #}
-          <section id="audience" class="audience card" aria-labelledby="audience-heading">
-            <h2 id="audience-heading" class="card-title">在線觀眾<span class="muted">只列登入觀眾的名稱</span></h2>
-            <p id="audience-status" class="stats-note audience-status" aria-live="polite">開播後顯示在線的登入觀眾；訪客只顯示人數。</p>
-            <ul id="audience-list" class="audience-list" aria-label="在線的登入觀眾"></ul>
-            <p id="audience-guests" class="stats-note"></p>
-            <button id="audience-refresh" class="secondary-button" type="button" disabled>重新整理名單</button>
-          </section>
-          {# 連線品質儀表板（#23）：每位觀眾約 5 秒回報一次，以「觀眾 1、2…」標示；人數與留言量每 15 秒記一點。
-             表格與 SVG 圖表由 connection-dashboard.js 以 textContent／屬性產生，停播後清除。 #}
-          <section id="dashboard" class="dashboard card" aria-labelledby="dashboard-heading">
-            <h2 id="dashboard-heading" class="card-title">連線品質<span class="muted">每位觀眾約 5 秒更新</span></h2>
-            <p id="dashboard-summary" class="dashboard-summary" aria-live="polite">開播後顯示每位觀眾收到的品質；停播後清除。</p>
-            <div class="dashboard-table-wrap">
-              <table class="dashboard-table">
-                <caption class="visually-hidden">每位觀眾收到的連線品質</caption>
-                <thead>
-                  <tr><th scope="col">觀眾</th><th scope="col">延遲（RTT）</th><th scope="col">掉包</th><th scope="col">位元率</th><th scope="col">畫面</th><th scope="col">連線</th></tr>
-                </thead>
-                <tbody id="dashboard-rows"></tbody>
-              </table>
-            </div>
-            <p id="dashboard-empty" class="media-note">尚未開播。</p>
-            <h3 class="section-label dashboard-chart-title">觀看人數（線）與留言量（長條）</h3>
-            <svg id="dashboard-chart" class="dashboard-chart" viewBox="0 0 600 160" role="img" aria-label="開播後每 15 秒記錄一次觀看人數與留言量。"></svg>
-            <p id="dashboard-chart-note" class="stats-note">開播後每 15 秒記錄一次觀看人數與留言量。</p>
-            <p class="stats-note">延遲超過 300 ms 或掉包超過 5% 的觀眾會標成紅色。資料只在這一頁，不會存檔。</p>
-          </section>
-          <section class="card" aria-labelledby="quality-heading">
-            <h2 id="quality-heading" class="card-title">連線數據</h2>
-            <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
-            <p class="stats-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
-          </section>
-          <section class="media-guidance card" aria-labelledby="guidance-heading">
-            <h2 id="guidance-heading" class="card-title">使用提示</h2>
-            <ul class="tip-list">
-              <li><span aria-hidden="true">🎧</span>同一台電腦測試請戴耳機</li>
-              <li><span aria-hidden="true">⚠️</span>關閉此分頁會結束直播</li>
-              <li><span aria-hidden="true">🎵</span>預覽聽不到背景音樂，請戴耳機開觀眾頁確認</li>
-              <li><span aria-hidden="true">🖥️</span>分享其他分頁時可切過去操作，但不要關閉這一頁</li>
-              <li><span aria-hidden="true">🔊</span>斗內語音請戴耳機聽，避免麥克風收進去再送給觀眾</li>
-            </ul>
-          </section>
+              <ol id="song-queue-list" class="song-list" aria-label="等待中的點歌"></ol>
+              <p id="song-queue-empty" class="stats-note">開播後，觀眾點的歌會出現在這裡。</p>
+              <p id="song-queue-status" class="stats-note" aria-live="polite"></p>
+            </section>
+          </div>
+          <div id="studio-panel-audience" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-audience" data-tab="audience" hidden>
+            {# 在線觀眾（#25）：只列登入觀眾的名稱，訪客只顯示人數；可直接邀請連麥。由 audience.js 以 textContent 產生。 #}
+            <section id="audience" class="audience card" aria-labelledby="audience-heading">
+              <h2 id="audience-heading" class="card-title">{{ icon('users') }}在線觀眾<span class="muted">只列登入觀眾的名稱</span></h2>
+              <p id="audience-status" class="stats-note audience-status" aria-live="polite">開播後顯示在線的登入觀眾；訪客只顯示人數。</p>
+              <ul id="audience-list" class="audience-list" aria-label="在線的登入觀眾"></ul>
+              <p id="audience-guests" class="stats-note"></p>
+              <button id="audience-refresh" class="secondary-button" type="button" disabled>重新整理名單</button>
+              {% if config.COHOST_ENABLED %}<p class="stats-note">有人申請上台時，這個分頁的標籤會出現提示點；請到左欄「連麥」核准。</p>{% endif %}
+            </section>
+            {# 連線品質儀表板（#23）：每位觀眾約 5 秒回報一次，以「觀眾 1、2…」標示；人數與留言量每 15 秒記一點。
+               表格與 SVG 圖表由 connection-dashboard.js 以 textContent／屬性產生，停播後清除。 #}
+            <section id="dashboard" class="dashboard card" aria-labelledby="dashboard-heading">
+              <h2 id="dashboard-heading" class="card-title">{{ icon('pulse') }}連線品質<span class="muted">每位觀眾約 5 秒更新</span></h2>
+              <p id="dashboard-summary" class="dashboard-summary" aria-live="polite">開播後顯示每位觀眾收到的品質；停播後清除。</p>
+              <div class="dashboard-table-wrap">
+                <table class="dashboard-table">
+                  <caption class="visually-hidden">每位觀眾收到的連線品質</caption>
+                  <thead>
+                    <tr><th scope="col">觀眾</th><th scope="col">延遲（RTT）</th><th scope="col">掉包</th><th scope="col">位元率</th><th scope="col">畫面</th><th scope="col">連線</th></tr>
+                  </thead>
+                  <tbody id="dashboard-rows"></tbody>
+                </table>
+              </div>
+              <p id="dashboard-empty" class="media-note">尚未開播。</p>
+              <h3 class="section-label dashboard-chart-title">觀看人數（線）與留言量（長條）</h3>
+              <svg id="dashboard-chart" class="dashboard-chart" viewBox="0 0 600 108" role="img" aria-label="開播後每 15 秒記錄一次觀看人數與留言量。"></svg>
+              <p id="dashboard-chart-note" class="stats-note">開播後每 15 秒記錄一次觀看人數與留言量。</p>
+              <p class="stats-note">延遲超過 300 ms 或掉包超過 5% 的觀眾會標成紅色。資料只在這一頁，不會存檔。</p>
+            </section>
+          </div>
+          <div id="studio-panel-quality" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-quality" data-tab="quality" hidden>
+            <section class="card" aria-labelledby="quality-heading">
+              <h2 id="quality-heading" class="card-title">{{ icon('gauge') }}連線數據</h2>
+              <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
+              <p class="stats-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
+            </section>
+          </div>
+          <div id="studio-panel-tips" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-tips" data-tab="tips" hidden>
+            <section class="media-guidance card" aria-labelledby="guidance-heading">
+              <h2 id="guidance-heading" class="card-title">{{ icon('bulb') }}使用提示</h2>
+              <ul class="tip-list">
+                <li>{{ icon('headphones') }}同一台電腦測試請戴耳機</li>
+                <li>{{ icon('alert') }}關閉此分頁會結束直播</li>
+                <li>{{ icon('music') }}預覽聽不到背景音樂，請戴耳機開觀眾頁確認</li>
+                <li>{{ icon('screen') }}分享其他分頁時可切過去操作，但不要關閉這一頁</li>
+                <li>{{ icon('speaker') }}斗內語音請戴耳機聽，避免麥克風收進去再送給觀眾</li>
+              </ul>
+            </section>
+          </div>
         </div>
 
         <aside class="studio-side" aria-label="聊天室">
           <section id="host-chat" class="host-chat card" data-username="{{ current_user.username }}" aria-labelledby="host-chat-heading">
-            <h2 id="host-chat-heading" class="card-title">聊天室管理</h2>
+            <h2 id="host-chat-heading" class="card-title">{{ icon('shield') }}聊天室管理</h2>
             <p class="stats-note">開播後可刪除、置頂本場留言：滑鼠移到留言上或按 Tab 鍵就會出現按鈕。所有人即時同步；原始紀錄保留供管理查核，禮物通知不在此功能範圍。</p>
             {% include '_chat_panel.html' %}
           </section>

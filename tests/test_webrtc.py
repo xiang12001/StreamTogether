@@ -569,7 +569,8 @@ class WebRTCTests(unittest.TestCase):
         self.received(host)
         state = self.start(host)
         page = http.get("/").get_data(as_text=True)
-        self.assertIn("主播正在直播", page)
+        # #78：沒有標題時顯示「{主播名稱} 的直播」（login_user 的預設帳號是「測試帳號」）。
+        self.assertIn("測試帳號 的直播", page)
         self.assertNotIn("live-card-title", page)
         self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
         state = self.start_with_title(host, "<b>期末</b> Demo")["state"]

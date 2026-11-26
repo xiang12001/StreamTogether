@@ -200,17 +200,21 @@ renderDanmakuToggle();
 
 function renderViewerCount(count) {
   viewerCount.textContent = formatViewers(count);
+  // 左側欄（sidebar.js，#78）：目前這場的人數跟資訊列一起更新；沒載入時不動作。
+  globalThis.StreamTogetherSidebar?.viewers?.(count);
 }
 
 function renderHeading() {
   const title = roomState.live && typeof roomState.title === "string" ? roomState.title.trim() : "";
-  heading.textContent = title || DEFAULT_HEADING;
-  screenBadge.hidden = !(roomState.live && roomState.screen_sharing === true);
   const name = roomState.live ? hostNameOf(roomState.host_name) : "";
+  // 沒有標題時（#78）：「{主播名稱} 的直播」；不知道主播名稱時用原本的預設名稱。
+  heading.textContent = title || (name ? `${name} 的直播` : DEFAULT_HEADING);
+  screenBadge.hidden = !(roomState.live && roomState.screen_sharing === true);
   hostName.textContent = name || "—";
   hostAvatar.textContent = hostInitial(name);
   // 直播分類標籤（stream-category.js，#72）：直播中才顯示；沒載入時不動作。
   globalThis.StreamTogetherCategoryTag?.render?.(roomState);
+  globalThis.StreamTogetherSidebar?.state?.(roomState);
   // 沒開播、斷線或舊版伺服器沒有開播時間時顯示「—」並停止計時。
   const elapsed = roomState.live ? elapsedSince(roomState.started_at, { offset: serverOffset }) : null;
   if (elapsed === null) uptime.stop();

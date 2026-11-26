@@ -62,6 +62,8 @@ export class CohostGuest {
     this.active = null;
     this.message = "";
     this.errorText = "";
+    // 主播拒絕、結束連麥或邀請過期等結果：卡片暫時留著讓觀眾看到，下次按「申請上台」時收起（#78）。
+    this.notice = false;
     this.timer = null;
     elements.request?.addEventListener("click", () => { void this.toggleRequest(); });
     elements.preview?.addEventListener("click", () => { void this.preview(); });
@@ -86,6 +88,7 @@ export class CohostGuest {
       if (data?.stream_id !== this.liveStream()) return;
       this.requested = false;
       this.message = "主播這次沒有接受申請，稍後可以再申請。";
+      this.notice = true;
       this.render();
     });
     socket.on("cohost:answer", (data) => {
@@ -155,6 +158,7 @@ export class CohostGuest {
     if (!stream || this.pending || !this.loggedIn) return;
     this.pending = true;
     this.errorText = "";
+    this.notice = false;
     this.render();
     try {
       if (this.requested) {
@@ -325,21 +329,21 @@ export class CohostGuest {
   async decline() {
     const invite = this.invite;
     if (!invite) return;
-    this.cleanup("已拒絕邀請。");
+    this.cleanup("已拒絕邀請。", { notice: false });
     await request(this.page.socket, "cohost:decline", { invite_id: invite.inviteId }).catch(() => {});
   }
 
   async leave(reason = "ended", message = "") {
     const stage = this.stage;
     if (!stage) return;
-    this.cleanup(message || guestEndMessage(reason, "guest"));
+    this.cleanup(message || guestEndMessage(reason, "guest"), { notice: false });
     if (this.page?.socket.connected) {
       await request(this.page.socket, "cohost:end", { connection_id: stage.connectionId, reason }).catch(() => {});
     }
   }
 
-  // 停止鏡頭與麥克風、關閉上行；可以重複呼叫。
-  cleanup(message) {
+  // 停止鏡頭與麥克風、關閉上行；可以重複呼叫。notice：結束原因要不要讓卡片留著顯示（自己下台或拒絕時不用）。
+  cleanup(message, { notice = true } = {}) {
     this.clearTimer(this.timer);
     this.timer = null;
     const stage = this.stage;
@@ -353,6 +357,7 @@ export class CohostGuest {
     this.media = null;
     if (this.el.self) this.el.self.srcObject = null;
     if (message !== undefined) this.message = message;
+    this.notice = notice && !!message;
     this.render();
   }
 
@@ -362,9 +367,11 @@ export class CohostGuest {
     const { el } = this;
     const live = !!this.liveStream();
     const canRequest = live && this.loggedIn && this.supported() && !this.invite && !this.stage;
-    if (el.root) el.root.hidden = !live && !this.invite && !this.stage;
+    // 「申請上台」在資訊列（#78）；卡片只在申請中、受邀、上台中，或有結果與錯誤要看時顯示。
+    const busy = this.requested || this.pending || !!this.invite || !!this.stage;
+    if (el.root) el.root.hidden = !busy && !this.errorText && !(this.notice && this.message);
     if (el.request) {
-      el.request.hidden = !this.loggedIn || !!this.invite || !!this.stage;
+      el.request.hidden = !this.loggedIn || !live || !!this.invite || !!this.stage;
       el.request.disabled = !canRequest || this.pending;
       el.request.textContent = this.requested ? "取消申請" : "申請上台";
       el.request.setAttribute?.("aria-pressed", String(this.requested));

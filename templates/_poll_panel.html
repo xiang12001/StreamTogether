@@ -1,5 +1,6 @@
+{% from '_icons.html' import icon %}
 <section id="poll-panel" class="poll-panel card" aria-labelledby="poll-heading">
-  <h2 id="poll-heading" class="card-title">📊 即時投票</h2>
+  <h2 id="poll-heading" class="card-title">{{ icon('poll') }}即時投票</h2>
   <p id="poll-status" class="media-note" role="status">正在連線並讀取投票…</p>
   <div id="poll-result" hidden>
     <h3 id="poll-question"></h3>

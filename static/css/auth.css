@@ -189,6 +189,134 @@
   text-align: center;
 }
 
+/* ===== 登入／註冊：桌機左右兩欄（#78）：左邊品牌區、右邊表單 ===== */
+.auth-page.auth-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 26rem);
+  gap: var(--space-6);
+  align-items: center;
+  max-width: 62rem;
+}
+
+.auth-brand {
+  display: grid;
+  gap: var(--space-5);
+  align-content: center;
+  min-height: 100%;
+  padding: var(--space-7) var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(150deg, var(--accent-soft), transparent 65%), var(--surface);
+}
+
+.auth-brand-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.auth-brand .auth-logo {
+  width: 3rem;
+  height: 3rem;
+  border-radius: var(--radius);
+}
+
+.auth-brand-name {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-xl);
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.auth-tagline {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+}
+
+.auth-features {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.auth-features .section-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+
+.auth-features strong {
+  display: block;
+  color: var(--text);
+  font-size: var(--fs-base);
+}
+
+/* 密碼欄＋「顯示密碼」按鈕：同一列，按鈕至少 44px。 */
+.password-field {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.password-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.password-field .password-toggle {
+  flex: 0 0 auto;
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.password-field .password-toggle[hidden] {
+  display: none;
+}
+
+/* 平板與手機：一欄；品牌區縮成表單上方一小塊（只留 Logo、名稱與標語）。 */
+@media (max-width: 52rem) {
+  .auth-page.auth-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    max-width: 28rem;
+  }
+
+  .auth-brand {
+    min-height: 0;
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .auth-brand .auth-logo {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+
+  .auth-brand-name {
+    font-size: var(--fs-lg);
+  }
+
+  .auth-tagline {
+    font-size: var(--fs-sm);
+  }
+
+  .auth-features {
+    display: none;
+  }
+}
+
 @media (max-width: 38rem) {
   .account-nav {
     gap: var(--space-2);

@@ -6,7 +6,7 @@
  * 所有文字以 textContent 寫入，連結只接受同站路徑。讀取失敗時保留目前畫面，下一輪再試。
  */
 import { REFRESH_MS, channelUrl } from "./home.js";
-import { formatViewers, hostNameOf } from "./live-info.js";
+import { formatViewers, hostNameOf, streamTitleOf } from "./live-info.js";
 import {
   categoryIcon, countByCategory, countText, fillCategoryTag, findCategory, normalizeCategory, orderCategories,
 } from "./stream-categories.js";
@@ -104,7 +104,7 @@ export class CategoryBrowser {
     const tag = make("span", "category-tag");
     fillCategoryTag(tag, stream.category, this.doc);
     const body = make("span", "category-stream-text");
-    body.append(make("strong", "category-stream-title", stream.title || "主播正在直播"),
+    body.append(make("strong", "category-stream-title", streamTitleOf(stream.title, stream.host, "主播正在直播")),
       make("span", "category-stream-host", stream.host || "直播間"));
     // 紅點由 categories.css 的 ::before 畫。
     const live = make("span", "category-stream-live", `${formatViewers(stream.viewers)} 人觀看`);

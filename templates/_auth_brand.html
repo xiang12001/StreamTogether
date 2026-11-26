@@ -1,0 +1,16 @@
+{# 登入、註冊頁的品牌區（#78）：桌機在表單左邊，手機縮成表單上方一小塊（auth.css）。只有文字與內嵌 SVG。 #}
+{% from '_icons.html' import icon %}
+<section class="auth-brand" aria-label="StreamTogether 簡介">
+  <div class="auth-brand-head">
+    <span class="brand-mark auth-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" focusable="false"><path d="M8 5.5v13l11-6.5z"></path></svg></span>
+    <div>
+      <p class="auth-brand-name">StreamTogether</p>
+      <p class="auth-tagline">即時分享，一起參與</p>
+    </div>
+  </div>
+  <ul class="auth-features">
+    <li>{{ icon('bolt', 22) }}<span><strong>低延遲</strong>主播與觀眾以 WebRTC 直接連線，邊看邊聊不脫節。</span></li>
+    <li>{{ icon('chat', 22) }}<span><strong>即時互動</strong>聊天室、彈幕、投票與點歌，所有人同步看到。</span></li>
+    <li>{{ icon('smile', 22) }}<span><strong>表情與禮物</strong>送出表情反應，或用 Demo 點數送禮給主播。</span></li>
+  </ul>
+</section>

@@ -52,7 +52,7 @@ PRODUCTION_ASSET_FILES = (
     "templates/_poll_panel.html",
     "templates/directory.html", "templates/channel_settings.html", "templates/channel_error.html",
     "templates/_channel_card.html", "templates/_channel_profile.html", "templates/_channel_form.html",
-    "templates/_platform_head.html", "templates/_sidebar.html", "templates/_category_browser.html",
+    "templates/_platform_head.html", "templates/_sidebar.html", "templates/_category_browser.html", "templates/_icons.html", "templates/_auth_brand.html",
     "static/css/platform.css", "static/css/shell.css", "static/css/watch.css", "static/css/home.css", "static/css/studio.css", "static/css/polish.css", "static/css/categories.css",
     "static/css/chat-compact.css",
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
@@ -76,7 +76,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/lyrics.js",
     "static/js/cohost-host.js", "static/js/cohost-guest.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
-    "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js",
+    "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js", "static/js/studio-layout.js", "static/js/auth-ui.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )
