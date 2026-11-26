@@ -23,6 +23,8 @@
     <script type="module" src="{{ url_for('static', filename='js/stats-report.js') }}"></script>
     {# 點歌（songs.js，#57）須在 watch.js 之前：它建立 globalThis.StreamTogetherSongs。 #}
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
+    {# 熱度列車（hype.js，#59）須在 watch.js 之前：它建立 globalThis.StreamTogetherHype。 #}
+    <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {# 連線類型（直連／穿透 NAT／經 TURN 中繼）：沿用 watch.js 的 getStats 報告。 #}
@@ -66,6 +68,8 @@
             <div id="caption-layer" class="caption-layer" aria-live="polite"></div>
             <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
             <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
+            {# 熱度列車升級的慶祝特效（#59）：只在這一頁的 DOM，不在影片串流裡。 #}
+            <div id="hype-layer" class="hype-layer" aria-live="polite"></div>
             {# 影片左上角：直播中才顯示；人數由 watch-ui.js 同步資訊列的 #viewer-count。資訊列已有相同內容，不重複朗讀。 #}
             <div class="stage-live" aria-hidden="true">
               <span class="badge badge-live"><span class="badge-on">LIVE</span><span class="badge-off">未開播</span></span>
@@ -121,6 +125,11 @@
               <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
               {# 主播分享螢幕時由 watch.js 依 stream:state 的 screen_sharing 顯示。 #}
               <span id="screen-badge" class="badge badge-screen" hidden>螢幕分享中</span>
+              {# 熱度列車（#59）：表情、留言、送禮累積熱度；直播中才顯示。 #}
+              <div id="hype-meter" class="hype-meter" hidden>
+                <span id="hype-level" class="hype-level">熱度列車 0 級</span>
+                <div id="hype-track" class="hype-track" role="progressbar" aria-label="熱度列車" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="hype-fill" class="hype-fill"></span></div>
+              </div>
               {% if config.COHOST_ENABLED %}{# 連麥中由 cohost-guest.js 顯示「與 某某 連麥中」。 #}
               <span id="cohost-live-badge" class="badge badge-cohost" hidden></span>{% endif %}
             </div>

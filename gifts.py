@@ -199,6 +199,10 @@ def register_gift_handlers(socketio):
                 current_app.logger.error("無法讀取禮物排行榜。")
             else:
                 socketio.emit("gift:leaderboard", leaderboard, namespace=WEBRTC_NAMESPACE)
+        # 熱度列車（hype.py，#59）：送禮依價格加熱度。
+        hype_add = current_app.extensions.get("hype_add")
+        if hype_add is not None:
+            hype_add("gift", gift.price)
         return {"ok": True, "balance": record["balance"], "gift": show}
 
     socketio.on_event("gift:sync", sync, namespace=WEBRTC_NAMESPACE)

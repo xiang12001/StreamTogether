@@ -285,6 +285,7 @@ function updateControls() {
   viewerCount.textContent = String(peers.size);
   // 點歌清單（songs.js，#57）跟著開播、停播讀取或清空；沒載入時不動作。
   globalThis.StreamTogetherSongs?.sync?.();
+  globalThis.StreamTogetherHype?.check?.();
   renderEffects();
   renderLatency();
   renderThumbnail();
@@ -1639,6 +1640,8 @@ globalThis.StreamTogetherDashboard?.attach({ socket });
 globalThis.StreamTogetherAudience?.attach({ socket });
 // 點歌清單（songs.js，#57）：開始唱、跳過（退點）、唱完；沒載入時不動作。
 globalThis.StreamTogetherSongs?.attachHost?.({ socket, live: () => (canUseEffects() ? streamId : null) });
+// 熱度列車（hype.js，#59）：熱度條與升級特效（疊在預覽上，不畫進串流）；沒載入時不動作。
+globalThis.StreamTogetherHype?.attach({ socket, live: () => (canUseEffects() ? streamId : null) });
 
 updateControls();
 loadIce().then((value) => {
