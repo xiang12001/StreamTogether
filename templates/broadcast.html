@@ -22,6 +22,8 @@
     {% endif %}
     {# 連線品質儀表板（connection-dashboard.js，#23）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherDashboard。 #}
     <script type="module" src="{{ url_for('static', filename='js/connection-dashboard.js') }}"></script>
+    {# 在線觀眾與本場統計（audience.js，#25）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherAudience。 #}
+    <script type="module" src="{{ url_for('static', filename='js/audience.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -50,6 +52,9 @@
           <div class="studio-stat"><dt>目前觀看人數</dt><dd id="broadcast-audience" class="stat-value">—</dd></div>
           <div class="studio-stat"><dt>影音連線</dt><dd id="broadcast-viewers">0</dd></div>
           <div class="studio-stat"><dt>已直播</dt><dd id="studio-uptime">—</dd></div>
+          {# 本場峰值與累計不重複觀眾（#25）：同帳號多個分頁算一人，由 audience.js 每 10 秒更新。 #}
+          <div class="studio-stat"><dt>本場峰值</dt><dd id="studio-peak">—</dd></div>
+          <div class="studio-stat"><dt>累計觀眾</dt><dd id="studio-unique">—</dd></div>
         </dl>
         {# 另開分頁：離開這一頁會結束直播。 #}
         <a class="button secondary" href="{{ url_for('channel_page', slug=socket_channel) if config.get('CHANNEL_PAGES_ENABLED') else url_for('watch', channel=socket_channel or none) }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
@@ -374,6 +379,27 @@
             <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
             <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
             <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+          </section>
+          {# 直播結束摘要（#25）：停播後由 audience.js 顯示，下一次開播或按關閉時隱藏。 #}
+          <section id="stream-summary" class="stream-summary card" aria-labelledby="stream-summary-heading" hidden>
+            <h2 id="stream-summary-heading" class="card-title">本場摘要</h2>
+            <dl class="summary-grid">
+              <div><dt>直播時間</dt><dd id="summary-duration">—</dd></div>
+              <div><dt>觀看峰值</dt><dd id="summary-peak">—</dd></div>
+              <div><dt>累計觀眾</dt><dd id="summary-unique">—</dd></div>
+              <div><dt>留言</dt><dd id="summary-chat">—</dd></div>
+            </dl>
+            <p id="summary-title" class="stats-note"></p>
+            <p class="stats-note">同一帳號多個分頁算一人；主播自己的觀看頁不算。摘要只在這一頁，不會存檔。</p>
+            <button id="stream-summary-close" class="secondary-button" type="button">關閉摘要</button>
+          </section>
+          {# 在線觀眾（#25）：只列登入觀眾的名稱，訪客只顯示人數；可直接邀請連麥。由 audience.js 以 textContent 產生。 #}
+          <section id="audience" class="audience card" aria-labelledby="audience-heading">
+            <h2 id="audience-heading" class="card-title">在線觀眾<span class="muted">只列登入觀眾的名稱</span></h2>
+            <p id="audience-status" class="stats-note audience-status" aria-live="polite">開播後顯示在線的登入觀眾；訪客只顯示人數。</p>
+            <ul id="audience-list" class="audience-list" aria-label="在線的登入觀眾"></ul>
+            <p id="audience-guests" class="stats-note"></p>
+            <button id="audience-refresh" class="secondary-button" type="button" disabled>重新整理名單</button>
           </section>
           {# 連線品質儀表板（#23）：每位觀眾約 5 秒回報一次，以「觀眾 1、2…」標示；人數與留言量每 15 秒記一點。
              表格與 SVG 圖表由 connection-dashboard.js 以 textContent／屬性產生，停播後清除。 #}

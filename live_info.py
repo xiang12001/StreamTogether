@@ -67,8 +67,8 @@ def public_live_info(live_room):
         "live": True,
         "title": live_room.title,
         "host_name": live_room.host_name,
-        # 和 viewers:count 相同：已加入觀眾的觀看頁分頁數（含訪客、不含主播連線）。
-        "viewers": len(live_room.viewers),
+        # 和 viewers:count 相同（#25）：同帳號多個分頁算一人、主播自己的觀看頁不算、訪客依連線計算。
+        "viewers": live_room.audience_count(),
         "elapsed_ms": elapsed,
         # 縮圖版本（thumbnail.py，每次上傳換一個隨機字串）；首頁以 /api/live/thumbnail?v=版本 讀圖。還沒有縮圖時為 None。
         "thumbnail": thumbnail["version"] if thumbnail is not None else None,

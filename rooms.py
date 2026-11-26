@@ -161,7 +161,7 @@ class RoomRegistry:
 
         scoped_store = ScopedStore(self.app.extensions["db_store"], context.channel_id)
         context.extensions.update({
-            "webrtc_room": LiveRoom(), "chat_pinned": PinnedMessage(),
+            "webrtc_room": LiveRoom(owner_user_id=context.owner_user_id), "chat_pinned": PinnedMessage(),
             "chat_message_lock": RLock(), "chat_rate_limiter": ChatRateLimiter(),
             "gift_lock": RLock(), "db_store": scoped_store, "chat_store": scoped_store,
             "socketio": self.socketio, "latency": LatencyState(), "live_info": LiveInfoState(),

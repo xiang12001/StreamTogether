@@ -757,3 +757,87 @@
 .dashboard-chart .chart-label-end {
   text-anchor: end;
 }
+/* ===== 在線觀眾與直播結束摘要（#25）===== */
+.audience,
+.stream-summary {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.stream-summary {
+  grid-column: 1 / -1;
+  border-color: var(--accent);
+}
+
+.stream-summary[hidden] {
+  display: none;
+}
+
+.audience p,
+.stream-summary p {
+  margin: 0;
+}
+
+.audience .audience-status {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.audience-list {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 16rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.audience-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.audience-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.audience-entry button,
+.audience > button,
+.stream-summary > button {
+  min-height: 44px;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.summary-grid div {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.summary-grid dt {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.summary-grid dd {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
