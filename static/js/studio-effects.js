@@ -314,6 +314,11 @@ export class FilterPipeline {
   }
 
   // 延遲測試標記：callback(context, width, height) 在每格最後呼叫，畫在濾鏡與小視窗之上；null 代表不畫。
+  // 音樂頻譜（#63）：callback(context, width, height) 畫在來賓之上、延遲測試標記之下；null 代表不畫。
+  setVisualizer(callback) {
+    this.visualizer = typeof callback === "function" ? callback : null;
+  }
+
   setMarker(callback) {
     this.marker = typeof callback === "function" ? callback : null;
   }
@@ -411,6 +416,19 @@ export class FilterPipeline {
     // 小視窗畫失敗只略過小視窗，主畫面這一格照常送出。
     try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
     try { this.drawGuest(width, height); } catch { /* 下一格再試 */ }
+    if (this.visualizer) {
+      try {
+        if (this.contextFilter) context.filter = "none";
+        context.globalCompositeOperation = "source-over";
+        context.globalAlpha = 1;
+        this.visualizer(context, width, height);
+      } catch {
+        // 頻譜畫失敗只略過頻譜。
+      } finally {
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = "source-over";
+      }
+    }
     if (this.marker) {
       try {
         // 標記一律用純黑白、一般合成，不受濾鏡影響。
@@ -619,6 +637,8 @@ export class FilterPipeline {
 // ===== 背景音樂 =====
 export const DEFAULT_MUSIC_VOLUME = 0.5;
 export const DEFAULT_MIC_VOLUME = 1;
+// 自動避讓（#63）時背景音樂降到原本的 30%。
+export const DUCK_RATIO = 0.3;
 
 function defaultAudioContext() {
   return globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -719,7 +739,8 @@ export class AudioMixer {
 
   setMusicVolume(value) {
     this.musicVolume = clampVolume(value, DEFAULT_MUSIC_VOLUME);
-    this.setGain(this.musicGain, this.musicVolume);
+    // 自動避讓（#63）中，手動調整的音量也套用避讓比例。
+    this.setGain(this.musicGain, this.musicVolume * (this.ducked ? DUCK_RATIO : 1));
   }
 
   setMonitor(enabled) {
@@ -770,6 +791,8 @@ export class AudioMixer {
       if (!this.tabGain) {
         this.tabGain = this.context.createGain();
         this.tabGain.connect(this.destination);
+        // 頻譜開著時，後來才接上的分頁聲音也一起分析（#63）。
+        if (this.visualAnalyser) this.tabGain.connect(this.visualAnalyser);
         // 連麥中才接上的分頁聲音，來賓也要聽得到。
         if (this.minusDestination) this.tabGain.connect(this.minusDestination);
       }
@@ -831,6 +854,7 @@ export class AudioMixer {
         this.guestGain = this.context.createGain();
         this.guestGain.connect(this.destination);
         this.guestGain.connect(this.context.destination);
+        if (this.visualAnalyser) this.guestGain.connect(this.visualAnalyser);
         this.setGain(this.guestGain, this.guestVolume);
       }
       this.guestSource = this.context.createMediaStreamSource(stream);
@@ -845,6 +869,56 @@ export class AudioMixer {
   clearGuest() {
     try { this.guestSource?.disconnect(); } catch { /* 已中斷 */ }
     this.guestSource = null;
+  }
+
+  // ===== 音樂視覺化與自動避讓（#63）=====
+  // 頻譜：分析送給觀眾的聲音（麥克風、音樂、分頁聲音、來賓）；第一次需要時才建立，沒開時混音圖不變。
+  analyser() {
+    if (this.closed) return null;
+    if (!this.visualAnalyser) {
+      try {
+        const analyser = this.context.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.8;
+        for (const node of [this.micGain, this.musicGain, this.tabGain, this.guestGain]) node?.connect(analyser);
+        this.visualAnalyser = analyser;
+      } catch {
+        return null;
+      }
+    }
+    return this.visualAnalyser;
+  }
+
+  // 麥克風音量（0～1 的 RMS）：給自動避讓判斷主播有沒有在講話；第一次需要時才建立。
+  micLevel() {
+    if (this.closed) return 0;
+    if (!this.levelAnalyser) {
+      try {
+        const analyser = this.context.createAnalyser();
+        analyser.fftSize = 512;
+        this.micGain.connect(analyser);
+        this.levelAnalyser = analyser;
+        this.levelBuffer = new Float32Array(analyser.fftSize);
+      } catch {
+        return 0;
+      }
+    }
+    this.levelAnalyser.getFloatTimeDomainData(this.levelBuffer);
+    let sum = 0;
+    for (const value of this.levelBuffer) sum += value * value;
+    return Math.sqrt(sum / this.levelBuffer.length);
+  }
+
+  // 壓低或恢復背景音樂：壓低要快（約 0.05 秒），恢復慢一點（約 0.35 秒），聽起來不突兀。
+  setDucked(ducked) {
+    const next = !!ducked;
+    if (this.closed || next === !!this.ducked) return;
+    this.ducked = next;
+    const param = this.musicGain?.gain;
+    if (!param) return;
+    const value = this.musicVolume * (next ? DUCK_RATIO : 1);
+    if (typeof param.setTargetAtTime === "function") param.setTargetAtTime(value, this.context.currentTime || 0, next ? 0.05 : 0.35);
+    else param.value = value;
   }
 
   // 0～1；觀眾與主播喇叭聽到的來賓音量一起調整，0 等於靜音來賓。
@@ -881,7 +955,8 @@ export class AudioMixer {
     this.clearTabAudio();
     this.clearGuest();
     this.disableMixMinus();
-    for (const node of [this.micSource, this.micGain, this.musicGain, this.monitorGain, this.tabGain, this.guestGain]) {
+    for (const node of [this.micSource, this.micGain, this.musicGain, this.monitorGain, this.tabGain, this.guestGain,
+      this.visualAnalyser, this.levelAnalyser]) {
       try { node?.disconnect(); } catch { /* 已中斷 */ }
     }
     this.track?.stop();
