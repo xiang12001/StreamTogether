@@ -23,7 +23,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "captions.py", "CAPTIONS.md",
               "cohost.py", "COHOST.md",
               "connection_stats.py", "CONNECTION-DASHBOARD.md",
-              "audience.py", "AUDIENCE.md",
+              "audience.py", "AUDIENCE.md", "STRESS-TEST.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",

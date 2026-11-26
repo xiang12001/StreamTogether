@@ -62,6 +62,8 @@ def create_app(test_config=None):
         TURN_RELAY_ONLY=settings.get("TURN_RELAY_ONLY") or "0",
         # 連麥（cohost.py，#24）：預設開啟；設 0 時頁面不顯示連麥、伺服器拒絕所有 cohost:* 事件。
         COHOST_ENABLED=settings.get("COHOST_ENABLED") or "1",
+        # 每場觀眾上限（#40）：觀看分頁數，0 代表不限制；部署範本建議 12（主播上傳 6 Mbps ÷ 每人至少 0.5 Mbps）。
+        VIEWER_LIMIT=settings.get("VIEWER_LIMIT") or "0",
         MULTIROOM_ENABLED=settings.get("MULTIROOM_ENABLED", "0") == "1",
         DEFAULT_CHANNEL_SLUG=settings.get("DEFAULT_CHANNEL_SLUG") or None,
     )
@@ -79,6 +81,13 @@ def create_app(test_config=None):
             raise RuntimeError("COHOST_ENABLED 必須是 0 或 1。")
         cohost_setting = cohost_setting.strip() == "1"
     app.config["COHOST_ENABLED"] = bool(cohost_setting)
+    try:
+        viewer_limit = int(str(app.config["VIEWER_LIMIT"]).strip())
+    except ValueError:
+        viewer_limit = -1
+    if not 0 <= viewer_limit <= 1000:
+        raise RuntimeError("VIEWER_LIMIT 必須是 0 至 1000 的整數（0 代表不限制）。")
+    app.config["VIEWER_LIMIT"] = viewer_limit
 
     if not 1 <= app.config["SESSION_HOURS"] <= 168:
         raise RuntimeError("SESSION_HOURS 必須介於 1 至 168 小時。")
