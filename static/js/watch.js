@@ -107,6 +107,9 @@ let automaticRetries = 0;
 let lifecycle = 0;
 let retryVersion = 0;
 let pageActive = true;
+// 觀眾已滿時重新嘗試加入的計時器（#40）。
+const FULL_RETRY_MS = 15_000;
+let fullRetryTimer;
 let giftCatalog = [];
 // null 代表訪客、登入失效或尚未讀到點數。
 let balance = null;
@@ -830,7 +833,20 @@ socket.on("connect", async () => {
       }
     }
   } catch (failure) {
-    if (lifecycle === token && socket.id === sid) error.textContent = mediaErrorMessage(failure);
+    if (lifecycle === token && socket.id === sid) {
+      error.textContent = mediaErrorMessage(failure);
+      // 觀眾已滿（#40）：15 秒後重新連線再試一次，有人離開就能加入。
+      if (failure?.code === "ROOM_FULL") {
+        status.textContent = "這場直播的觀眾已滿，15 秒後自動再試…";
+        clearTimeout(fullRetryTimer);
+        fullRetryTimer = setTimeout(() => {
+          if (pageActive && socket.connected && socket.id === sid) {
+            socket.disconnect();
+            socket.connect();
+          }
+        }, FULL_RETRY_MS);
+      }
+    }
   }
 });
 socket.on("disconnect", () => {

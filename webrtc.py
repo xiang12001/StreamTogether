@@ -468,6 +468,11 @@ def register_webrtc_handlers(socketio):
             if live_room.broadcaster_id == request.sid:
                 return _failure("主播不能使用相同連線加入觀眾。")
             joined = request.sid not in live_room.viewers
+            # 每場觀眾上限（#40）：以觀看連線計算（每個分頁都是主播的一條上傳）；0 代表不限制。已加入的觀眾不受影響。
+            limit = current_app.config.get("VIEWER_LIMIT", 0)
+            if joined and limit and len(live_room.viewers) >= limit:
+                return {"ok": False, "code": "ROOM_FULL", "limit": limit,
+                        "error": f"這場直播的觀眾已滿（最多 {limit} 個觀看分頁），有人離開後會自動幫你加入。"}
             if joined:
                 # 依帳號計算人數（#25）：在房間鎖內查登入，與開播相同；登出時 revoke_broadcast 改回訪客。
                 try:
