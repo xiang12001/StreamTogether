@@ -549,6 +549,8 @@ function finishLatencyRun(run, state) {
   run.detector.stop();
   clearTimeout(run.timer);
   run.results.finish();
+  // 聲音延遲（latency-audio.js）：顯示結果與和畫面延遲的差距；沒載入時不動作。
+  globalThis.StreamTogetherLatencyAudio?.finish?.(run.results.summary());
   renderLatencyTest();
 }
 
@@ -571,12 +573,15 @@ function startLatencyRun(data) {
   });
   latencyRun = run;
   run.precise = run.detector.start();
+  // 聲音延遲（latency-audio.js）：同時偵測直播聲音裡的測試音；沒載入時不動作。
+  void globalThis.StreamTogetherLatencyAudio?.start?.({ video });
   run.timer = setTimeout(() => finishLatencyRun(run, "done"),
     data.lead_in_ms + data.samples * data.interval_ms + data.tail_ms + LATENCY_FINISH_GRACE_MS);
   renderLatencyTest();
   void syncClock(async () => (await request(socket, "latency:clock", {})).server_time).then((clock) => {
     if (latencyRun !== run) return;
     results.setClock(clock);
+    globalThis.StreamTogetherLatencyAudio?.setClock?.(clock);
     renderLatencyTest();
   }, () => {
     if (latencyRun !== run) return;
@@ -596,6 +601,7 @@ socket.on("latency:mark", (data) => {
   const run = latencyRun;
   // 伺服器以多執行緒處理事件，最後一個標記可能晚於結束通知抵達；同一次測試結束後仍收下。
   if (!run || data?.test_id !== run.testId) return;
+  globalThis.StreamTogetherLatencyAudio?.mark?.(data);
   if (run.results.addMark(data.seq, data.sent_at)) renderLatencyTest();
 });
 

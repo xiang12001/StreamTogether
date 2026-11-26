@@ -76,7 +76,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/lyrics.js",
     "static/js/cohost-host.js", "static/js/cohost-guest.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
-    "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js",
+    "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )
