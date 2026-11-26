@@ -55,7 +55,8 @@ test("寬限：每秒倒數，逾時才通知頁面釋放並記下要補送的�
   });
   assert.equal(entered, true);
   assert.equal(recovery.active, true);
-  assert.equal(recovery.disconnected("ping timeout", "s1"), false, "已在寬限中");
+  // 已在寬限中又斷線（例如恢復請求還沒回來）：繼續等、不釋放。原本回 false 會讓頁面立即釋放（「主播自己停播」）。
+  assert.equal(recovery.disconnected("ping timeout", "s1"), true, "已在寬限中，繼續等");
   assert.equal(texts[0], recoveryText(20_000));
   assert.match(texts[0], /剩 20 秒/);
   timers.advance(5_000);

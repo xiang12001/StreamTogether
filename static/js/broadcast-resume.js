@@ -83,7 +83,13 @@ export class BroadcastRecovery {
    * onTick(text) 每秒呼叫一次；onTimeout() 在本機寬限逾時時呼叫（頁面要釋放）。
    */
   disconnected(reason, streamId, { onTick, onTimeout } = {}) {
-    if (!isGraceReason(reason) || !this.session || this.session.streamId !== streamId || this.recovering) return false;
+    if (!isGraceReason(reason) || !this.session || this.session.streamId !== streamId) return false;
+    if (this.recovering) {
+      // 恢復請求還沒回來又斷線（網路不穩時常見）：沿用同一個寬限期限，等下一次連上再送一次，不釋放。
+      // 以前這裡回傳 false，頁面立即釋放裝置，伺服器卻還在寬限中，20 秒後才結束這一場（「主播自己停播」）。
+      this.resuming = false;
+      return true;
+    }
     const deadline = this.now() + this.session.graceMs;
     const recovering = { deadline, timer: null, onTick, onTimeout };
     this.recovering = recovering;
@@ -125,6 +131,13 @@ export class BroadcastRecovery {
     if (typeof result?.resume_token === "string" && this.session) this.session.token = result.resume_token;
     this.cancel();
     return planResume(peers, result?.pairs);
+  }
+
+  // 恢復請求因為又斷線或伺服器沒在時限內回應而失敗：寬限還沒到就繼續等，連上後再送一次。回傳是否繼續等。
+  keepWaiting() {
+    if (!this.recovering || !this.session || this.now() >= this.recovering.deadline) return false;
+    this.resuming = false;
+    return true;
   }
 
   // 恢復失敗：結束寬限，頁面要釋放。
