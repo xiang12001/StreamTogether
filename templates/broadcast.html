@@ -368,18 +368,6 @@
         </section>
 
         <div class="studio-cards">
-          {# 斗內大卡片：一次一張、其餘排隊；禮物越貴停留越久。內容由 gifts.js 以 textContent 產生。 #}
-          <section class="superchat-panel card" aria-labelledby="superchat-heading">
-            <h2 id="superchat-heading" class="card-title">💬 斗內留言<span class="muted">越貴顯示越久</span></h2>
-            <div id="superchat-stage" class="superchat-stage" aria-live="polite"></div>
-            <p id="superchat-empty" class="media-note superchat-empty">開播後，觀眾的禮物與留言會在這裡放大顯示。</p>
-            <p id="superchat-queue" class="superchat-queue" hidden></p>
-          </section>
-          <section class="gift-board card" aria-labelledby="gift-board-heading">
-            <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
-            <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
-            <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
-          </section>
           {# 直播結束摘要（#25）：停播後由 audience.js 顯示，下一次開播或按關閉時隱藏。 #}
           <section id="stream-summary" class="stream-summary card" aria-labelledby="stream-summary-heading" hidden>
             <h2 id="stream-summary-heading" class="card-title">本場摘要</h2>
@@ -392,6 +380,18 @@
             <p id="summary-title" class="stats-note"></p>
             <p class="stats-note">同一帳號多個分頁算一人；主播自己的觀看頁不算。摘要只在這一頁，不會存檔。</p>
             <button id="stream-summary-close" class="secondary-button" type="button">關閉摘要</button>
+          </section>
+          {# 斗內大卡片：一次一張、其餘排隊；禮物越貴停留越久。內容由 gifts.js 以 textContent 產生。 #}
+          <section class="superchat-panel card" aria-labelledby="superchat-heading">
+            <h2 id="superchat-heading" class="card-title">💬 斗內留言<span class="muted">越貴顯示越久</span></h2>
+            <div id="superchat-stage" class="superchat-stage" aria-live="polite"></div>
+            <p id="superchat-empty" class="media-note superchat-empty">開播後，觀眾的禮物與留言會在這裡放大顯示。</p>
+            <p id="superchat-queue" class="superchat-queue" hidden></p>
+          </section>
+          <section class="gift-board card" aria-labelledby="gift-board-heading">
+            <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
+            <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
+            <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
           </section>
           {# 在線觀眾（#25）：只列登入觀眾的名稱，訪客只顯示人數；可直接邀請連麥。由 audience.js 以 textContent 產生。 #}
           <section id="audience" class="audience card" aria-labelledby="audience-heading">
