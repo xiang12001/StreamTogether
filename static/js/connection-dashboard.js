@@ -76,9 +76,11 @@ export class ConnectionDashboard {
   attach({ socket }) {
     this.socket = socket;
     socket.on("stream:state", (state) => {
+      // 主播網路斷線的寬限中（#22）收到同一場的狀態：不是換場，保留表格與圖表。
+      if (globalThis.StreamTogetherResume?.ignoresState(state, this.stream)) return;
       this.setLive(state?.live && state.broadcaster_id === socket.id ? state.stream_id : null);
     });
-    socket.on("disconnect", () => this.setLive(null));
+    socket.on("disconnect", () => { if (!globalThis.StreamTogetherResume?.active) this.setLive(null); });
     socket.on("stats:viewer", (data) => this.update(data));
     socket.on("viewer:left", (data) => this.remove(data?.viewer_id, data?.connection_id));
     socket.on("viewers:count", (data) => {
