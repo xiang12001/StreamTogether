@@ -528,6 +528,14 @@
   display: none;
 }
 
+/* 手機：四個分頁排成兩列，不用左右滑。 */
+@media (max-width: 38rem) {
+  .studio-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ===== 聊天室管理：撐滿右欄高度 ===== */
 .studio-side .host-chat {
   display: flex;
@@ -614,12 +622,6 @@
       "main side"
       "tools side"
       "cards side";
-  }
-
-  .studio-tools {
-    position: static;
-    max-height: none;
-    overflow: visible;
   }
 }
 
