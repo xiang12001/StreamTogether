@@ -240,6 +240,10 @@ def register_chat_handlers(socketio):
             with live_room.lock:
                 if live_room.stream_id is not None:
                     live_room.stream_chat += 1
+            # 熱度列車（hype.py，#59）：留言加熱度；沒有直播時不累積。
+            hype_add = current_app.extensions.get("hype_add")
+            if hype_add is not None:
+                hype_add("chat")
         return result
 
     def save_and_broadcast(data=None):

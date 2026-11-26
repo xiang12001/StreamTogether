@@ -1758,3 +1758,104 @@ body:has(.watch-page.theater-mode) .account-nav {
     padding: var(--space-3) var(--space-3) var(--space-6);
   }
 }
+
+/* ===== 熱度列車（#59）：熱度條與升級特效（DOM 圖層，不畫進串流） ===== */
+.hype-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hype-meter[hidden] {
+  display: none;
+}
+
+.hype-level {
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hype-track {
+  position: relative;
+  width: 7rem;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.hype-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  transition: width 0.4s ease;
+}
+
+.hype-meter[data-level="5"] .hype-fill {
+  background: linear-gradient(90deg, #f472b6, #a78bfa);
+}
+
+.hype-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hype-banner {
+  position: absolute;
+  /* 放在畫面中段，不擋住頂端的禮物特效卡片。 */
+  top: 42%;
+  left: 50%;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: rgba(109, 40, 217, 0.94);
+  font-size: var(--fs-lg);
+  font-weight: 800;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  animation: hype-pop 2.6s ease forwards;
+}
+
+.hype-confetti {
+  position: absolute;
+  top: -10%;
+  font-size: 1.6rem;
+  animation: hype-fall 2.2s ease-in forwards;
+}
+
+@keyframes hype-pop {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.85); }
+  12% { opacity: 1; transform: translate(-50%, 0) scale(1.05); }
+  80% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, 0) scale(1); }
+}
+
+@keyframes hype-fall {
+  from { top: -10%; }
+  to { top: 105%; opacity: 0.2; transform: rotate(320deg); }
+}
+
+/* 減少動態效果：不放彩帶、不動畫，只顯示文字（由 hype.js 在 2.6 秒後移除）。 */
+@media (prefers-reduced-motion: reduce) {
+  .hype-banner {
+    animation: none;
+  }
+
+  .hype-confetti {
+    display: none;
+  }
+
+  .hype-fill {
+    transition: none;
+  }
+}

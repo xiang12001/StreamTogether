@@ -296,8 +296,9 @@ def register_webrtc_handlers(socketio):
     def emit_state(live_room):
         emit("stream:state", live_room.state())
         # 都在 room.lock 內呼叫：聊天室徽章（主播帳號改變時通知）、互動模組（換場時結束舊投票）
-        # 與連麥（停播、換場或主播換連線時結束連麥，cohost.py）。
-        for name in ("chat_host_changed", "interaction_stream_changed", "cohost_stream_changed", "song_stream_changed"):
+        # 與連麥（停播、換場或主播換連線時結束連麥，cohost.py）、點歌（換場退點，songs.py）、熱度列車（換場重設，hype.py）。
+        for name in ("chat_host_changed", "interaction_stream_changed", "cohost_stream_changed", "song_stream_changed",
+                     "hype_stream_changed"):
             callback = current_app.extensions.get(name)
             if callback is not None:
                 callback(live_room)
@@ -598,6 +599,10 @@ def register_webrtc_handlers(socketio):
                 return {"ok": False, "code": "RATE_LIMITED", "error": "表情送出太快，請稍候。"}
             # 送出者自己也會收到，各頁顯示的表情一致。
             emit("reaction:show", {"reaction": code})
+            # 熱度列車（hype.py，#59）：表情加熱度。
+            hype_add = current_app.extensions.get("hype_add")
+            if hype_add is not None:
+                hype_add("reaction")
             return {"ok": True}
 
     def relay(event, data, direction=None):

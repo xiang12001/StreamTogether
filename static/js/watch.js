@@ -955,6 +955,8 @@ globalThis.StreamTogetherCohostGuest?.attach({ socket, configuration: () => conf
 // 連線品質回報（stats-report.js，#23）：沿用每秒的 getStats 報告，約每 5 秒送一次給主播的儀表板；沒載入時不動作。
 // 點歌（songs.js，#57）：清單、點歌與退點通知；沒載入時不動作。
 globalThis.StreamTogetherSongs?.attachViewer?.({ socket, state: () => roomState });
+// 熱度列車（hype.js，#59）：熱度條與升級特效；沒載入時不動作。
+globalThis.StreamTogetherHype?.attach({ socket, live: () => (roomState.live ? roomState.stream_id : null) });
 // 點歌扣點或退點後更新送禮區的點數（伺服器回覆的餘額）。
 window.addEventListener("streamtogether:points", (event) => {
   if (!Number.isInteger(event.detail?.balance)) return;

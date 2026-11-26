@@ -154,6 +154,7 @@ class RoomRegistry:
         from chat import ChatRateLimiter, PinnedMessage
         from cohost import CohostState
         from songs import SongState
+        from hype import HypeState
         from interactions import InteractionState, SlidingWindowLimiter
         from latency import LatencyState
         from live_info import LiveInfoState
@@ -168,7 +169,8 @@ class RoomRegistry:
             "gift_lock": RLock(), "db_store": scoped_store, "chat_store": scoped_store,
             "socketio": self.socketio, "latency": LatencyState(), "live_info": LiveInfoState(),
             "viewer_quality": QualityState(), "thumbnail": ThumbnailState(), "captions": CaptionState(),
-            "cohost": CohostState(), "songs": SongState(), "write_limiter": SlidingWindowLimiter(20, 10),
+            "cohost": CohostState(), "songs": SongState(), "hype": HypeState(),
+            "write_limiter": SlidingWindowLimiter(20, 10),
         })
         with using_room(context):
             state = InteractionState(self.socketio, self.app)

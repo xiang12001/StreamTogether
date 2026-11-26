@@ -26,6 +26,8 @@
     <script type="module" src="{{ url_for('static', filename='js/audience.js') }}"></script>
     {# 點歌清單（songs.js，#57）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherSongs。 #}
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
+    {# 熱度列車（hype.js，#59）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherHype。 #}
+    <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
     {# 主播短暫斷線恢復（broadcast-resume.js，#22）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherResume。 #}
     <script type="module" src="{{ url_for('static', filename='js/broadcast-resume.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
@@ -69,6 +71,11 @@
           <section class="video-panel card" aria-labelledby="preview-heading">
             <div class="card-title">
               <h2 id="preview-heading">本機預覽</h2>
+              {# 熱度列車（#59）：直播中才顯示。 #}
+              <div id="hype-meter" class="hype-meter" hidden>
+                <span id="hype-level" class="hype-level">熱度列車 0 級</span>
+                <div id="hype-track" class="hype-track" role="progressbar" aria-label="熱度列車" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="hype-fill" class="hype-fill"></span></div>
+              </div>
               <div class="preview-tools">
                 <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
                 {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住；文字與 aria-pressed 由 broadcast.js 設定。 #}
@@ -87,6 +94,8 @@
               <canvas id="filter-canvas" class="filter-canvas" hidden aria-hidden="true"></canvas>
               {# 拖曳鏡頭小視窗的把手：蓋在小視窗上、看不見，分享螢幕時由 pip.js 定位；鍵盤用左欄的四個角落按鈕。 #}
               <div id="pip-handle" class="pip-handle" hidden aria-hidden="true" title="拖曳移動我的鏡頭"></div>
+              {# 熱度列車升級的慶祝特效（#59）：疊在預覽上的 DOM 圖層，不畫進送給觀眾的畫面。 #}
+              <div id="hype-layer" class="hype-layer" aria-live="polite"></div>
               {% if config.COHOST_ENABLED %}
               {# 拖曳連麥來賓的把手：連麥中由 cohost-host.js 定位；鍵盤用左欄「連麥」的四個角落按鈕。 #}
               <div id="cohost-handle" class="pip-handle cohost-handle" hidden aria-hidden="true" title="拖曳移動來賓畫面"></div>
