@@ -892,3 +892,99 @@
     pointer-events: auto;
   }
 }
+/* ===== 點歌（#57）：主播後台與觀看頁共用 ===== */
+.song-queue,
+.song-panel {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.song-panel[hidden] {
+  display: none;
+}
+
+.song-queue p,
+.song-panel p {
+  margin: 0;
+}
+
+.song-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--fs-base);
+}
+
+.song-now-line strong {
+  overflow-wrap: anywhere;
+}
+
+.song-now-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.song-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.song-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 44px;
+}
+
+.song-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.song-by {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.song-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.song-actions button,
+.song-form button {
+  min-height: 44px;
+}
+
+.song-form {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.song-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.song-form-row input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.song-count.over-limit {
+  color: var(--danger);
+}

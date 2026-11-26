@@ -297,7 +297,7 @@ def register_webrtc_handlers(socketio):
         emit("stream:state", live_room.state())
         # 都在 room.lock 內呼叫：聊天室徽章（主播帳號改變時通知）、互動模組（換場時結束舊投票）
         # 與連麥（停播、換場或主播換連線時結束連麥，cohost.py）。
-        for name in ("chat_host_changed", "interaction_stream_changed", "cohost_stream_changed"):
+        for name in ("chat_host_changed", "interaction_stream_changed", "cohost_stream_changed", "song_stream_changed"):
             callback = current_app.extensions.get(name)
             if callback is not None:
                 callback(live_room)

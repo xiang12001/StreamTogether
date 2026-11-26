@@ -56,7 +56,8 @@ class ScopedStore:
     SCOPED = frozenset({"recent_messages", "save_message", "send_gift", "gift_leaderboard",
                         "moderate_message", "pinnable_message", "create_poll", "vote_poll",
                         "close_poll", "close_stale_polls", "latest_message_id", "public_poll", "poll_snapshot"})
-    GLOBAL = frozenset({"resolve_login_session", "get_points", "get_points_status", "claim_daily_points"})
+    GLOBAL = frozenset({"resolve_login_session", "get_points", "get_points_status", "claim_daily_points",
+                        "spend_points", "refund_points"})
 
     def __init__(self, store, channel_id):
         self.store = store
@@ -152,6 +153,7 @@ class RoomRegistry:
         from captions import CaptionState
         from chat import ChatRateLimiter, PinnedMessage
         from cohost import CohostState
+        from songs import SongState
         from interactions import InteractionState, SlidingWindowLimiter
         from latency import LatencyState
         from live_info import LiveInfoState
@@ -166,7 +168,7 @@ class RoomRegistry:
             "gift_lock": RLock(), "db_store": scoped_store, "chat_store": scoped_store,
             "socketio": self.socketio, "latency": LatencyState(), "live_info": LiveInfoState(),
             "viewer_quality": QualityState(), "thumbnail": ThumbnailState(), "captions": CaptionState(),
-            "cohost": CohostState(), "write_limiter": SlidingWindowLimiter(20, 10),
+            "cohost": CohostState(), "songs": SongState(), "write_limiter": SlidingWindowLimiter(20, 10),
         })
         with using_room(context):
             state = InteractionState(self.socketio, self.app)
@@ -240,7 +242,8 @@ class RoomSocketIO:
                         "moderation:unmute", "broadcast:start",
                         "broadcast:stop", "broadcast:media", "broadcast:title", "broadcast:thumbnail",
                         "latency:start", "latency:mark", "latency:stop", "quality:report",
-                        "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline"})
+                        "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline",
+                        "song:request", "song:start", "song:skip", "song:finish"})
 
     def __init__(self, socketio, app):
         self.raw = socketio

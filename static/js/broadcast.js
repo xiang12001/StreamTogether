@@ -283,6 +283,8 @@ function updateControls() {
   // 即時字幕（captions.js，由 broadcast.html 在這個檔案之前載入）：直播狀態與麥克風靜音交給字幕模組；沒載入時不動作。
   globalThis.StreamTogetherCaptions?.sync({ socket, streamId: canUseEffects() ? streamId : null, micEnabled });
   viewerCount.textContent = String(peers.size);
+  // 點歌清單（songs.js，#57）跟著開播、停播讀取或清空；沒載入時不動作。
+  globalThis.StreamTogetherSongs?.sync?.();
   renderEffects();
   renderLatency();
   renderThumbnail();
@@ -1635,6 +1637,8 @@ window.addEventListener("pageshow", (event) => {
 globalThis.StreamTogetherDashboard?.attach({ socket });
 // 在線觀眾、本場峰值與累計、直播結束摘要（audience.js，#25）；沒載入時不動作。
 globalThis.StreamTogetherAudience?.attach({ socket });
+// 點歌清單（songs.js，#57）：開始唱、跳過（退點）、唱完；沒載入時不動作。
+globalThis.StreamTogetherSongs?.attachHost?.({ socket, live: () => (canUseEffects() ? streamId : null) });
 
 updateControls();
 loadIce().then((value) => {
