@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
     <script type="module" src="{{ url_for('static', filename='js/directory.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body>
     {% include '_account_nav.html' %}

@@ -1,0 +1,204 @@
+/* 全站 UI 打磨（#67）：對照設計稿統一新功能區塊的間距、字級、滑過效果、空狀態與輸入框。
+   每一頁最後載入；只用 style.css 的設計變數，深淺主題自動一致。不改任何 id 或功能，不載入外部資源。 */
+
+/* ===== 輸入框：補上還沒有樣式的欄位（例如觀看頁的點歌）。:where() 不增加權重，已經有樣式的欄位照舊。 ===== */
+:where(.live-page, .directory-page, .channel-page) :where(input:not([type]), input[type="text"], input[type="search"],
+  input[type="number"], input[type="url"], select, textarea) {
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+:where(.live-page, .directory-page, .channel-page) :where(input, textarea)::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+:where(.live-page, .directory-page, .channel-page) :where(input:not([type]), input[type="text"], input[type="search"],
+  input[type="number"], input[type="url"], select, textarea):disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+:where(.live-page, .directory-page, .channel-page) :where(input:not([type]), input[type="text"], input[type="search"],
+  input[type="number"], input[type="url"], select, textarea):hover:not(:disabled):not(:focus) {
+  border-color: var(--text-faint);
+}
+
+/* style.css 的焦點框沒有包含 select。 */
+select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ===== 按鈕：滑過、按下的回饋一致（顏色已在 style.css，這裡補過渡與按下的位移）。 ===== */
+button,
+.button {
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+button:active:not(:disabled),
+.button:active {
+  transform: translateY(1px);
+}
+
+button.secondary-button:hover:not(:disabled),
+.button.secondary:hover {
+  border-color: var(--border-strong);
+}
+
+/* ===== 卡片標題：新功能的區塊與既有卡片相同（16px 粗體；右側說明 12px 一般字重）。 ===== */
+.live-page .song-heading,
+.live-page .cohost-guest-title {
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.live-page .song-heading {
+  justify-content: space-between;
+}
+
+.live-page .song-heading .muted {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+/* 點歌表單：「歌名」與字數和直播標題欄位相同的小字。 */
+.live-page .song-form label {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.live-page .song-count {
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-page .song-count.over-limit {
+  color: var(--danger);
+}
+
+/* 窄螢幕換行時，「點歌」按鈕和輸入框一樣滿版。 */
+@media (max-width: 30rem) {
+  .live-page .song-form-row button {
+    flex: 1 1 100%;
+  }
+}
+
+.live-page .song-now-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+/* ===== 本場統計的摘要列：連線品質與在線觀眾用同一種樣式。 ===== */
+.live-page .dashboard-summary,
+.live-page .audience-status {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 空狀態：虛線框、置中、淡色字，與「斗內留言」的空狀態相同。 ===== */
+.live-page #song-queue-empty,
+.live-page #song-upcoming-empty,
+.live-page #dashboard-empty,
+.live-page #gift-leaderboard-empty,
+.live-page #cohost-requests-empty,
+.live-page #cohost-online-empty {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-4) var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* 載入中：聊天紀錄的「正在載入…」與空狀態相同的置中淡色字。 */
+.live-page .empty-chat {
+  padding: var(--space-3) 0;
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+/* ===== 列表項目：點歌、在線觀眾的每一列有相同的底色與滑過效果。 ===== */
+.live-page .song-list {
+  padding-left: 0;
+  list-style: none;
+  counter-reset: song;
+}
+
+.live-page .song-item {
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  counter-increment: song;
+  transition: border-color 120ms ease;
+}
+
+.live-page .song-item::before {
+  content: counter(song);
+  min-width: 1.25rem;
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-page .song-item:hover,
+.live-page .audience-list li:hover {
+  border-color: var(--border-strong);
+}
+
+/* ===== 主播後台：控制列的「切換鏡頭」與說明、本場摘要的數字。 ===== */
+.studio-page .switch-camera-note {
+  color: var(--text-muted);
+}
+
+.studio-page .summary-grid dd {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 登入／註冊：切換連結的可點範圍至少 44px。 ===== */
+.auth-switch a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 var(--space-2);
+  font-weight: 600;
+}
+
+/* ===== 減少動態效果時不做過渡與位移。 ===== */
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .button,
+  .live-page .song-item,
+  :where(.live-page, .directory-page, .channel-page) :where(input, select, textarea) {
+    transition: none;
+  }
+
+  button:active:not(:disabled),
+  .button:active {
+    transform: none;
+  }
+}

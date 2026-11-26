@@ -53,7 +53,7 @@ PRODUCTION_ASSET_FILES = (
     "templates/directory.html", "templates/channel_settings.html", "templates/channel_error.html",
     "templates/_channel_card.html", "templates/_channel_profile.html", "templates/_channel_form.html",
     "templates/_platform_head.html", "templates/_sidebar.html",
-    "static/css/platform.css", "static/css/shell.css", "static/css/watch.css", "static/css/home.css", "static/css/studio.css",
+    "static/css/platform.css", "static/css/shell.css", "static/css/watch.css", "static/css/home.css", "static/css/studio.css", "static/css/polish.css",
     "static/css/chat-compact.css",
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
     "static/js/directory.js", "static/js/channel-settings.js", "static/js/platform.js",
