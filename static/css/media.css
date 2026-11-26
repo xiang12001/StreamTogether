@@ -1812,7 +1812,8 @@ body:has(.watch-page.theater-mode) .account-nav {
 
 .hype-banner {
   position: absolute;
-  top: 16%;
+  /* 放在畫面中段，不擋住頂端的禮物特效卡片。 */
+  top: 42%;
   left: 50%;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-pill);
