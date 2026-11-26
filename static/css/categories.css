@@ -38,9 +38,14 @@
 [data-category="learning"] { --cat: var(--cat-learning); }
 [data-category="other"] { --cat: var(--cat-other); }
 
+/* 沒有分類（或還沒載入）時用淡色。 */
+.category-tag:not([data-category]),
+.category-card:not([data-category]) {
+  --cat: var(--text-muted);
+}
+
 /* ===== 分類標籤：精選直播卡片、觀看頁資訊列、左側欄、分類清單 ===== */
 .category-tag {
-  --cat: var(--text-muted);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -104,7 +109,6 @@
 }
 
 .category-card {
-  --cat: var(--text-muted);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto auto;
@@ -246,6 +250,17 @@
 .category-stream-live {
   color: var(--text-muted);
   font-size: var(--fs-sm);
+}
+
+.category-stream-live::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--live);
+  vertical-align: 1px;
 }
 
 .category-empty {

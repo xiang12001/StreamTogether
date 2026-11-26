@@ -106,7 +106,8 @@ export class CategoryBrowser {
     const body = make("span", "category-stream-text");
     body.append(make("strong", "category-stream-title", stream.title || "主播正在直播"),
       make("span", "category-stream-host", stream.host || "直播間"));
-    const live = make("span", "category-stream-live", `● ${formatViewers(stream.viewers)} 人觀看`);
+    // 紅點由 categories.css 的 ::before 畫。
+    const live = make("span", "category-stream-live", `${formatViewers(stream.viewers)} 人觀看`);
     link.append(tag, body, live);
     const item = make("li", "category-stream");
     item.append(link);
