@@ -168,6 +168,11 @@ export class CohostHost {
     void this.end("failed", "混音失敗，連麥已結束；麥克風改回原音。");
   }
 
+  // 主播網路斷線進入寬限（#22）：伺服器已結束連麥並通知來賓；本機照結束順序復原，直播繼續。
+  suspend() {
+    if (this.session) void this.teardown("網站連線中斷，連麥已結束；恢復後可以再邀請。");
+  }
+
   // 停播或斷線：直接釋放，不再換軌（觀眾連線也正在關閉）；伺服器會通知來賓。
   reset() {
     const session = this.session;

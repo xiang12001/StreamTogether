@@ -107,6 +107,21 @@ let automaticRetries = 0;
 let lifecycle = 0;
 let retryVersion = 0;
 let pageActive = true;
+// 主播短暫斷線（#22）：寬限截止時間（伺服器時間，毫秒）；沒有寬限時為 null。寬限中暫停自動重試，
+// 影音在這段期間壞掉時記下 needsRepair，等主播恢復後再重新配對。
+let hostRecovering = null;
+let needsRepair = false;
+let recoveryTimer;
+
+function recoveryStatus() {
+  const left = Math.max(0, Math.ceil((hostRecovering - (Date.now() + serverOffset)) / 1000));
+  status.textContent = `主播連線不穩，正在恢復…（剩 ${left} 秒）。畫面若還在播放就不用重新整理。`;
+}
+
+function endRecovery() {
+  hostRecovering = null;
+  clearInterval(recoveryTimer);
+}
 // 觀眾已滿時重新嘗試加入的計時器（#40）。
 const FULL_RETRY_MS = 15_000;
 let fullRetryTimer;
@@ -264,7 +279,8 @@ giftMessage.addEventListener("input", () => {
 });
 
 function updateControls() {
-  retry.disabled = !socket.connected || retrying || !roomState.live;
+  // 主播恢復中（#22）先不重新配對：主播回來後會自動處理。
+  retry.disabled = !socket.connected || retrying || !roomState.live || hostRecovering !== null;
   // 沒在直播或連線中斷時停用表情；伺服器同樣會拒絕。
   for (const [, button] of reactionButtons) button.disabled = !socket.connected || !roomState.live;
   updateGiftControls();
@@ -695,6 +711,11 @@ function scheduleRetry(value, delay) {
   clearTimeout(retryTimer);
   retryTimer = setTimeout(() => {
     if (!isCurrent(value) || !socket.connected) return;
+    // 主播恢復中（#22）：現在重新配對主播也收不到，等恢復後再做。
+    if (hostRecovering !== null) {
+      needsRepair = true;
+      return;
+    }
     if (automaticRetries >= 2) {
       error.textContent = "影音連線未成功，請按重新連線；不同網路可能需要後續 TURN 中繼。";
       return;
@@ -708,14 +729,42 @@ function signal(event, value, payload) {
   if (!isCurrent(value)) return Promise.resolve();
   return request(socket, event, {
     target_id: value.peerId, stream_id: value.streamId, connection_id: value.connectionId, ...payload,
-  }).catch((failure) => { if (isCurrent(value)) error.textContent = mediaErrorMessage(failure); });
+  }).catch((failure) => {
+    // 主播恢復中（#22）伺服器暫時不轉送，不是錯誤。
+    if (isCurrent(value) && failure?.code !== "HOST_RECONNECTING") error.textContent = mediaErrorMessage(failure);
+  });
 }
 
 socket.on("stream:state", (state) => {
   if (offlineBanner) offlineBanner.hidden = state.live === true;
   const changed = state.stream_id !== roomState.stream_id;
   roomState = state;
+  // 主播短暫斷線（#22）：同一場、正在恢復時不關閉影音，顯示倒數；恢復後只換成主播的新連線。
+  // 寬限中才連上的觀眾（changed）也顯示倒數，主播恢復後由伺服器配對。
+  if (state.live) {
+    if (state.reconnecting && Number.isFinite(state.resume_deadline)) {
+      if (hostRecovering === null) {
+        clearInterval(recoveryTimer);
+        recoveryTimer = setInterval(() => { if (hostRecovering !== null) recoveryStatus(); }, 1000);
+      }
+      hostRecovering = state.resume_deadline;
+      recoveryStatus();
+    } else {
+      const recovered = hostRecovering !== null;
+      endRecovery();
+      if (peer && peer.peerId !== state.broadcaster_id) peer.peerId = state.broadcaster_id;
+      if (recovered) {
+        status.textContent = peer ? "主播連線已恢復，繼續播放。" : "主播連線已恢復，正在建立影音連線…";
+        if (needsRepair) {
+          needsRepair = false;
+          void reconnect();
+        }
+      }
+    }
+  }
   if (!state.live || changed) {
+    if (!state.live || !state.reconnecting) endRecovery();
+    needsRepair = false;
     lifecycle += 1;
     retryVersion += 1;
     retrying = false;
@@ -850,6 +899,8 @@ socket.on("connect", async () => {
   }
 });
 socket.on("disconnect", () => {
+  endRecovery();
+  needsRepair = false;
   lifecycle += 1;
   retryVersion += 1;
   closePeer();

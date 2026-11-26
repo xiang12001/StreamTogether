@@ -24,6 +24,8 @@
     <script type="module" src="{{ url_for('static', filename='js/connection-dashboard.js') }}"></script>
     {# 在線觀眾與本場統計（audience.js，#25）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherAudience。 #}
     <script type="module" src="{{ url_for('static', filename='js/audience.js') }}"></script>
+    {# 主播短暫斷線恢復（broadcast-resume.js，#22）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherResume。 #}
+    <script type="module" src="{{ url_for('static', filename='js/broadcast-resume.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>

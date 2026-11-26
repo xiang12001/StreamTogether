@@ -64,6 +64,8 @@ def create_app(test_config=None):
         COHOST_ENABLED=settings.get("COHOST_ENABLED") or "1",
         # 每場觀眾上限（#40）：觀看分頁數，0 代表不限制；部署範本建議 12（主播上傳 6 Mbps ÷ 每人至少 0.5 Mbps）。
         VIEWER_LIMIT=settings.get("VIEWER_LIMIT") or "0",
+        # 主播網路斷線後保留同一場的寬限秒數（#22）。
+        BROADCAST_RESUME_GRACE_SECONDS=settings.get("BROADCAST_RESUME_GRACE_SECONDS") or "20",
         MULTIROOM_ENABLED=settings.get("MULTIROOM_ENABLED", "0") == "1",
         DEFAULT_CHANNEL_SLUG=settings.get("DEFAULT_CHANNEL_SLUG") or None,
     )
@@ -88,6 +90,13 @@ def create_app(test_config=None):
     if not 0 <= viewer_limit <= 1000:
         raise RuntimeError("VIEWER_LIMIT 必須是 0 至 1000 的整數（0 代表不限制）。")
     app.config["VIEWER_LIMIT"] = viewer_limit
+    try:
+        grace = float(str(app.config["BROADCAST_RESUME_GRACE_SECONDS"]).strip())
+    except ValueError:
+        grace = -1
+    if not 0 < grace <= 120:
+        raise RuntimeError("BROADCAST_RESUME_GRACE_SECONDS 必須介於 1 至 120 秒。")
+    app.config["BROADCAST_RESUME_GRACE_SECONDS"] = grace
 
     if not 1 <= app.config["SESSION_HOURS"] <= 168:
         raise RuntimeError("SESSION_HOURS 必須介於 1 至 168 小時。")

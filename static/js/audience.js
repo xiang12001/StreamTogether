@@ -54,9 +54,11 @@ export class AudiencePanel {
   attach({ socket }) {
     this.socket = socket;
     socket.on("stream:state", (state) => {
+      // 主播網路斷線的寬限中（#22）收到同一場的狀態：不是換場，保留名單與統計。
+      if (globalThis.StreamTogetherResume?.ignoresState(state, this.stream)) return;
       this.setLive(state?.live && state.broadcaster_id === socket.id ? state.stream_id : null);
     });
-    socket.on("disconnect", () => this.setLive(null, { summary: false }));
+    socket.on("disconnect", () => { if (!globalThis.StreamTogetherResume?.active) this.setLive(null, { summary: false }); });
     // 人數變動時盡快更新名單，但最多每 2 秒一次。
     socket.on("viewers:count", () => { if (this.stream) this.schedule(THROTTLE_MS); });
     this.render();

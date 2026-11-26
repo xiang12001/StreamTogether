@@ -1168,6 +1168,8 @@ musicMonitor.addEventListener("change", () => {
 
 function releaseMedia() {
   studioUptime.stop();
+  // 主播短暫斷線恢復（broadcast-resume.js，#22）：這一場的恢復資料一併忘記；沒載入時不動作。
+  globalThis.StreamTogetherResume?.ended();
   for (const viewerId of [...peers.keys()]) closePeer(viewerId, { rebalance: false });
   waitingViewers.clear();
   // 延遲測試跟著直播結束（伺服器停播時也會清除）；沒有測試時清掉上一場的說明。
@@ -1241,7 +1243,8 @@ async function addViewer(info) {
     onState: (state) => {
       if (!currentPeer(peer)) return;
       if (state === "connected") clearTimeout(peer.timer);
-      if (state === "failed") {
+      // 主播網路斷線的寬限中（#22）不關閉：恢復後對沒有連上的觀眾統一做 ICE restart。
+      if (state === "failed" && !globalThis.StreamTogetherResume?.active) {
         closePeer(peer.viewerId);
         error.textContent = "有觀眾的影音連線失敗，觀眾可按重新連線。";
       }
@@ -1257,7 +1260,7 @@ async function addViewer(info) {
   const audio = globalThis.StreamTogetherCohost?.audioFor(peer.viewerId) ?? outgoingAudio;
   peer.session.addLocalStream(localStream, [outgoingVideo, audio].filter(Boolean));
   peer.timer = setTimeout(() => {
-    if (currentPeer(peer) && peer.session.pc.connectionState !== "connected") {
+    if (currentPeer(peer) && peer.session.pc.connectionState !== "connected" && !globalThis.StreamTogetherResume?.active) {
       closePeer(peer.viewerId);
       error.textContent = "有觀眾尚未連線成功，請觀眾重新連線並檢查網路。";
     }
@@ -1282,6 +1285,8 @@ async function stopBroadcast(message = "直播已停止，攝影機與麥克風�
   const token = ++generation;
   const previousId = streamId || (roomState.broadcaster_id === socket.id ? roomState.stream_id : null);
   const registrationPending = claiming;
+  // 寬限中按停止（#22）：本機立即釋放，重新連上網站後再通知伺服器（帶著 resume_token）。
+  if (globalThis.StreamTogetherResume?.active) globalThis.StreamTogetherResume.stopWhileRecovering();
   releaseMedia();
   stopping = true;
   status.textContent = message;
@@ -1383,6 +1388,8 @@ start.addEventListener("click", async () => {
     claiming = starting = false;
     roomState = result.state;
     streamId = result.state.stream_id;
+    // 記住這一場的 resume_token，網路斷線後憑它恢復同一場（#22）。
+    globalThis.StreamTogetherResume?.started(result);
     // 新的一場從空白排行榜開始；之後由 gift:leaderboard 推播更新。
     leaderboard.reset(streamId);
     // 上一場延遲測試的說明不帶到新的一場。
@@ -1413,6 +1420,8 @@ stop.addEventListener("click", () => { void stopBroadcast(); });
 // 把攝影機、麥克風與螢幕分享狀態告訴伺服器，觀眾頁據此顯示；依序送出，不會後送先到。
 function reportMedia() {
   if (!localStream || !streamId) return;
+  // 寬限中送不出去；恢復後會重送一次（#22）。
+  if (globalThis.StreamTogetherResume?.active) return;
   const token = generation;
   const payload = {
     stream_id: streamId,
@@ -1446,6 +1455,11 @@ camera.addEventListener("click", () => toggleTracks("video"));
 mic.addEventListener("click", () => toggleTracks("audio"));
 
 socket.on("stream:state", (state) => {
+  // 寬限或恢復中收到同一場的狀態（寬限通知、重新連線時的目前狀態）：不是換場，不釋放（#22）。
+  if (globalThis.StreamTogetherResume?.ignoresState(state, streamId)) {
+    updateControls();
+    return;
+  }
   roomState = state;
   if (state.live) studioUptime.start(elapsedSince(state.started_at));
   else studioUptime.stop();
@@ -1509,8 +1523,87 @@ socket.on("viewers:count", (data) => {
   const count = data?.count;
   audienceCount.textContent = Number.isInteger(count) && count >= 0 ? count.toLocaleString("zh-TW") : "—";
 });
-socket.on("connect", updateControls);
-socket.on("disconnect", () => {
+// ===== 主播短暫斷線恢復（#22）=====
+// 恢復成功：伺服器先廣播新的 stream:state 再回 ACK；這裡比對配對快照、關閉已離開的、對沒連上的做 ICE restart，
+// 重送鏡頭與麥克風狀態，恢復縮圖計時。失敗就照原本的停播流程釋放。
+async function restartPeer(peer) {
+  if (!peer || !currentPeer(peer)) return;
+  try {
+    const description = await peer.session.restartIce();
+    if (description && currentPeer(peer)) await signal("webrtc:offer", peer, { description });
+  } catch {
+    if (currentPeer(peer)) closePeer(peer.viewerId);
+  }
+}
+
+async function resumeBroadcast(recovery) {
+  const token = generation;
+  const before = [...peers.values()];
+  const payload = recovery.resumePayload(before.map((peer) => peer.connectionId));
+  if (!payload) return;
+  status.textContent = "已重新連上網站，正在恢復直播…";
+  try {
+    const result = await request(socket, "broadcast:resume", payload);
+    if (generation !== token || !localStream) return;
+    roomState = result.state;
+    // 只比對送出恢復時已有的連線；ACK 前收到 viewer:joined 新建的連線不受影響。
+    const plan = recovery.resumed(result, before.filter((peer) => peers.get(peer.viewerId) === peer).map((peer) => ({
+      viewerId: peer.viewerId, connectionId: peer.connectionId, state: peer.session.pc.connectionState,
+    })));
+    for (const viewerId of plan.close) closePeer(viewerId, { rebalance: false });
+    for (const { viewerId, quality: chosen } of plan.keep) {
+      const peer = peers.get(viewerId);
+      const next = normalizeQuality(chosen);
+      if (peer && next !== peer.quality) {
+        peer.quality = next;
+        void applyQuality(peer);
+      }
+    }
+    for (const viewerId of plan.restart) void restartPeer(peers.get(viewerId));
+    void rebalanceBitrates();
+    reportMedia();
+    thumbnails.start();
+    error.textContent = "";
+    status.textContent = "直播中（網站連線中斷後已恢復，仍是同一場直播）。";
+  } catch (failure) {
+    if (generation !== token) return;
+    recovery.failed();
+    ++generation;
+    releaseMedia();
+    status.textContent = `無法恢復直播：${mediaErrorMessage(failure)}`;
+  }
+  updateControls();
+}
+
+socket.on("connect", () => {
+  const recovery = globalThis.StreamTogetherResume;
+  // 本機寬限逾時或寬限中按了停止：重新連上後通知伺服器結束那一場，不必等伺服器自己的期限。
+  const pending = recovery?.takePendingStop();
+  if (pending) void request(socket, "broadcast:stop", pending).catch(() => {});
+  if (recovery?.active && localStream && streamId) void resumeBroadcast(recovery);
+  updateControls();
+});
+socket.on("disconnect", (reason) => {
+  // 網路層斷線（transport close 等）而且正在直播：進入寬限，保留鏡頭、麥克風、觀眾連線與效果，
+  // 等 Socket.IO 自動重連後恢復同一場（#22）。其他原因照舊立即停播並釋放裝置。
+  const recovery = globalThis.StreamTogetherResume;
+  if (localStream && streamId && !starting && !stopping && recovery?.disconnected(reason, streamId, {
+    onTick: (text) => { status.textContent = text; },
+    onTimeout: () => {
+      ++generation;
+      releaseMedia();
+      status.textContent = "網站連線沒有在時間內恢復，直播已結束並釋放裝置；連線恢復後請重新開播。";
+      updateControls();
+    },
+  })) {
+    if (latency) endLatency(latency, "網站連線中斷，延遲測試已取消。", "cancelled");
+    thumbnails.stop();
+    // 伺服器進入寬限時已結束連麥；本機照結束順序復原畫面與聲音。
+    globalThis.StreamTogetherCohost?.suspend?.();
+    audienceCount.textContent = "—";
+    updateControls();
+    return;
+  }
   ++generation;
   releaseMedia();
   stopping = false;

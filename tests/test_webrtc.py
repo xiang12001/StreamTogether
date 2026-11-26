@@ -107,6 +107,8 @@ class WebRTCTests(unittest.TestCase):
             "live": False, "broadcaster_id": None, "stream_id": None, "title": "",
             "host_name": "", "started_at": None,
             "camera_enabled": False, "mic_enabled": False, "screen_sharing": False,
+            # #22 方案 A：主播斷線寬限的兩個欄位；沒有寬限時為 False／None。
+            "reconnecting": False, "resume_deadline": None,
         })
         state = self.start(host)
         result = self.send(other, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})

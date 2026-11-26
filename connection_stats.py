@@ -85,7 +85,8 @@ def register_connection_stats_handlers(socketio):
         live_room = extension("webrtc_room")
         with live_room.lock:
             sid = request.sid
-            if (sid not in live_room.viewers or live_room.broadcaster_id is None
+            # 主播斷線寬限中（#22）主播收不到，視同沒有配對。
+            if (sid not in live_room.viewers or not live_room.host_reachable()
                     or data["stream_id"] != live_room.stream_id or live_room.pairs.get(sid) != data["connection_id"]):
                 return _failure("NOT_PAIRED", "目前沒有和主播連線，不需要回報。")
             # 通過配對檢查才計數。

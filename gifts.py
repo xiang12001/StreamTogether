@@ -154,6 +154,9 @@ def register_gift_handlers(socketio):
                 return _failure("NOT_VIEWER", "請先加入觀眾，才能送禮。")
             if live_room.broadcaster_id is None or live_room.broadcaster_user_id is None:
                 return _failure("NOT_LIVE", "目前沒有直播，無法送禮。")
+            # 主播斷線寬限中（#22）：主播頁收不到斗內卡片與語音，先拒絕、不扣點。
+            if live_room.reconnecting is not None:
+                return _failure("HOST_RECONNECTING", "主播連線恢復中，請稍後再送；這次沒有扣點。")
             # 記下按下當時的場次；交易期間主播剛好停播，這筆仍算在原本那一場。
             stream_id = live_room.stream_id
             receiver_id = live_room.broadcaster_user_id

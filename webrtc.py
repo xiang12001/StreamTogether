@@ -2,8 +2,10 @@
 
 from collections import deque
 from dataclasses import dataclass, field
+import hmac
 from ipaddress import IPv6Address
 import re
+import secrets
 from threading import RLock
 import time
 import unicodedata
@@ -37,6 +39,11 @@ SIGNAL_LIMITS = {"webrtc:ice": 120, "webrtc:offer": 30, "webrtc:answer": 30}
 # 主播送給觀眾、觀眾送給主播各自計數，一方送太多不會用掉另一方的額度。
 HOST_TO_VIEWER = "host_to_viewer"
 VIEWER_TO_HOST = "viewer_to_host"
+# 主播短暫斷線無感恢復（#22）：只有網路層的斷線才進入寬限（白名單），其他原因照舊立即停播。
+GRACE_REASONS = frozenset({"transport close", "transport error", "ping timeout"})
+DEFAULT_RESUME_GRACE_SECONDS = 20
+MAX_RESUME_TOKEN_LENGTH = 128
+HOST_RECONNECTING = {"ok": False, "code": "HOST_RECONNECTING", "error": "主播連線恢復中，請稍後再試。"}
 
 
 def ice_servers_from_setting(value):
@@ -98,6 +105,13 @@ class LiveRoom:
     stream_chat: int = 0
     # 上一場的摘要（停播時留下，只給同一次登入的主播讀取；下一次開播時清除）。
     last_summary: dict | None = None
+    # 主播斷線寬限（#22）：None，或 {generation, deadline（monotonic）, deadline_ms（Unix 毫秒）, event}。
+    # 寬限期間 broadcaster_id 仍是已斷線的舊 SID，stream_id、配對、標題、縮圖等都保留。
+    reconnecting: dict | None = None
+    # 每次進入寬限加一；計時器以此判斷自己是否已經過期。
+    resume_generation: int = 0
+    # 開播時產生、只放在開播 ACK 給主播頁；恢復成功就換新，停播清除。不放進 state()。
+    resume_token: str | None = None
     pairs: dict = field(default_factory=dict)
     # 每一對配對的 signaling 限流紀錄（#20）：connection_id → {(方向, 事件): deque[放行時間]}。
     # 只在 relay 通過配對驗證後建立，不以 target_id 為 key；remove_pair（觀眾離開、viewer:retry 換新
@@ -181,7 +195,14 @@ class LiveRoom:
             "camera_enabled": self.camera_enabled,
             "mic_enabled": self.mic_enabled,
             "screen_sharing": self.screen_sharing,
+            # 主播斷線寬限（#22）：觀看頁據此顯示「正在恢復」與倒數，不關閉仍可用的影音。
+            "reconnecting": self.reconnecting is not None,
+            "resume_deadline": self.reconnecting["deadline_ms"] if self.reconnecting else None,
         }
+
+    def host_reachable(self):
+        """呼叫端須持有 lock：主播的連線仍在線上（寬限期間舊 SID 已斷線，送給它的事件會遺失；多房間會被拒）。"""
+        return self.broadcaster_id is not None and self.broadcaster_id in self.connected
 
 
 def _failure(message):
@@ -303,6 +324,7 @@ def register_webrtc_handlers(socketio):
         # 觀眾先準備好，才通知主播建立 offer；兩端用雙重世代識別過期封包。
         emit("peer:prepare", {"peer_id": live_room.broadcaster_id, **generation}, viewer_id)
         # 附上這位觀眾記住的畫質，主播建立連線時就直接套用（重新連線、重新開播都一樣）。
+        # 寬限期間不會配對（viewer:join、viewer:retry 都延到恢復時），這裡的主播一定在線上。
         emit("viewer:joined", {
             "viewer_id": viewer_id, **generation,
             "quality": live_room.viewer_quality.get(viewer_id, AUTO_QUALITY),
@@ -312,7 +334,8 @@ def register_webrtc_handlers(socketio):
         connection_id = live_room.pairs.pop(viewer_id, None)
         # 這一對的限流紀錄跟著配對移除（觀眾離開；viewer:retry 先移除舊配對，再以新 connection_id 從零計數）。
         live_room.signal_times.pop(connection_id, None)
-        if connection_id and live_room.broadcaster_id:
+        # 寬限期間主播收不到（多房間也不允許送給已斷線的 SID）；恢復 ACK 的配對快照會補上。
+        if connection_id and live_room.host_reachable():
             emit("viewer:left", {
                 "viewer_id": viewer_id, "stream_id": live_room.stream_id,
                 "connection_id": connection_id,
@@ -331,6 +354,9 @@ def register_webrtc_handlers(socketio):
         live_room.stream_peak = 0
         live_room.stream_audience = set()
         live_room.stream_chat = 0
+        # 寬限計時器立即結束（房間的背景工作數歸零）；恢復用的 token 失效。
+        cancel_grace(live_room)
+        live_room.resume_token = None
         live_room.broadcaster_id = None
         live_room.broadcaster_session_id = None
         live_room.broadcaster_user_id = None
@@ -352,6 +378,55 @@ def register_webrtc_handlers(socketio):
         emit_state(live_room)
         # 不再有開播主播：主播帳號另開的觀看頁（單房間）重新算進人數；沒有變化時不重送。
         refresh_audience(live_room)
+
+    def cancel_grace(live_room):
+        grace = live_room.reconnecting
+        live_room.reconnecting = None
+        if grace is not None:
+            grace["event"].set()
+
+    def grace_seconds():
+        return current_app.config.get("BROADCAST_RESUME_GRACE_SECONDS", DEFAULT_RESUME_GRACE_SECONDS)
+
+    def begin_grace(live_room):
+        """呼叫端須持有 lock：主播網路斷線，保留這一場並開始倒數；期限到了才 stop()。"""
+        seconds = grace_seconds()
+        live_room.resume_generation += 1
+        generation = live_room.resume_generation
+        event = socketio.server.eio.create_event()
+        live_room.reconnecting = {
+            "generation": generation, "deadline": live_room.clock() + seconds,
+            "deadline_ms": live_room.now_ms() + int(seconds * 1000), "event": event,
+        }
+        # 延遲測試需要主播持續畫標記：寬限開始時結束，通知各觀眾頁。
+        test = live_room.latency_test
+        if test is not None:
+            live_room.latency_test = None
+            emit("latency:test", {"phase": "end", "test_id": test["test_id"], "stream_id": test["stream_id"],
+                                  "reason": "cancelled"})
+        # 連麥（cohost.py）：主播進入寬限就直接結束，恢復後要重新邀請。
+        end_cohost = current_app.extensions.get("cohost_end")
+        if end_cohost is not None:
+            end_cohost("host_unavailable")
+        emit_state(live_room)
+        socketio.start_background_task(grace_timer, live_room, generation, event, seconds)
+
+    def grace_timer(live_room, generation, event, seconds):
+        # 在背景工作執行（多房間時在房間 context 內，並計入 tasks）；恢復、停播或登出會提前叫醒。
+        event.wait(seconds)
+        with live_room.lock:
+            grace = live_room.reconnecting
+            if grace is not None and grace["generation"] == generation:
+                stop(live_room)
+
+    def expire_grace(live_room):
+        """測試與維運用：寬限期限已過就停播；回傳是否停播。呼叫端不必持有 lock。"""
+        with live_room.lock:
+            grace = live_room.reconnecting
+            if grace is None or live_room.clock() < grace["deadline"]:
+                return False
+            stop(live_room)
+            return True
 
     def publisher_authorization(live_room, require_owner=False):
         """回傳 (failure, user)；通過時 failure 為 None，開播用 user 記錄主播帳號。"""
@@ -395,8 +470,12 @@ def register_webrtc_handlers(socketio):
                 return _failure("此連線已離線，請重新連線。")
             if live_room.broadcaster_id:
                 if live_room.broadcaster_id == request.sid:
-                    return {"ok": True, "state": live_room.state()}
-                return _failure("目前已有主播正在直播。")
+                    return {"ok": True, "state": live_room.state(), **resume_fields(live_room)}
+                # 寬限期間同一位主播重新開播（例如重新整理主播頁，新頁面沒有 resume_token）：結束舊場、開新場。
+                if live_room.reconnecting is not None and user["id"] == live_room.broadcaster_user_id:
+                    stop(live_room)
+                else:
+                    return _failure("目前已有主播正在直播。")
             live_room.viewers.discard(request.sid)
             live_room.viewer_accounts.pop(request.sid, None)
             # 主播連線不再是觀眾，畫質選擇也一併移除。
@@ -418,10 +497,12 @@ def register_webrtc_handlers(socketio):
             live_room.stream_audience = set()
             live_room.stream_chat = 0
             emit_state(live_room)
+            # 只放在 ACK 給這個主播頁：網路斷線後憑它恢復同一場（#22）。
+            live_room.resume_token = secrets.token_urlsafe(24)
             for viewer_id in sorted(live_room.viewers):
                 pair(live_room, viewer_id)
             refresh_audience(live_room)
-            return {"ok": True, "state": live_room.state()}
+            return {"ok": True, "state": live_room.state(), **resume_fields(live_room)}
 
     def broadcaster_matches(live_room, data):
         return (
@@ -435,7 +516,7 @@ def register_webrtc_handlers(socketio):
             failure, _ = publisher_authorization(live_room, require_owner=True)
             if failure:
                 return failure
-            if not broadcaster_matches(live_room, data):
+            if not broadcaster_matches(live_room, data) and not token_matches(live_room, data):
                 return _failure("直播已結束，或此連線不是目前主播。")
             stop(live_room)
             return {"ok": True}
@@ -483,7 +564,8 @@ def register_webrtc_handlers(socketio):
                     "user_id": user["id"], "name": user["username"], "token": session_token_hash(),
                 } if user is not None else None
             live_room.viewers.add(request.sid)
-            if live_room.broadcaster_id and request.sid not in live_room.pairs:
+            # 寬限期間先不配對（主播的舊 SID 收不到 viewer:joined）；恢復時補配對。
+            if live_room.broadcaster_id and request.sid not in live_room.pairs and live_room.reconnecting is None:
                 pair(live_room, request.sid)
             # 重複 join 不改變人數，也不重發；同帳號的新分頁人數不變時也不重發。
             if joined:
@@ -497,7 +579,7 @@ def register_webrtc_handlers(socketio):
             if request.sid not in live_room.viewers:
                 return _failure("請先加入觀眾。")
             remove_pair(live_room, request.sid)
-            if live_room.broadcaster_id:
+            if live_room.broadcaster_id and live_room.reconnecting is None:
                 pair(live_room, request.sid)
             return {"ok": True, "state": live_room.state()}
 
@@ -546,6 +628,9 @@ def register_webrtc_handlers(socketio):
                 allowed = direction != "answer"
                 origin = HOST_TO_VIEWER
             elif target == live_room.broadcaster_id:
+                # 寬限期間主播的舊 SID 已斷線：不轉發、不計入限流，觀看頁不顯示錯誤（#22）。
+                if live_room.reconnecting is not None:
+                    return dict(HOST_RECONNECTING)
                 viewer_id = sender
                 allowed = direction != "offer"
                 origin = VIEWER_TO_HOST
@@ -575,7 +660,11 @@ def register_webrtc_handlers(socketio):
             live_room.reaction_times.pop(request.sid, None)
             live_room.viewer_quality.pop(request.sid, None)
             if request.sid == live_room.broadcaster_id:
-                stop(live_room)
+                # 網路層斷線（白名單）進入寬限，保留同一場；其他原因（關頁、按停止、伺服器斷線）立即停播。
+                if reason in GRACE_REASONS and live_room.stream_id is not None and live_room.reconnecting is None:
+                    begin_grace(live_room)
+                else:
+                    stop(live_room)
             elif request.sid in live_room.viewers:
                 live_room.viewers.discard(request.sid)
                 live_room.viewer_accounts.pop(request.sid, None)
@@ -602,10 +691,86 @@ def register_webrtc_handlers(socketio):
             if changed:
                 refresh_audience(live_room)
 
+    def resume_fields(live_room):
+        return {"resume_token": live_room.resume_token, "resume_grace_seconds": grace_seconds()}
+
+    def token_matches(live_room, data):
+        """主播頁本機寬限逾時後重新連上：同一次登入、同一場、帶著開播時的 resume_token 就能停播。"""
+        token = data.get("resume_token") if isinstance(data, dict) else None
+        return bool(
+            isinstance(token, str) and live_room.resume_token and live_room.stream_id is not None
+            and data.get("stream_id") == live_room.stream_id
+            and session_token_hash() == live_room.broadcaster_session_id
+            and hmac.compare_digest(token.encode(), live_room.resume_token.encode())
+        )
+
+    def broadcast_resume(data=None):
+        """恢復同一場（#22）：同一次登入、同一個帳號（多房間是頻道擁有者）、同一場，並帶著 resume_token。
+
+        寬限中（伺服器已發現舊 SID 斷線）或「搶先恢復」（伺服器還沒發現）都可以；成功後換成新 SID、換新 token，
+        先廣播 stream:state 再回 ACK。active_connection_ids 是主播頁仍持有的配對：不在清單內的觀眾重新配對。
+        """
+        if not isinstance(data, dict):
+            return _failure("恢復資料格式不正確。")
+        token, active = data.get("resume_token"), data.get("active_connection_ids", [])
+        if not _valid_text(data.get("stream_id"), 128) or not _valid_text(token, MAX_RESUME_TOKEN_LENGTH):
+            return {"ok": False, "code": "RESUME_REJECTED", "error": "恢復資料格式不正確。"}
+        if not isinstance(active, list) or not all(_valid_text(item, 128) for item in active[:2048]):
+            return _failure("連線清單格式不正確。")
+        live_room = room()
+        with live_room.lock:
+            if request.sid not in live_room.connected:
+                return _failure("此連線已離線，請重新連線。")
+            try:
+                user = get_current_user()
+            except StorageError:
+                current_app.logger.error("恢復直播時無法驗證主播登入。")
+                return _failure("暫時無法驗證登入，請稍後再試。")
+            if user is None:
+                return {"ok": False, "code": "AUTH_REQUIRED", "error": "請重新登入後開播。"}
+            context = active_room()
+            if context is not None and user["id"] != context.owner_user_id:
+                return {"ok": False, "code": "CHANNEL_OWNER_REQUIRED", "error": "只能管理自己的頻道。"}
+            if live_room.stream_id is None or data["stream_id"] != live_room.stream_id:
+                return {"ok": False, "code": "RESUME_EXPIRED", "error": "直播已結束，請重新開播。"}
+            if (session_token_hash() != live_room.broadcaster_session_id or user["id"] != live_room.broadcaster_user_id
+                    or not live_room.resume_token
+                    or not hmac.compare_digest(token.encode(), live_room.resume_token.encode())):
+                return {"ok": False, "code": "RESUME_REJECTED", "error": "無法恢復這一場直播。"}
+            grace = live_room.reconnecting
+            if grace is not None and live_room.clock() >= grace["deadline"]:
+                stop(live_room)
+                return {"ok": False, "code": "RESUME_EXPIRED", "error": "恢復逾時，直播已結束，請重新開播。"}
+            cancel_grace(live_room)
+            live_room.broadcaster_id = request.sid
+            live_room.viewers.discard(request.sid)
+            live_room.viewer_accounts.pop(request.sid, None)
+            live_room.viewer_quality.pop(request.sid, None)
+            live_room.resume_token = secrets.token_urlsafe(24)
+            # 主播頁宣稱仍持有的配對，只採用目前真的存在的 connection_id（數量不超過配對數）。
+            existing = set(live_room.pairs.values())
+            kept = set(active[:len(existing)]) & existing
+            snapshot = [{"viewer_id": viewer_id, "connection_id": connection_id,
+                         "quality": live_room.viewer_quality.get(viewer_id, AUTO_QUALITY)}
+                        for viewer_id, connection_id in sorted(live_room.pairs.items()) if connection_id in kept]
+            emit_state(live_room)
+            # 寬限期間加入、重試，或主播頁已經關掉的配對：重新配對，主播頁照常收到 viewer:joined 再送 offer。
+            for viewer_id in sorted(live_room.viewers):
+                if live_room.pairs.get(viewer_id) not in kept:
+                    remove_pair(live_room, viewer_id)
+                    pair(live_room, viewer_id)
+            refresh_audience(live_room)
+            return {"ok": True, "state": live_room.state(), "pairs": snapshot, **resume_fields(live_room)}
+
+    # 測試與維運用：寬限期限已過就停播（計時器會自動呼叫，測試不必 sleep）。
+    if getattr(socketio, "app", None) is not None:
+        socketio.app.extensions["broadcast_resume_expire"] = expire_grace
+
     # 發送端的登入驗證在鎖內完成；資料庫連線有 timeout，影音資料不經過這裡。
     handlers = {
         "connect": connect, "disconnect": disconnect,
         "broadcast:start": broadcast_start, "broadcast:stop": broadcast_stop,
+        "broadcast:resume": broadcast_resume,
         "broadcast:media": broadcast_media,
         "viewer:join": viewer_join, "viewer:retry": viewer_retry,
         "reaction:send": reaction_send,

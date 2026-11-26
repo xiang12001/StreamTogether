@@ -460,6 +460,22 @@ export class PeerSession {
     return this.enqueue(() => this.setRemote(description));
   }
 
+  // ICE restart（#22）：主播網路換了（例如 Wi-Fi 重新連上、IP 改變）時，對同一位觀眾重新收集 candidate。
+  // 排在 SDP 佇列中；回傳新的 offer，由頁面用同一個 connection_id 送出。已關閉時回傳 null。
+  restartIce() {
+    return this.enqueue(async () => {
+      try {
+        this.pc.restartIce?.();
+      } catch {
+        // 不支援 restartIce 的瀏覽器改用 createOffer 的 iceRestart 選項。
+      }
+      const offer = await this.pc.createOffer({ iceRestart: true });
+      if (this.closed) return null;
+      await this.pc.setLocalDescription(offer);
+      return this.closed ? null : { type: this.pc.localDescription.type, sdp: this.pc.localDescription.sdp };
+    });
+  }
+
   // 排在 SDP 佇列之後執行：setLocalDescription 完成後 encodings 才確定，
   // 也避免同一個 sender 的多次 setParameters 互相覆蓋 transactionId。
   // scaleResolutionDownBy 只在觀眾自選較低畫質時傳入（> 1）；回傳 true 代表位元率與縮小倍率都已生效。
