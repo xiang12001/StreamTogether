@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
     <script type="module" src="{{ url_for('static', filename='js/directory.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/category-browser.js') }}"></script>
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
@@ -23,6 +24,8 @@
         <p class="muted">探索正在發生的故事，或回到你追蹤的頻道。</p></div>
         <a class="button" href="{{ url_for('my_studio') }}">開始我的直播</a>
       </header>
+      {# 這一場直播的分類（#72）；下面的篩選與分類連結是頻道資料的分類，兩者不同。 #}
+      {% include '_category_browser.html' %}
       <form class="directory-toolbar card" method="get" role="search" aria-label="搜尋與篩選頻道">
         <label>搜尋<input type="search" name="q" maxlength="80" value="{{ filters.q }}" placeholder="頻道、主播、標題或標籤"></label>
         <label>分類<select name="category"><option value="">所有分類</option>{% for key, label in categories.items() %}<option value="{{ key }}"{% if filters.category == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>

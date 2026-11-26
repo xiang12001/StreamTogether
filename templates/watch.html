@@ -25,6 +25,8 @@
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
     {# 熱度列車（hype.js，#59）須在 watch.js 之前：它建立 globalThis.StreamTogetherHype。 #}
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
+    {# 直播分類標籤（stream-category.js，#72）須在 watch.js 之前：它建立 globalThis.StreamTogetherCategoryTag。 #}
+    <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
     {# 低延遲播放（low-latency.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLowLatency。 #}
     <script type="module" src="{{ url_for('static', filename='js/low-latency.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
@@ -122,7 +124,7 @@
             <span class="avatar-live" aria-hidden="true">LIVE</span>
           </span>
           <div class="streamer-meta">
-            <p class="stream-host-line"><span class="visually-hidden">主播：</span><strong id="stream-host">—</strong>{% if channel_profile %}<span class="stream-category">{{ categories.get(channel_profile.category, '其他') }}</span>{% endif %}</p>
+            <p class="stream-host-line"><span class="visually-hidden">主播：</span><strong id="stream-host">—</strong>{# 這一場的分類（#72）：直播中由 stream-category.js 顯示。 #}<span id="stream-category-tag" class="category-tag" hidden></span>{% if channel_profile %}<span class="stream-category">{{ categories.get(channel_profile.category, '其他') }}</span>{% endif %}</p>
             <div class="streamer-title">
               {# 主播填了標題時由 watch.js 換成標題，停播後回到預設名稱。 #}
               <h1 id="streamer-heading">StreamTogether 直播間</h1>

@@ -9,6 +9,7 @@
     <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/home.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/category-browser.js') }}"></script>
     {% include '_platform_head.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
@@ -46,6 +47,8 @@
             <span id="live-card-badge" class="badge badge-live{% if live.live %} is-live{% endif %}">
               <span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span>
             </span>
+            {# 這一場的分類（#72）：直播中才顯示；圖示由 home.js 補上。 #}
+            <span id="live-card-category" class="category-tag"{% if not live.live %} hidden{% endif %}>{% if live.live %}<span>{{ stream_category_labels.get(live.category, '') }}</span>{% endif %}</span>
             {% if live.live and live.title %}
             <h2 id="live-card-heading" class="live-card-title">{{ live.title }}</h2>
             {% elif live.live %}
@@ -64,6 +67,8 @@
           </div>
         </a>
       </section>
+
+      {% include '_category_browser.html' %}
 
       <section class="home-features" aria-label="平台功能">
         <h2 class="home-section-title">平台功能</h2>

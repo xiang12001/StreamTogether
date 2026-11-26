@@ -16,6 +16,7 @@ from flask import current_app, request
 from auth import get_current_user, session_token_hash
 from database import StorageError
 from rooms import active_room, extension
+from stream_categories import DEFAULT_STREAM_CATEGORY, stream_category
 
 
 WEBRTC_NAMESPACE = "/webrtc"
@@ -88,6 +89,8 @@ class LiveRoom:
     stream_id: str | None = None
     # 主播填寫的標題；空字串代表未填，前端顯示預設名稱。開播時帶入，直播中可由 live_info.py 的 broadcast:title 更新。
     title: str = ""
+    # 直播分類（#72，stream_categories.py 的代號）：開播時帶入，直播中可由 live_info.py 的 broadcast:category 更新。
+    category: str = DEFAULT_STREAM_CATEGORY
     camera_enabled: bool = False
     mic_enabled: bool = False
     # 主播正在分享螢幕；只影響觀眾頁的「螢幕分享中」標籤，影音換軌由主播端 replaceTrack 完成。
@@ -189,6 +192,7 @@ class LiveRoom:
             "broadcaster_id": self.broadcaster_id,
             "stream_id": self.stream_id,
             "title": self.title,
+            "category": self.category,
             # 主播名稱與開播時間都是公開資訊（聊天室本來就顯示帳號名稱）；帳號 id 不放進來。
             "host_name": self.host_name,
             "started_at": self.started_at,
@@ -364,6 +368,7 @@ def register_webrtc_handlers(socketio):
         live_room.stream_id = None
         # 標題、主播名稱與開播時間只屬於這一場；停播、主播斷線或登出撤銷都經過這裡清除。
         live_room.title = ""
+        live_room.category = DEFAULT_STREAM_CATEGORY
         live_room.host_name = ""
         live_room.started_at = None
         live_room.camera_enabled = False
@@ -460,6 +465,8 @@ def register_webrtc_handlers(socketio):
             return _failure("請提供攝影機與麥克風狀態。")
         try:
             title = stream_title(data.get("title"))
+            # 分類（#72）：沒帶時是預設「聊天」；舊版主播頁不帶這個欄位也能開播。
+            category = stream_category(data.get("category"))
         except ValueError as error:
             return _failure(str(error))
         live_room = room()
@@ -488,6 +495,7 @@ def register_webrtc_handlers(socketio):
             live_room.started_at = live_room.now_ms()
             live_room.stream_id = str(uuid4())
             live_room.title = title
+            live_room.category = category
             live_room.camera_enabled = data["camera_enabled"]
             live_room.mic_enabled = data["mic_enabled"]
             # 每一場都從鏡頭開始，開播後由 broadcast:media 更新。

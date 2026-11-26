@@ -24,6 +24,7 @@ from gifts import register_gift_handlers
 from interactions import register_interaction_handlers
 from latency import register_latency_handlers
 from live_info import format_elapsed, public_live_info, register_live_info_handlers
+from stream_categories import DEFAULT_STREAM_CATEGORY, STREAM_CATEGORIES, STREAM_CATEGORY_LABELS, category_cards
 from quality import register_quality_handlers
 from thumbnail import register_thumbnail_handlers, thumbnail_data
 from turn import ice_response, turn_from_settings
@@ -176,6 +177,10 @@ def create_app(test_config=None):
     app.extensions["auth_revoked_callback"] = revoke_live_connections
     # 首頁直播卡片的「已直播時間」在 JavaScript 載入前先由伺服器排好格式。
     app.jinja_env.filters["elapsed"] = format_elapsed
+    # 直播分類（#72）：主播後台的下拉選單、首頁的分類卡片與標籤在 JavaScript 載入前先由伺服器畫好。
+    app.jinja_env.globals["stream_categories"] = STREAM_CATEGORIES
+    app.jinja_env.globals["stream_category_labels"] = STREAM_CATEGORY_LABELS
+    app.jinja_env.globals["default_stream_category"] = DEFAULT_STREAM_CATEGORY
 
     def http_room():
         if not app.config["MULTIROOM_ENABLED"]:
@@ -223,7 +228,10 @@ def create_app(test_config=None):
     @app.get("/")
     def index():
         # 先以載入當下的狀態顯示（不需要 JavaScript）；home.js 之後定期向 /api/live 更新。
-        return render_template("index.html", live=live_snapshot())
+        live = live_snapshot()
+        # 「瀏覽分類」（#72）：單房間最多一場，直播中的那個分類算 1。
+        counts = {live["category"]: 1} if live.get("live") else {}
+        return render_template("index.html", live=live, category_cards=category_cards(counts))
 
     @app.get("/api/live")
     def live_status():

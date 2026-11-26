@@ -1,5 +1,7 @@
 {# 放在頁面其他樣式之後；共用設計與主題不載入外部資源。 #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/platform.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/shell.css') }}">
+{# 直播分類（#72）的標籤與首頁分類卡片：首頁、觀看頁、主播後台、左側欄都會用到。 #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/categories.css') }}">
 <script src="{{ url_for('static', filename='js/platform.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/shell.js') }}" defer></script>

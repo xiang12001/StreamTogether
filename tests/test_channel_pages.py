@@ -27,7 +27,9 @@ PRIVATE_KEYS = {"id", "owner_user_id", "channel_id", "user_id", "token_hash", "l
                 "password_hash", "stream_id", "broadcaster_id", "connection_id", "sid", "points"}
 PUBLIC_KEYS = {"slug", "display_name", "description", "host_name", "stream_title", "stream_description",
                "category", "tags", "following", "follower_count", "avatar_url", "cover_url", "url", "live",
-               "title", "viewers", "elapsed_ms", "thumbnail_url"}
+               "title", "viewers", "elapsed_ms", "thumbnail_url",
+               # #72：這一場直播的分類（記憶體），沒在直播時為 None。
+               "stream_category"}
 
 
 class ChannelPageReadinessTests(unittest.TestCase):

@@ -1,5 +1,6 @@
 """多頻道 HTTP 介面；只有 pages_v1 已明確套用的隔離 SQLite 才會註冊。"""
 
+from collections import Counter
 import unicodedata
 
 from flask import abort, g, jsonify, redirect, render_template, request, url_for
@@ -11,6 +12,7 @@ from channel_store import ChannelAccessError
 from database import StorageError
 from interactions import SlidingWindowLimiter
 from live_info import public_live_info
+from stream_categories import category_cards
 from thumbnail import MAX_THUMBNAIL_BYTES, clean_jpeg
 
 
@@ -76,6 +78,8 @@ def register_channel_pages(app, select_room):
             "avatar_url": url_for("channel_media", slug=slug, kind="avatar") if row["has_avatar"] else None,
             "cover_url": url_for("channel_media", slug=slug, kind="cover") if row["has_cover"] else None,
             "live": live["live"], "title": live.get("title") or row["stream_title"],
+            # 這一場直播的分類（#72，記憶體）；和上面頻道資料的 category（資料庫）不同。沒在直播時為 None。
+            "stream_category": live.get("category") if live["live"] else None,
             "viewers": live.get("viewers", 0), "elapsed_ms": live.get("elapsed_ms"),
             "thumbnail_url": url_for("live_thumbnail", channel=slug, v=live["thumbnail"])
             if live.get("thumbnail") else None,
@@ -127,8 +131,16 @@ def register_channel_pages(app, select_room):
 
     def index():
         result, filters = directory()
+        # 「瀏覽分類」（#72）：所有直播中頻道的這一場分類（記憶體），不受下面的搜尋與篩選影響。
+        counts = Counter()
+        for context in registry.snapshot():
+            room = context.extensions["webrtc_room"]
+            with room.lock:
+                info = public_live_info(room)
+            if info["live"]:
+                counts[info["category"]] += 1
         return render_template("directory.html", **result, filters=filters,
-                               categories=CATEGORY_LABELS)
+                               categories=CATEGORY_LABELS, category_cards=category_cards(counts))
 
     @app.after_request
     def private_page_cache(response):
