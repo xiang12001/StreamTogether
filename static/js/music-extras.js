@@ -118,34 +118,49 @@ export class MusicExtras {
     drawSpectrum(context, width, height, this.bins);
   }
 
-  sync() {
-    const live = !!this.host?.live();
-    const supported = !!this.host?.mixingSupported();
+  // 勾選狀態與說明跟著演出模式即時更新（演出模式由 performance.js 切換，這裡每次 tick 都會再看一次）。
+  renderToggle() {
     const { el } = this;
-    if (el.visualizer) el.visualizer.disabled = !supported;
-    if (el.ducking) {
-      el.ducking.disabled = !supported;
-      el.ducking.checked = this.duckingEnabled;
-    }
+    if (el.ducking && el.ducking.checked !== this.duckingEnabled) el.ducking.checked = this.duckingEnabled;
     if (el.note) {
       const text = this.performanceMode() && this.duckChoice === null
         ? "演出模式開啟中：自動避讓預設關閉，伴奏不會被壓小；需要時可以手動勾選。" : "";
       if (el.note.textContent !== text) el.note.textContent = text;
     }
-    const run = live && supported && this.duckingEnabled;
+  }
+
+  sync() {
+    const live = !!this.host?.live();
+    const supported = !!this.host?.mixingSupported();
+    const { el } = this;
+    if (el.visualizer) el.visualizer.disabled = !supported;
+    if (el.ducking) el.ducking.disabled = !supported;
+    this.renderToggle();
+    const run = live && supported;
     if (run && this.timer === null) {
       this.timer = this.startTimer(() => this.tick(), DUCK_INTERVAL_MS);
     } else if (!run && this.timer !== null) {
       this.stopTimer(this.timer);
       this.timer = null;
-      this.controller.reset();
-      this.host?.mixer()?.setDucked(false);
+      this.release();
     }
+    if (run && !this.duckingEnabled) this.release();
+  }
+
+  release() {
+    this.controller.reset();
+    const mixer = this.host?.mixer();
+    if (mixer?.ducked) mixer.setDucked(false);
   }
 
   tick() {
+    this.renderToggle();
     const mixer = this.host?.mixer();
     if (!mixer) return;
+    if (!this.duckingEnabled) {
+      this.release();
+      return;
+    }
     if (!mixer.playing) {
       // 沒在放音樂：不必判斷；若之前壓低過就恢復。
       this.controller.reset();

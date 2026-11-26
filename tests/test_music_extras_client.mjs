@@ -176,26 +176,43 @@ test("頁面模組：直播中每 50 ms 判斷講話並壓低或恢復音樂；�
   assert.equal(f.timers.size, 0, "停播停止");
 });
 
-test("頁面模組：演出模式時避讓預設關閉並說明；手動勾選後以手動為準", () => {
+test("頁面模組：演出模式由別的模組切換時，不必等頁面更新，下一個 tick 就更新勾選", () => {
+  const f = setupModule();
+  f.setLive("s1");
+  const timer = [...f.timers.values()][0];
+  f.music.performanceMode = () => true;
+  timer.callback();
+  assert.equal(f.el.ducking.checked, false);
+  assert.match(f.el.note.textContent, /演出模式開啟中/);
+});
+
+test("頁面模組：演出模式時避讓預設關閉並說明；手動勾選後以手動為準；切換演出模式下一個 tick 就反映", () => {
   const f = setupModule({ performance: true });
   f.setLive("s1");
   assert.equal(f.el.ducking.checked, false);
   assert.match(f.el.note.textContent, /演出模式開啟中/);
-  assert.equal(f.timers.size, 0);
+  f.mixer.level = 0.3;
+  f.tick(0);
+  f.tick(DUCK_ATTACK_MS * 2);
+  assert.equal(f.mixer.ducked, false, "演出模式不壓低伴奏");
   f.el.ducking.checked = true;
   f.el.ducking.listeners.change();
-  assert.equal(f.timers.size, 1, "手動開啟");
   assert.equal(f.el.note.textContent, "");
-  f.setPerformance(false);
+  f.tick(0);
+  f.tick(DUCK_ATTACK_MS);
+  assert.equal(f.mixer.ducked, true, "手動開啟後會壓低");
   f.el.ducking.checked = false;
   f.el.ducking.listeners.change();
-  assert.equal(f.timers.size, 0);
-  assert.equal(f.mixer.ducked, false, "關閉時恢復音量");
+  assert.equal(f.mixer.ducked, false, "手動關閉時立即恢復音量");
 
   const normal = setupModule();
   normal.setLive("s1");
   assert.equal(normal.el.ducking.checked, true, "一般模式預設開啟");
+  normal.mixer.level = 0.3;
+  normal.tick(0);
+  normal.tick(DUCK_ATTACK_MS);
+  assert.equal(normal.mixer.ducked, true);
   normal.setPerformance(true);
   assert.equal(normal.el.ducking.checked, false, "切到演出模式就關閉");
-  assert.equal(normal.timers.size, 0);
+  assert.equal(normal.mixer.ducked, false, "並恢復音量");
 });
