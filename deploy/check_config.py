@@ -117,6 +117,9 @@ def validate_settings(settings):
     limit = str(settings.get("VIEWER_LIMIT") or "0").strip()
     if not limit.isdigit() or not 0 <= int(limit) <= 1000:
         errors.append("VIEWER_LIMIT：必須是 0 至 1000 的整數（0 代表不限制，建議 12）。")
+    grace = str(settings.get("BROADCAST_RESUME_GRACE_SECONDS") or "20").strip()
+    if not grace.isdigit() or not 1 <= int(grace) <= 120:
+        errors.append("BROADCAST_RESUME_GRACE_SECONDS：必須是 1 至 120 的整數秒（預設 20）。")
     for name in ("SECRET_KEY", "MYSQL_PASSWORD", "APP_DOMAIN", "ACME_EMAIL"):
         value = settings.get(name)
         if isinstance(value, str) and any(ord(char) < 32 or ord(char) == 127 for char in value):

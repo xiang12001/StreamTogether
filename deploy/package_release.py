@@ -76,7 +76,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/lyrics.js",
     "static/js/cohost-host.js", "static/js/cohost-guest.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
-    "static/js/audience.js",
+    "static/js/audience.js", "static/js/broadcast-resume.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )

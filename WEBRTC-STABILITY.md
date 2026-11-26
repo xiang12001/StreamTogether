@@ -107,7 +107,36 @@ node --test tests/test_webrtc_stability_client.mjs
 - 真實瀏覽器中單一 ICE candidate 失敗的情境：無法以一般操作重現；只需確認一般開播、觀看、重新連線都不受影響。
 - 模擬測試不能取代實體 Camera／Voice、重連與跨網路驗收。
 
-## 5. 下一步：主播短暫斷線無感恢復（#22）
-- 只有設計，尚未實作。設計草案（待審查）在 #22 的留言：<https://github.com/xiang12001/StreamTogether/issues/22#issuecomment-7132199878>。
-- 重點：只有網路層的斷線（`transport close`、`transport error`、`ping timeout`）才進入 20 秒寬限；主動斷線、按停止、登出撤銷都照舊立即停播。
-- `broadcast:resume`、`stream:state` 的新欄位等事件說明，等設計審查通過、PR20 合併後，再與 README 的維護者協調更新事件表。
+## 5. 主播短暫斷線無感恢復（#22）
+設計與審查結果在 #22 的留言（設計草案 issuecomment-7132199878；審查結果 issuecomment-7182231604）。
+
+### 行為
+- **只有網路層的斷線**（`transport close`、`transport error`、`ping timeout`）而且正在直播，才進入寬限（`BROADCAST_RESUME_GRACE_SECONDS`，預設 20 秒）。主動斷線（關頁、按停止）、伺服器斷線、未知原因與登出撤銷都照舊立即停播。
+- 寬限期間保留同一場：`stream_id`、標題、縮圖、配對（`connection_id`）、觀看人數、投票、置頂與聊天室主播徽章都不變；延遲測試在寬限開始時結束；連麥直接結束。
+- 主播頁保留鏡頭、麥克風、PeerConnection、濾鏡、螢幕分享與混音，倒數顯示「正在恢復直播」；寬限中 peer 變成 `failed` 也不關閉。Socket.IO 自動重連後送 `broadcast:resume`。
+- 觀看頁不關閉仍在播放的影音，顯示「主播連線不穩，正在恢復…（剩 N 秒）」，暫停自動重試；恢復後只把對方換成主播的新連線，寬限中壞掉的連線在恢復後重新配對。
+- 逾時：伺服器的背景計時器停播；主播頁本機逾時就釋放裝置，重新連上網站後補送 `broadcast:stop`。
+- 寬限期間同一位主播重新開播（例如重新整理主播頁）：結束舊場、開新場。其他帳號照舊被拒。
+
+### 事件與欄位
+| 項目 | 內容 |
+|---|---|
+| `stream:state` | 新增 `reconnecting`（布林）、`resume_deadline`（Unix 毫秒，沒有寬限時為 `null`）；寬限開始與恢復各廣播一次，`stream_id` 不變 |
+| `broadcast:start` ACK | 新增 `resume_token`（只給這個主播頁）、`resume_grace_seconds` |
+| `broadcast:resume` | `{stream_id, resume_token, active_connection_ids}` → `{ok, state, pairs, resume_token（新的）, resume_grace_seconds}`。需要同一次登入、同一個帳號（多房間是頻道擁有者）、同一場、相符的 token；寬限中或伺服器還沒發現舊連線斷線（搶先恢復）都可以。失敗代碼 `AUTH_REQUIRED`、`CHANNEL_OWNER_REQUIRED`、`RESUME_EXPIRED`、`RESUME_REJECTED` |
+| `active_connection_ids` | 主播頁仍持有的配對；伺服器只採用目前存在的 id（數量上限為配對數），其餘觀眾重新配對（主播照常收到 `viewer:joined`） |
+| `broadcast:stop` | 另外接受同一次登入、同一場、帶 `resume_token` 的新連線（本機逾時後補送） |
+| `HOST_RECONNECTING` | 寬限期間觀眾送給主播的 answer／ICE 不轉送、不計入每對限流；送禮被拒且不扣點 |
+
+恢復時伺服器先廣播新的 `stream:state`、再回 ACK；主播頁收到 ACK 後，關閉快照裡已經沒有的連線，對保留下來但沒連上的連線做 ICE restart（`PeerSession.restartIce()`，同一個 `connection_id`），並重送鏡頭與麥克風狀態。
+
+### 心跳與時間（不調整 Engine.IO 心跳）
+- 伺服器 `ping_interval` 25 秒、`ping_timeout` 20 秒：主播真的斷線但沒有送出關閉時，伺服器**最慢約 45 秒**才發現；再加上 20 秒寬限，主播一直沒回來時，觀眾**最慢約 65 秒**才看到停播。
+- 主播頁通常更早發現斷線並開始自己的 20 秒倒數；網路恢復後新連線可能比伺服器發現舊連線斷線更早抵達，這時直接接手（搶先恢復），舊連線之後的斷線不會停播。
+- 短暫斷網若短於心跳逾時，Socket 可能根本沒斷，影音靠 ICE 自行恢復，不會觸發這個功能。
+
+### 測試
+- `tests/test_broadcast_resume.py`（單房間＋多房間）：原因白名單、恢復（同一場、換新 SID 與 token、配對沿用）、`active_connection_ids` 只採用存在的配對、授權（其他帳號、同帳號另一次登入、錯誤或用過的 token、錯誤場次、訪客）、逾時與世代號、搶先恢復、登出、帶 token 停播、寬限中重新開播、觀眾訊號 `HOST_RECONNECTING`、寬限中加入與重試延後配對、縮圖／延遲測試／觀看人數／主播徽章／送禮／表情、連麥結束、`stream:state` 欄位時機、房間不被回收與背景工作歸零、真實計時器逾時。
+- `tests/test_broadcast_resume_client.mjs`：原因白名單、倒數與本機逾時、恢復資料與配對比對、停止與失敗、`PeerSession.restartIce()`。
+- 因為方案 A 新增兩個欄位，更新了三個逐欄比對 `stream:state` 的既有測試：`tests/test_webrtc.py`、`tests/test_latency.py`、`tests/test_quality.py`。
+- `tests/test_media_pages.mjs`（Codex 的檔案）的「主播 signaling 斷線即停止 tracks 與 peer」仍通過：它沒有載入 `broadcast-resume.js`，也不在白名單內。改名與 README 事件表等 PR20 合併後再協調。
