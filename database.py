@@ -331,6 +331,37 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 "balance": balance, "created_at": created_at,
             }
 
+    def spend_points(self, token_hash, amount, now=None):
+        """點歌（#57）：同一筆交易內驗證登入、條件式扣點，與送禮相同的做法；不寫紀錄表、不改資料表結構。
+
+        回傳 {"user_id", "username", "balance"}；登入無效時回傳 None；點數不足時丟 GiftError（INSUFFICIENT_POINTS）。
+        """
+        if not token_hash:
+            return None
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("點數必須是正整數。")
+        now = int(time.time()) if now is None else int(now)
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            user = self._locked_session_user(cursor, token_hash, now)
+            if user is None:
+                return None
+            self._execute(cursor, "UPDATE users SET points = points - ? WHERE id = ? AND points >= ?",
+                          (amount, user["id"], amount))
+            if cursor.rowcount != 1:
+                raise GiftError("INSUFFICIENT_POINTS", "點數不足。", user["points"])
+            return {"user_id": user["id"], "username": user["username"], "balance": user["points"] - amount}
+
+    def refund_points(self, user_id, amount):
+        """點歌被跳過或停播沒唱到時退點（#57）；回傳退點後的餘額，帳號不存在時回傳 None。"""
+        if type(user_id) is not int or type(amount) is not int or amount <= 0:
+            raise ValueError("退點資料格式不正確。")
+        with self._connection(write=True) as connection, self._cursor(connection) as cursor:
+            self._execute(cursor, "UPDATE users SET points = points + ? WHERE id = ?", (amount, user_id))
+            if cursor.rowcount != 1:
+                return None
+            self._execute(cursor, "SELECT points FROM users WHERE id = ?", (user_id,))
+            return int(cursor.fetchone()["points"])
+
     def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, message=None, now=None,
                   channel_id=None):
         """同一筆交易內：驗證登入 → 條件式扣點 → 寫入送禮紀錄（含留言），只 commit 一次。

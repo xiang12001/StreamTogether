@@ -24,6 +24,8 @@
     <script type="module" src="{{ url_for('static', filename='js/connection-dashboard.js') }}"></script>
     {# 在線觀眾與本場統計（audience.js，#25）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherAudience。 #}
     <script type="module" src="{{ url_for('static', filename='js/audience.js') }}"></script>
+    {# 點歌清單（songs.js，#57）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherSongs。 #}
+    <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
     {# 主播短暫斷線恢復（broadcast-resume.js，#22）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherResume。 #}
     <script type="module" src="{{ url_for('static', filename='js/broadcast-resume.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
@@ -394,6 +396,20 @@
             <h3 id="gift-board-heading" class="card-title">🏆 本場斗內排行榜<span class="muted">前 5 名</span></h3>
             <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
             <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
+          </section>
+          {# 點歌清單（#57）：觀眾花點數點歌；開始唱、跳過（退點）、唱完。由 songs.js 以 textContent 產生。 #}
+          <section id="song-queue" class="song-queue card" aria-labelledby="song-queue-heading">
+            <h2 id="song-queue-heading" class="card-title">點歌清單<span id="song-queue-count" class="muted"></span></h2>
+            <div class="song-now-row">
+              <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-queue-now">—</strong></p>
+              <div class="song-actions">
+                <button id="song-finish" class="secondary-button" type="button" disabled>唱完了</button>
+                <button id="song-skip-current" class="secondary-button" type="button" disabled>跳過（退點）</button>
+              </div>
+            </div>
+            <ol id="song-queue-list" class="song-list" aria-label="等待中的點歌"></ol>
+            <p id="song-queue-empty" class="stats-note">開播後，觀眾點的歌會出現在這裡。</p>
+            <p id="song-queue-status" class="stats-note" aria-live="polite"></p>
           </section>
           {# 在線觀眾（#25）：只列登入觀眾的名稱，訪客只顯示人數；可直接邀請連麥。由 audience.js 以 textContent 產生。 #}
           <section id="audience" class="audience card" aria-labelledby="audience-heading">
