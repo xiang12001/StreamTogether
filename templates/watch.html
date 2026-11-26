@@ -27,6 +27,8 @@
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
     {# 直播分類標籤（stream-category.js，#72）須在 watch.js 之前：它建立 globalThis.StreamTogetherCategoryTag。 #}
     <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
+    {# 延遲測試的聲音（latency-audio.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLatencyAudio。 #}
+    <script type="module" src="{{ url_for('static', filename='js/latency-audio.js') }}"></script>
     {# 低延遲播放（low-latency.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLowLatency。 #}
     <script type="module" src="{{ url_for('static', filename='js/low-latency.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
@@ -285,6 +287,8 @@
             <h3 id="latency-heading" class="card-title">實測延遲：畫面送出到觀眾顯示<span class="muted">主播按「延遲測試」時量測</span></h3>
             <p id="latency-status" class="media-status" role="status">主播尚未進行延遲測試。</p>
             <p id="latency-summary" class="latency-summary">—</p>
+            {# 聲音延遲（latency-audio.js）：測試開始後顯示。 #}
+            <p id="latency-audio-summary" class="latency-summary latency-audio-summary" aria-live="polite" hidden></p>
             <ol id="latency-results" class="latency-results" aria-label="每次量測結果"></ol>
             <p id="latency-error" class="stats-note" hidden></p>
             <p class="stats-note">從主播的畫面送進編碼器，到這個分頁實際顯示為止：含編碼、網路、緩衝、解碼與顯示，<strong>不含鏡頭感光</strong>到瀏覽器取得畫面的時間，所以仍比碼表同框量到的短。測試約 13 秒，期間畫面左上角會出現黑白方塊；請讓這個分頁保持在前景並正在播放。</p>

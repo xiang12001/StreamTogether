@@ -38,6 +38,8 @@
     <script type="module" src="{{ url_for('static', filename='js/camera-switch.js') }}"></script>
     {# 直播分類（stream-category.js，#72）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCategory。 #}
     <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
+    {# 延遲測試的測試音（latency-audio.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherLatencyTone。 #}
+    <script type="module" src="{{ url_for('static', filename='js/latency-audio.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -164,6 +166,8 @@
             <div class="latency-test-row">
               <button id="latency-test" class="secondary-button latency-test-button" type="button" aria-describedby="latency-test-status" disabled>延遲測試</button>
               <p id="latency-test-status" class="stats-note latency-test-status" aria-live="polite">開播後可測量「畫面送出到觀眾顯示」的實際延遲；約 13 秒，結果顯示在各觀眾頁。</p>
+              {# 測試期間提醒會有測試音（latency-audio.js）。 #}
+              <p id="latency-tone-note" class="stats-note latency-tone-note" aria-live="polite" hidden></p>
             </div>
           </section>
         </div>

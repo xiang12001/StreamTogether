@@ -178,6 +178,10 @@ def register_latency_handlers(socketio):
         sent_at = data.get("sent_at")
         if not _number(sent_at, -math.inf, math.inf):
             return _failure("INVALID_INPUT", "延遲測試標記時間格式不正確。")
+        # 聲音延遲（選填）：主播在直播聲音裡送出測試音的時間（伺服器時間）；沒帶時與原本相同。
+        audio_sent_at = data.get("audio_sent_at")
+        if audio_sent_at is not None and not _number(audio_sent_at, -math.inf, math.inf):
+            return _failure("INVALID_INPUT", "延遲測試音時間格式不正確。")
         user, token_hash = identity()
         live_room = room()
         with live_room.lock:
@@ -194,11 +198,16 @@ def register_latency_handlers(socketio):
             now = state().now_ms()
             if not test["started_at"] - MAX_MARK_SKEW_MS <= sent_at <= now + MAX_MARK_SKEW_MS:
                 return _failure("INVALID_INPUT", "延遲測試標記時間不合理，請重新測試。")
+            if audio_sent_at is not None and not test["started_at"] - MAX_MARK_SKEW_MS <= audio_sent_at <= now + MAX_MARK_SKEW_MS:
+                return _failure("INVALID_INPUT", "延遲測試音時間不合理，請重新測試。")
             test["next_seq"] = data["seq"] + 1
-            emit("latency:mark", {
+            payload = {
                 "test_id": test["test_id"], "stream_id": test["stream_id"],
                 "seq": data["seq"], "sent_at": float(sent_at),
-            })
+            }
+            if audio_sent_at is not None:
+                payload["audio_sent_at"] = float(audio_sent_at)
+            emit("latency:mark", payload)
         return {"ok": True}
 
     def stop(data=None):

@@ -10,6 +10,29 @@
  */
 export const PERFORMANCE_AUDIO_BITRATE_BPS = 128_000;
 export const AUDIO_STATS_INTERVAL_MS = 2000;
+// 演出模式的聲音每包長度：10 ms（Opus 預設 20 ms）。實測聲音端到端少約 10 ms，沒有補償封包。
+export const PERFORMANCE_PTIME_MS = 10;
+
+/**
+ * 主播套用觀眾的 answer 前加上 a=ptime:N：Chrome 依對方描述的 ptime 決定送出的 Opus 每包長度。
+ * 只改這一份 SDP 的文字；沒有聲音或 Opus 時回傳原本的物件。
+ */
+export function withAudioPtime(description, ptime) {
+  if (!description || typeof description.sdp !== "string" || !Number.isInteger(ptime) || ptime <= 0) return description;
+  let changed = false;
+  const sdp = description.sdp.split(/(?=\r?\nm=)/).map((section) => {
+    if (!/^\r?\nm=audio /.test(section) || !/a=rtpmap:\d+ opus\/48000\/2\r?\n/i.test(section)) return section;
+    const line = `a=ptime:${ptime}`;
+    if (section.includes(`\n${line}\r`) || section.includes(`\n${line}\n`)) return section;
+    // 先拿掉舊的 ptime（連同換行），再加在 Opus 的 rtpmap 後面。
+    const cleaned = section.replace(/\r?\na=ptime:\d+(?=\r?\n)/g, "");
+    const rtpmap = cleaned.match(/a=rtpmap:\d+ opus\/48000\/2(\r?\n)/i);
+    const next = cleaned.replace(rtpmap[0], `${rtpmap[0]}${line}${rtpmap[1]}`);
+    if (next !== section) changed = true;
+    return next;
+  }).join("");
+  return changed ? { type: description.type, sdp } : description;
+}
 
 const PROCESSING_KEYS = ["echoCancellation", "noiseSuppression", "autoGainControl"];
 
@@ -166,6 +189,12 @@ export class PerformanceMode {
     const processing = audioProcessing(this);
     this.message = "";
     return { preferred: exactConstraints(processing), fallback: processing };
+  }
+
+  // broadcast.js 套用觀眾的 answer 前呼叫：演出模式時聲音每 10 ms 一包（少 10 ms 封包化延遲）。
+  // 只影響之後建立的連線（不重新協商）；要唱歌時建議開播前先開演出模式。
+  answer(description) {
+    return this.performance ? withAudioPtime(description, PERFORMANCE_PTIME_MS) : description;
   }
 
   // 新觀眾的 offer 已排入佇列之後呼叫；一般模式不動 sender。

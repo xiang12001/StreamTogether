@@ -294,6 +294,8 @@ function updateControls() {
   globalThis.StreamTogetherCameraSwitch?.sync?.();
   // 直播分類（stream-category.js，#72）：直播中以伺服器的分類為準，開播或停播中鎖定；沒載入時不動作。
   globalThis.StreamTogetherCategory?.sync?.();
+  // 有混音器時檢查聲音路徑（不需要混音就改送麥克風原始軌道）；沒有混音器時不動。
+  if (mixer && canUseEffects()) scheduleAudioRoute();
   renderEffects();
   renderLatency();
   renderThumbnail();
@@ -729,6 +731,8 @@ function endLatency(run, message, reason) {
   latency = null;
   clearTimeout(run.timer);
   pipeline?.setMarker(null);
+  // 測試音跟著停止（latency-audio.js）；之後依原本的規則決定要不要繼續經混音器。
+  globalThis.StreamTogetherLatencyTone?.stop?.();
   latencyInfo = message;
   sendLatencyStop(run, reason);
   updateControls();
@@ -759,7 +763,14 @@ function latencyMarker() {
     if (step.transition) {
       run.sent = step.code;
       const sentAt = latencyNow() + run.clock.offset;
-      void request(socket, "latency:mark", { test_id: run.testId, seq: step.code, sent_at: sentAt }).catch(() => {});
+      const send = (extra = {}) => {
+        void request(socket, "latency:mark", { test_id: run.testId, seq: step.code, sent_at: sentAt, ...extra }).catch(() => {});
+      };
+      // 聲音延遲（latency-audio.js）：同時送出測試音，等它真的開始後把時間（伺服器時間）一起送出；沒載入時照原本。
+      const tone = globalThis.StreamTogetherLatencyTone;
+      if (tone?.active) {
+        void tone.beep().then((at) => send(Number.isFinite(at) ? { audio_sent_at: at + run.clock.offset } : {}), () => send());
+      } else send();
       renderLatency();
     }
     if (step.done && !run.finishing) {
@@ -796,6 +807,8 @@ async function startLatencyTest() {
     if (!run.testId) throw new Error("伺服器沒有回傳測試編號。");
     run.schedule = new LatencySchedule(result);
     run.phase = "running";
+    // 聲音延遲（latency-audio.js）：把測試音接進混音器；準備標記（約 1 秒）期間就會好。沒載入時不動作。
+    void globalThis.StreamTogetherLatencyTone?.start?.();
     run.timer = setTimeout(() => {
       void finishLatency(run, latencyDoneMessage(run), "done");
     }, run.schedule.durationMs + LATENCY_SAFETY_MS);
@@ -1030,9 +1043,58 @@ async function returnToMicrophone(message) {
   }
 }
 
-// 直播中第一次需要時建立混音器，並把所有觀眾的聲音換成混音軌；之後到停播都送混音軌。
+// ===== 聲音路徑：不需要混音時直接送麥克風（低延遲）=====
+// 混音器（AudioContext）會讓聲音多約 20 ms。只有這些情況需要它：背景音樂播放（或正要播放）、麥克風音量不是 100%、
+// 分頁聲音、連麥（mix-minus）、延遲測試的測試音。都不需要時，以 replaceTrack 換回麥克風原始軌道；混音器保留
+// （音樂頻譜照樣分析），下次需要時立即換回。不重新協商；為了不在快速切換時來回換軌，等狀態穩定 AUDIO_ROUTE_DELAY_MS 才換。
+const AUDIO_ROUTE_DELAY_MS = 400;
+let audioRouteTimer = null;
+
+function mixerNeeded() {
+  if (!mixer) return false;
+  return mixer.playing || musicBusy || sliderValue(micVolume, DEFAULT_MIC_VOLUME) !== DEFAULT_MIC_VOLUME
+    || !!mixer.hasTabAudio || !!globalThis.StreamTogetherCohost?.session || !!globalThis.StreamTogetherLatencyTone?.active;
+}
+
+// 送給觀眾的聲音換成混音軌（已經是就不動）；換不上去時改回麥克風原音。
+function routeToMixer(current) {
+  if (outgoingAudio === current.track) return;
+  outgoingAudio = current.track;
+  const token = generation;
+  void sendTrack("audio", current.track).then((failed) => {
+    if (generation !== token || mixer !== current || !failed.length) return;
+    void returnToMicrophone("背景音樂無法混入，已改回麥克風原音。");
+  });
+}
+
+function scheduleAudioRoute() {
+  clearTimeout(audioRouteTimer);
+  audioRouteTimer = setTimeout(() => {
+    audioRouteTimer = null;
+    void syncAudioRoute();
+  }, AUDIO_ROUTE_DELAY_MS);
+}
+
+async function syncAudioRoute() {
+  if (!mixer || !localStream || !canUseEffects()) return;
+  if (mixerNeeded()) {
+    routeToMixer(mixer);
+    return;
+  }
+  const mic = localStream.getAudioTracks()[0] || null;
+  if (!mic || outgoingAudio === mic) return;
+  outgoingAudio = mic;
+  const token = generation;
+  const failed = await sendTrack("audio", mic);
+  if (generation === token) dropPeers(failed);
+}
+
+// 需要混音時建立混音器（已經有就沿用），並把所有觀眾的聲音換成混音軌。
 function ensureMixer() {
-  if (mixer) return mixer;
+  if (mixer) {
+    routeToMixer(mixer);
+    return mixer;
+  }
   if (!mixingSupported || !canUseEffects()) return null;
   let created;
   try {
@@ -1076,10 +1138,10 @@ async function replaceMicrophone(stream) {
   }
   captureSummary = describeCapture(localStream);
   try {
-    if (mixer) {
-      // 混音軌不變；混音器接不上新的麥克風時，改回直接送麥克風。
-      if (!mixer.setMicrophone(stream)) await returnToMicrophone("麥克風無法接進混音，已改回麥克風原音。");
-    } else {
+    // 混音器接不上新的麥克風時，改回直接送麥克風。
+    if (mixer && !mixer.setMicrophone(stream)) await returnToMicrophone("麥克風無法接進混音，已改回麥克風原音。");
+    // 沒有混音器，或目前不需要混音、直接送麥克風（低延遲）：換成新的麥克風；正在送混音軌時混音軌不變。
+    else if (!mixer || outgoingAudio === previous) {
       outgoingAudio = next;
       dropPeers(await sendTrack("audio", next));
     }
@@ -1131,6 +1193,9 @@ async function replaceCamera(stream) {
   updateControls();
   return true;
 }
+
+// ===== 延遲測試的測試音 =====
+globalThis.StreamTogetherLatencyTone?.attach?.({ ensureMixer: () => ensureMixer() });
 
 // ===== 直播分類（#72）=====
 globalThis.StreamTogetherCategory?.attach({
@@ -1260,6 +1325,9 @@ function releaseMedia() {
   screenVideo.srcObject = null;
   videoPreference = DEGRADATION_PREFERENCE;
   closeMixer();
+  // 聲音路徑的延遲檢查跟著停止（上面關觀眾連線時可能又排了一次）。
+  clearTimeout(audioRouteTimer);
+  audioRouteTimer = null;
   outgoingVideo = outgoingAudio = null;
   effectsError.textContent = "";
   // 上一場的標題更新結果不帶到下一場；輸入框文字保留。
@@ -1570,7 +1638,10 @@ for (const event of ["webrtc:answer", "webrtc:ice"]) {
     const peer = peers.get(data.sender_id);
     if (!peer || !currentPeer(peer) || peer.streamId !== data.stream_id || peer.connectionId !== data.connection_id) return;
     try {
-      if (event === "webrtc:answer") await peer.session.applyAnswer(data.description);
+      // 演出模式（performance.js）：聲音每 10 ms 一包；沒載入或一般模式時照原本的 answer。
+      if (event === "webrtc:answer") {
+        await peer.session.applyAnswer(globalThis.StreamTogetherPerformance?.answer?.(data.description) ?? data.description);
+      }
       else await peer.session.addCandidate(data.candidate);
     } catch (failure) {
       if (currentPeer(peer)) error.textContent = mediaErrorMessage(failure);
