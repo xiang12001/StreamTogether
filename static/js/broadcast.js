@@ -292,6 +292,8 @@ function updateControls() {
   globalThis.StreamTogetherMusic?.sync?.();
   // 前後鏡頭切換（camera-switch.js，#65）：直播中且有兩個以上鏡頭時才顯示按鈕；沒載入時不動作。
   globalThis.StreamTogetherCameraSwitch?.sync?.();
+  // 直播分類（stream-category.js，#72）：直播中以伺服器的分類為準，開播或停播中鎖定；沒載入時不動作。
+  globalThis.StreamTogetherCategory?.sync?.();
   renderEffects();
   renderLatency();
   renderThumbnail();
@@ -1130,6 +1132,14 @@ async function replaceCamera(stream) {
   return true;
 }
 
+// ===== 直播分類（#72）=====
+globalThis.StreamTogetherCategory?.attach({
+  socket,
+  live: () => (canUseEffects() ? streamId : null),
+  serverCategory: () => roomState.category,
+  busy: () => starting || stopping,
+});
+
 globalThis.StreamTogetherCameraSwitch?.attach({
   live: () => (canUseEffects() ? streamId : null),
   token: () => generation,
@@ -1441,7 +1451,10 @@ start.addEventListener("click", async () => {
       track.onended = () => { void stopBroadcast("影音裝置已中斷，直播已停止。請確認裝置後重新開播。"); };
     }
     claiming = true;
-    const result = await request(socket, "broadcast:start", { camera_enabled: true, mic_enabled: true, title });
+    // 直播分類（stream-category.js，#72）：開播前選的分類一起送出；沒載入時與原本相同。
+    const result = await request(socket, "broadcast:start", {
+      camera_enabled: true, mic_enabled: true, title, ...(globalThis.StreamTogetherCategory?.startPayload?.() ?? {}),
+    });
     if (generation !== token || !localStream) return;
     claiming = starting = false;
     roomState = result.state;

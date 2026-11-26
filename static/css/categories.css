@@ -1,0 +1,295 @@
+/* 直播分類（#72）：分類標籤、首頁「瀏覽分類」卡片與分類直播清單。
+   每個分類一個顏色（--cat），只用在圖示、框線與淡底色；文字一律用 --text／--text-muted，深淺主題的對比都夠。 */
+
+:root {
+  --cat-singing: #f472b6;
+  --cat-instrument: #fbbf24;
+  --cat-chatting: #60a5fa;
+  --cat-gaming: #4ade80;
+  --cat-learning: #22d3ee;
+  --cat-other: #cbd5e1;
+}
+
+/* 淺色主題：顏色加深，圖示與框線在白底上的對比至少 3:1。 */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --cat-singing: #be185d;
+    --cat-instrument: #b45309;
+    --cat-chatting: #1d4ed8;
+    --cat-gaming: #15803d;
+    --cat-learning: #0e7490;
+    --cat-other: #475569;
+  }
+}
+
+:root[data-theme="light"] {
+  --cat-singing: #be185d;
+  --cat-instrument: #b45309;
+  --cat-chatting: #1d4ed8;
+  --cat-gaming: #15803d;
+  --cat-learning: #0e7490;
+  --cat-other: #475569;
+}
+
+[data-category="singing"] { --cat: var(--cat-singing); }
+[data-category="instrument"] { --cat: var(--cat-instrument); }
+[data-category="chatting"] { --cat: var(--cat-chatting); }
+[data-category="gaming"] { --cat: var(--cat-gaming); }
+[data-category="learning"] { --cat: var(--cat-learning); }
+[data-category="other"] { --cat: var(--cat-other); }
+
+/* 沒有分類（或還沒載入）時用淡色。 */
+.category-tag:not([data-category]),
+.category-card:not([data-category]) {
+  --cat: var(--text-muted);
+}
+
+/* ===== 分類標籤：精選直播卡片、觀看頁資訊列、左側欄、分類清單 ===== */
+.category-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--cat) 45%, transparent);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  background: color-mix(in srgb, var(--cat) 14%, transparent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.category-tag .category-icon {
+  flex: none;
+  color: var(--cat);
+}
+
+.category-tag[hidden] {
+  display: none;
+}
+
+.stream-host-line .category-tag {
+  margin-left: var(--space-2);
+}
+
+/* 觀看頁：這一場的分類出現時，頻道資料的分類（多房間）先不顯示，避免兩個分類並排。 */
+.stream-host-line:has(#stream-category-tag:not([hidden])) .stream-category {
+  display: none;
+}
+
+.live-card-body .category-tag {
+  align-self: flex-start;
+}
+
+.sidebar-category {
+  margin-top: 2px;
+  width: max-content;
+}
+
+/* 側欄收合成一排頭像時不顯示文字與標籤。 */
+.live-sidebar[data-collapsed="true"] .sidebar-category {
+  display: none;
+}
+
+/* ===== 首頁「瀏覽分類」 ===== */
+.category-browser {
+  margin-top: var(--space-6);
+}
+
+.category-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: 2px;
+  width: 100%;
+  min-height: 4.75rem;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.category-card:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--cat);
+  background: var(--surface-2);
+}
+
+.category-card:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.category-card[aria-expanded="true"] {
+  border-color: var(--cat);
+  background: color-mix(in srgb, var(--cat) 10%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--cat);
+}
+
+.category-card-icon {
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius);
+  color: var(--cat);
+  background: color-mix(in srgb, var(--cat) 16%, transparent);
+}
+
+.category-card-name {
+  font-size: var(--fs-base);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.category-card-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.category-card .live-dot {
+  display: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.category-card.is-live .live-dot {
+  display: inline-block;
+}
+
+.category-card.is-live .category-card-count {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.category-panel {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.category-panel[hidden] {
+  display: none;
+}
+
+.category-panel-heading {
+  margin: 0;
+  font-size: var(--fs-base);
+}
+
+.category-streams {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-streams[hidden],
+.category-empty[hidden] {
+  display: none;
+}
+
+.category-stream-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+.category-stream-link:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.category-stream-text {
+  display: grid;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.category-stream-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.category-stream-host,
+.category-stream-live {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.category-stream-live::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--live);
+  vertical-align: 1px;
+}
+
+.category-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.category-empty p {
+  margin: 0;
+}
+
+/* 主播後台的分類選單：沿用標題欄位的版面。 */
+.stream-category-field select {
+  width: 100%;
+  min-height: 2.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .category-card {
+    transition: none;
+  }
+
+  .category-card:active:not(:disabled) {
+    transform: none;
+  }
+}

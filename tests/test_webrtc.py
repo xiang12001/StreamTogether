@@ -109,6 +109,8 @@ class WebRTCTests(unittest.TestCase):
             "camera_enabled": False, "mic_enabled": False, "screen_sharing": False,
             # #22 方案 A：主播斷線寬限的兩個欄位；沒有寬限時為 False／None。
             "reconnecting": False, "resume_deadline": None,
+            # #72：直播分類，沒有直播時是預設「聊天」。
+            "category": "chatting",
         })
         state = self.start(host)
         result = self.send(other, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})

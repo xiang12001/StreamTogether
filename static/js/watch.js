@@ -209,6 +209,8 @@ function renderHeading() {
   const name = roomState.live ? hostNameOf(roomState.host_name) : "";
   hostName.textContent = name || "—";
   hostAvatar.textContent = hostInitial(name);
+  // 直播分類標籤（stream-category.js，#72）：直播中才顯示；沒載入時不動作。
+  globalThis.StreamTogetherCategoryTag?.render?.(roomState);
   // 沒開播、斷線或舊版伺服器沒有開播時間時顯示「—」並停止計時。
   const elapsed = roomState.live ? elapsedSince(roomState.started_at, { offset: serverOffset }) : null;
   if (elapsed === null) uptime.stop();

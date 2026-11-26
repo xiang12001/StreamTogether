@@ -5,6 +5,7 @@
  * 縮圖：主播在後台設定（自動每 30 秒、固定畫面或上傳圖片），版本改變時才換圖；沒有縮圖或讀不到時顯示圓點。
  */
 import { UptimeClock, formatViewers, hostNameOf } from "./live-info.js";
+import { fillCategoryTag } from "./stream-categories.js";
 
 // 頁面在前景時每 15 秒更新一次；切到背景時暫停，回到前景立即更新。
 export const REFRESH_MS = 15000;
@@ -82,6 +83,8 @@ export class LiveCard {
     host.textContent = info.live && info.hostName ? info.hostName : "—";
     viewers.textContent = info.live ? formatViewers(info.viewers) : "—";
     summary.textContent = info.live ? LIVE_SUMMARY : IDLE_SUMMARY;
+    // 直播分類標籤（#72）：直播中才顯示；不認得的代號不顯示。
+    if (this.elements.category) fillCategoryTag(this.elements.category, info.live ? value?.category : null);
     if (info.live && info.elapsed !== null) this.uptime.start(info.elapsed);
     else this.uptime.stop();
     return info;
@@ -145,6 +148,7 @@ if (cardElement) {
     thumb: byId("live-card-thumb"), dot: byId("live-card-dot"),
     heading: byId("live-card-heading"), meta: byId("live-card-meta"), host: byId("live-card-host"),
     viewers: byId("live-card-viewers"), uptime: byId("live-card-uptime"), summary: byId("live-card-summary"),
+    category: byId("live-card-category"),
   }, { channel: document.body?.dataset?.channel || "" });
   const updater = new LiveCardUpdater(card, {
     fetchLive, isVisible: () => document.visibilityState !== "hidden",

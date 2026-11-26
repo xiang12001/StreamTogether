@@ -1,0 +1,25 @@
+{# 首頁「瀏覽分類」（#72）：一直顯示所有分類卡片；人數與順序先由伺服器畫好，category-browser.js 每 15 秒更新。
+   內容都是真的直播：單房間讀 /api/live，頻道頁啟用時讀 /api/channels。點卡片在下方列出該分類的直播。 #}
+{% set start_url = url_for('my_studio') if config.get('CHANNEL_PAGES_ENABLED') else url_for('broadcast', channel=socket_channel or none) %}
+<section id="category-browser" class="category-browser" aria-labelledby="category-heading"
+         data-source="{{ 'channels' if config.get('CHANNEL_PAGES_ENABLED') else 'single' }}"
+         data-watch-url="{{ url_for('watch', channel=socket_channel or none) }}">
+  <h2 id="category-heading" class="home-section-title">瀏覽分類</h2>
+  <ul id="category-grid" class="category-grid">
+    {% for card in category_cards %}
+    <li><button type="button" class="category-card{% if card.count %} is-live{% endif %}" data-category="{{ card.code }}" aria-expanded="false" aria-controls="category-panel">
+      <span class="category-card-icon" aria-hidden="true"></span>
+      <span class="category-card-name">{{ card.label }}</span>
+      <span class="category-card-count"><span class="live-dot" aria-hidden="true"></span><span class="category-count-text">{{ card.text }}</span></span>
+    </button></li>
+    {% endfor %}
+  </ul>
+  <div id="category-panel" class="category-panel card" role="region" aria-labelledby="category-panel-heading" aria-live="polite" hidden>
+    <h3 id="category-panel-heading" class="category-panel-heading"></h3>
+    <ul id="category-streams" class="category-streams"></ul>
+    <div id="category-empty" class="category-empty" hidden>
+      <p>這個分類還沒有人開播</p>
+      <a class="button" href="{{ start_url }}">開始直播</a>
+    </div>
+  </div>
+</section>

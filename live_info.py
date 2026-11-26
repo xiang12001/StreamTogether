@@ -22,15 +22,20 @@ from auth import get_current_user, session_token_hash
 from database import StorageError
 from rooms import extension
 from interactions import SlidingWindowLimiter
+from stream_categories import stream_category
 from webrtc import WEBRTC_NAMESPACE, stream_title
 
 
 # 改標題：每次登入任意 30 秒內最多 5 次；超過回 RATE_LIMITED，標題不變、不廣播。
 TITLE_LIMIT = 5
 TITLE_WINDOW_SECONDS = 30.0
+# 改分類（#72）：規則與標題相同，額度分開計算（改分類不會用掉改標題的次數）。
+CATEGORY_LIMIT = TITLE_LIMIT
+CATEGORY_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
 MAX_ID_LENGTH = 128
 
 HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播標題。"
+CATEGORY_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播分類。"
 
 
 class LiveInfoState:
@@ -38,6 +43,7 @@ class LiveInfoState:
 
     def __init__(self):
         self.title_limiter = SlidingWindowLimiter(TITLE_LIMIT, TITLE_WINDOW_SECONDS)
+        self.category_limiter = SlidingWindowLimiter(CATEGORY_LIMIT, CATEGORY_WINDOW_SECONDS)
 
 
 def format_elapsed(milliseconds):
@@ -66,6 +72,8 @@ def public_live_info(live_room):
     return {
         "live": True,
         "title": live_room.title,
+        # 直播分類（#72）：stream_categories.py 的代號。
+        "category": live_room.category,
         "host_name": live_room.host_name,
         # 和 viewers:count 相同（#25）：同帳號多個分頁算一人、主播自己的觀看頁不算、訪客依連線計算。
         "viewers": live_room.audience_count(),
@@ -134,4 +142,33 @@ def register_live_info_handlers(socketio):
                 socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
             return {"ok": True, "title": title, "changed": changed}
 
+    def set_category(data=None):
+        # 直播中改分類（#72）：檢查與限流都和改標題相同；開播前的選擇由 broadcast:start 帶入。
+        if not isinstance(data, dict) or not _identifier(data.get("stream_id")):
+            return _failure("INVALID_INPUT", "直播場次格式不正確。")
+        if not isinstance(data.get("category"), str):
+            return _failure("INVALID_INPUT", "直播分類不正確。")
+        try:
+            category = stream_category(data["category"])
+        except ValueError as error:
+            return _failure("INVALID_INPUT", str(error))
+        try:
+            user, token_hash = get_current_user(), session_token_hash()
+        except StorageError:
+            current_app.logger.error("修改直播分類時無法驗證主播登入。")
+            return _failure("STORAGE_ERROR", "暫時無法驗證登入，請稍後再試。")
+        live_room = room()
+        with live_room.lock:
+            if not is_current_host(live_room, user, token_hash, data["stream_id"]):
+                return _failure("HOST_REQUIRED", CATEGORY_HOST_REQUIRED_MESSAGE)
+            if not state().category_limiter.allow(token_hash):
+                return _failure("RATE_LIMITED",
+                                f"分類更新太頻繁，請稍候再試（每 {int(CATEGORY_WINDOW_SECONDS)} 秒最多 {CATEGORY_LIMIT} 次）。")
+            changed = category != live_room.category
+            if changed:
+                live_room.category = category
+                socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
+            return {"ok": True, "category": category, "changed": changed}
+
     socketio.on_event("broadcast:title", set_title, namespace=WEBRTC_NAMESPACE)
+    socketio.on_event("broadcast:category", set_category, namespace=WEBRTC_NAMESPACE)

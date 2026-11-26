@@ -5,6 +5,7 @@
  */
 import { LiveCardUpdater, channelUrl, normalizeLiveInfo } from "./home.js";
 import { formatViewers } from "./live-info.js";
+import { fillCategoryTag, findCategory, normalizeCategory } from "./stream-categories.js";
 
 export const SIDEBAR_PREFERENCE_KEY = "streamtogether.sidebar";
 export const SIDEBAR_REFRESH_MS = 30000;
@@ -43,8 +44,10 @@ export function singleRoomItems(value, watchUrl) {
   const info = normalizeLiveInfo(value);
   const url = localPath(watchUrl);
   if (!info.live || !url) return [];
+  // 直播分類（#72）：認得的代號才帶 category，沒有時與原本的項目相同。
+  const category = normalizeCategory(value.category);
   return [{ name: info.hostName || "直播間", detail: info.title || "正在直播", viewers: info.viewers,
-    live: true, url, avatar: null }];
+    live: true, url, avatar: null, ...(category ? { category } : {}) }];
 }
 
 /** 多房間：/api/channels 的公開欄位；格式不符的項目略過。 */
@@ -57,9 +60,10 @@ export function channelItems(value) {
     if (!url || !name) continue;
     const live = row.live === true;
     const title = typeof row.title === "string" ? row.title.trim() : "";
+    const category = live ? normalizeCategory(row.stream_category) : null;
     items.push({ name, detail: live ? title || "正在直播" : "未開播", live, url,
       viewers: live && Number.isInteger(row.viewers) && row.viewers >= 0 ? row.viewers : null,
-      avatar: localPath(row.avatar_url) });
+      avatar: localPath(row.avatar_url), ...(category ? { category } : {}) });
     if (items.length >= SIDEBAR_MAX_ITEMS) break;
   }
   return items;
@@ -85,8 +89,10 @@ export class SidebarList {
     const link = this.element("a", item.live ? "sidebar-item is-live" : "sidebar-item");
     link.href = item.url;
     link.title = `${item.name}｜${item.detail}`;
+    const category = item.category ? findCategory(item.category) : null;
     link.setAttribute("aria-label", item.live
-      ? `${item.name}，正在直播：${item.detail}，${viewers} 人觀看` : `${item.name}，未開播`);
+      ? `${item.name}，正在直播：${item.detail}，${category ? `分類：${category.label}，` : ""}${viewers} 人觀看`
+      : `${item.name}，未開播`);
     const avatar = this.element("span", "sidebar-avatar", initialOf(item.name));
     avatar.setAttribute("aria-hidden", "true");
     if (item.avatar) {
@@ -99,6 +105,11 @@ export class SidebarList {
     }
     const text = this.element("span", "sidebar-text");
     text.append(this.element("span", "sidebar-name", item.name), this.element("span", "sidebar-detail", item.detail));
+    if (category) {
+      const tag = this.element("span", "category-tag sidebar-category");
+      fillCategoryTag(tag, category.code, this.document);
+      text.append(tag);
+    }
     link.append(avatar, text);
     if (viewers !== null) link.append(this.element("span", "sidebar-viewers", viewers));
     const row = this.element("li", "sidebar-row");

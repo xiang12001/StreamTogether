@@ -265,7 +265,8 @@ class LiveInfoTests(unittest.TestCase):
         self.wall.seconds += 3665
         live = http.get("/api/live").get_json()
         # thumbnail：首頁縮圖的版本（thumbnail.py），主播還沒設定縮圖時為 None。
-        self.assertEqual(live, {"live": True, "title": "<b>期末</b> Demo", "host_name": "主播甲",
+        # category：直播分類（#72），沒帶時是預設「聊天」。
+        self.assertEqual(live, {"live": True, "title": "<b>期末</b> Demo", "category": "chatting", "host_name": "主播甲",
                                 "viewers": 2, "elapsed_ms": 3_665_000, "thumbnail": None})
         raw = http.get("/api/live").get_data(as_text=True)
         self.assertNotIn(state["stream_id"], raw)
@@ -289,7 +290,8 @@ class LiveInfoTests(unittest.TestCase):
         self.assertIn('<dd id="live-card-host">主播甲</dd>', page)
         self.assertIn('<span id="live-card-viewers">1</span> 人', page)
         self.assertIn('<dd id="live-card-uptime">1:05</dd>', page)
-        self.assertNotIn("目前沒有直播", page)
+        # #72：「瀏覽分類」沒有直播的分類卡片也寫「目前沒有直播」，所以只檢查直播卡片的標題。
+        self.assertNotIn('<h2 id="live-card-heading">目前沒有直播</h2>', page)
         self.assertTrue(self.send(host, "broadcast:stop", {"stream_id": state["stream_id"]})["ok"])
         stopped = http.get("/").get_data(as_text=True)
         self.assertIn("目前沒有直播", stopped)

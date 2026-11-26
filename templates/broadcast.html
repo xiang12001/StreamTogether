@@ -36,6 +36,8 @@
     <script type="module" src="{{ url_for('static', filename='js/music-extras.js') }}"></script>
     {# 前後鏡頭切換（camera-switch.js，#65）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCameraSwitch。 #}
     <script type="module" src="{{ url_for('static', filename='js/camera-switch.js') }}"></script>
+    {# 直播分類（stream-category.js，#72）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCategory。 #}
+    <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -146,6 +148,17 @@
               <output id="stream-title-count" class="title-count" for="stream-title">0 / 40 字</output>
               <button id="update-title" class="secondary-button update-title" type="button" disabled>更新標題</button>
               <p id="stream-title-status" class="stats-note title-status" aria-live="polite"></p>
+            </div>
+            {# 直播分類（#72）：預設「聊天」；開播時一起送出，直播中改選立即更新（和標題一樣存在伺服器記憶體）。由 stream-category.js 處理。 #}
+            <div class="title-field stream-category-field">
+              <div class="title-field-heading">
+                <label for="stream-category">分類</label>
+                <span class="muted">首頁「瀏覽分類」與觀看頁都會顯示；直播中也能改</span>
+              </div>
+              <select id="stream-category" name="stream-category" aria-describedby="stream-category-status">
+                {% for code, label in stream_categories %}<option value="{{ code }}"{% if code == default_stream_category %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              <p id="stream-category-status" class="stats-note title-status" aria-live="polite"></p>
             </div>
             {# 延遲測試放在預覽下方：測試期間預覽也留在畫面內。文字由 broadcast.js 設定。 #}
             <div class="latency-test-row">
