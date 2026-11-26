@@ -846,7 +846,9 @@ for (const event of ["webrtc:offer", "webrtc:ice"]) {
     if (!value || !isCurrent(value) || value.peerId !== data.sender_id || value.streamId !== data.stream_id || value.connectionId !== data.connection_id) return;
     try {
       if (event === "webrtc:offer") {
-        const description = await value.session.answerOffer(data.description);
+        // 低延遲播放（low-latency.js，由 watch.html 在這個檔案之前載入）：影音不強制對齊；沒載入時照原本的 offer。
+        const offer = globalThis.StreamTogetherLowLatency?.offer?.(data.description) ?? data.description;
+        const description = await value.session.answerOffer(offer);
         if (description && isCurrent(value)) await signal("webrtc:answer", value, { description });
       } else {
         await value.session.addCandidate(data.candidate);

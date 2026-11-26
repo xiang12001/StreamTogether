@@ -180,6 +180,25 @@ export function preferLowLatencyPlayback(receiver) {
   }
 }
 
+// ===== 低延遲播放：影音不強制對齊 =====
+// 接收端會把同一個 stream 的影像與聲音對齊（lip sync）：哪一邊比較快，就讓它等另一邊。實測（Chrome 假鏡頭）
+// 影像常為了等聲音多停 40～60 ms。把 offer 裡聲音的 msid 改成「不屬於任何 stream」（a=msid:- 軌道 id），
+// 兩者就各自用最快的速度播放。影像仍在原本的 stream；聲音軌由觀看頁加進同一個 <video>。
+// 只改這一份 SDP 的文字，沒有聲音區段或已經是「-」時回傳原本的物件。
+export function withoutAudioSync(description) {
+  if (!description || typeof description.sdp !== "string") return description;
+  let changed = false;
+  const sdp = description.sdp.split(/(?=\r?\nm=)/).map((section) => {
+    if (!/^\r?\nm=audio /.test(section)) return section;
+    const next = section
+      .replace(/^a=msid:(\S+) (\S+)/gm, (line, stream, track) => (stream === "-" ? line : `a=msid:- ${track}`))
+      .replace(/^(a=ssrc:\d+ msid:)(\S+) /gm, (line, prefix, stream) => (stream === "-" ? line : `${prefix}- `));
+    if (next !== section) changed = true;
+    return next;
+  }).join("");
+  return changed ? { type: description.type, sdp } : description;
+}
+
 // ===== 觀眾端連線數據 =====
 function finite(value) {
   return Number.isFinite(value) ? value : null;

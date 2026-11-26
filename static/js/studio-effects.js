@@ -283,6 +283,10 @@ export class FilterPipeline {
     this.pending = null;
     this.started = false;
     this.stopped = false;
+    // 跟著來源的新影格畫（requestVideoFrameCallback）：目前監看的 <video>、回呼編號與上次因新影格畫出的時間。
+    this.frameSource = null;
+    this.frameHandle = null;
+    this.lastFrameDrawAt = null;
   }
 
   setFilter(code) {
@@ -294,6 +298,36 @@ export class FilterPipeline {
   // 換主畫面來源（鏡頭 ↔ 螢幕）；新來源還沒有畫面時保留上一格，不會送出空白。
   setSource(source) {
     this.source = source;
+    if (this.ticker && !this.stopped) this.watchFrames();
+  }
+
+  // 低延遲：來源支援 requestVideoFrameCallback 時，鏡頭每送來一格就馬上畫，不必等下一次計時器
+  // （平均少等半格，也不會因為兩個 30 fps 的節拍錯開而重複或漏掉影格）。計時器照常保留：
+  // 分頁在背景、來源沒有新影格（螢幕畫面靜止、攝影機關閉）時，由計時器繼續畫。
+  watchFrames() {
+    const source = this.source;
+    if (this.frameSource === source && this.frameHandle !== null) return;
+    this.unwatchFrames();
+    if (this.stopped || typeof source?.requestVideoFrameCallback !== "function") return;
+    this.frameSource = source;
+    const onFrame = () => {
+      if (this.stopped || this.frameSource !== source) return;
+      this.frameHandle = source.requestVideoFrameCallback(onFrame);
+      if (this.draw()) this.lastFrameDrawAt = this.now();
+    };
+    this.frameHandle = source.requestVideoFrameCallback(onFrame);
+  }
+
+  unwatchFrames() {
+    if (this.frameSource && this.frameHandle !== null) this.frameSource.cancelVideoFrameCallback?.(this.frameHandle);
+    this.frameSource = null;
+    this.frameHandle = null;
+    this.lastFrameDrawAt = null;
+  }
+
+  // 最近一格是跟著來源的新影格畫的：計時器這次不必再畫同一格。
+  get followingFrames() {
+    return this.lastFrameDrawAt !== null && this.now() - this.lastFrameDrawAt < this.intervalMs * 1.5;
   }
 
   // 小視窗的樣式與位置（pip.js）；null 代表沿用右下角的圓形。下一格就套用，送出的軌道不變。
@@ -356,6 +390,8 @@ export class FilterPipeline {
       const maxWaitTicks = Math.max(1, Math.ceil(firstFrameTimeoutMs / this.intervalMs));
       let waited = 0;
       const tick = () => {
+        // 已經跟著來源的新影格在畫：計時器這次跳過（第一格畫好之前照常畫）。
+        if (!this.pending && this.followingFrames) return;
         const drawn = this.draw();
         if (!this.pending) return;
         if (drawn) {
@@ -371,7 +407,10 @@ export class FilterPipeline {
       };
       this.ticker = new FrameTicker(tick, this.intervalMs, { createWorker: this.createWorker });
       tick();
-      if (!this.stopped) this.ticker.start();
+      if (!this.stopped) {
+        this.ticker.start();
+        this.watchFrames();
+      }
     });
   }
 
@@ -625,6 +664,7 @@ export class FilterPipeline {
     this.stopped = true;
     this.ticker?.stop();
     this.ticker = null;
+    this.unwatchFrames();
     for (const track of this.stream?.getTracks?.() || (this.track ? [this.track] : [])) track.stop();
     if (this.pending) {
       const { reject } = this.pending;
