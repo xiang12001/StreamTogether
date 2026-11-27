@@ -807,3 +807,12 @@ body:has(.watch-page.theater-mode) .app-shell {
 .watch-page .quality-badge-toggle {
   margin-top: var(--space-2);
 }
+
+/* 窄的播放器（約 700px 以下）：徽章放到 LIVE 與人數下方，不蓋住它們（#82）。 */
+@media (max-width: 43.75rem) {
+  .watch-page .quality-badge {
+    top: calc(var(--space-2) + 2.25rem);
+    right: var(--space-2);
+    max-width: calc(100% - var(--space-4));
+  }
+}

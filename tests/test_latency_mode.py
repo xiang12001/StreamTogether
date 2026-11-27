@@ -187,6 +187,13 @@ class LatencyModePageTests(unittest.TestCase):
         self.assertLess(page.index("js/latency-mode.js"), page.index("js/watch.js"))
         self.assertLess(page.index("js/watch.js"), page.index("js/quality-badge.js"))
 
+    def test_badge_moves_below_live_on_narrow_players(self):
+        # #82：手機寬度時徽章不能蓋住左上角的 LIVE 與觀看人數。
+        css = (BASE_DIR / "static/css/watch.css").read_text(encoding="utf-8")
+        narrow = css.split("@media (max-width: 43.75rem) {\n  .watch-page .quality-badge {", 1)
+        self.assertEqual(len(narrow), 2)
+        self.assertRegex(narrow[1].split("}", 1)[0], r"top: calc\(var\(--space-2\) \+ 2\.25rem\)")
+
     def test_release_package_includes_new_files(self):
         package = (BASE_DIR / "deploy/package_release.py").read_text(encoding="utf-8")
         for name in ("latency_modes.py", "static/js/latency-mode.js", "static/js/quality-badge.js"):
