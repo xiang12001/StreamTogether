@@ -970,3 +970,17 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 - 連麥（#24）預設開啟，不需要資料庫遷移，也不需要新的連接埠；影音走瀏覽器之間的 WebRTC，跨網路時與觀看相同，需要 TURN（第 17 節）。
 - 要關閉時，在 `/etc/streamtogether/streamtogether.env` 設 `COHOST_ENABLED=0` 後重啟服務：頁面不顯示連麥，伺服器拒絕所有連麥事件，其他功能不受影響。`check_config.py` 只接受 0 或 1。
 - 鏡頭只在 HTTPS 或 localhost 可用；來賓必須用 HTTPS 網址開觀看頁。細節見根目錄的 `COHOST.md`。
+
+## 19. Demo 安全模式（DEMO_SAFE_MODE）
+
+Demo 當天只需要開播、觀看、聊天、送禮、點歌、投票、字幕、背景音樂、演出模式、濾鏡、延遲測試。為了降低出錯的機會，可以把 Demo 用不到、出錯風險較高的功能整個關掉：
+
+| 設定 | 關掉的功能 | 照常的功能 |
+|---|---|---|
+| `DEMO_SAFE_MODE=1` | 連麥（等同 `COHOST_ENABLED=0`：頁面不顯示、伺服器拒絕所有連麥事件）；熱度列車（伺服器不註冊、不計分、不廣播，頁面不載入）；音樂頻譜（開關隱藏，背景音樂與自動避讓照常） | 其他所有功能 |
+| `DEMO_SAFE_MODE=0`（預設，沒寫也一樣） | 不關任何功能 | 全部 |
+
+- 在 `/etc/streamtogether/streamtogether.env` 加一行 `DEMO_SAFE_MODE=1`，跑 `deploy.check_config`（只接受 0 或 1），通過後 `sudo systemctl restart streamtogether`。重新啟動會中斷進行中的直播，請在沒有直播時改。
+- 不需要資料庫遷移，也不改任何資料；改回 `0` 再重啟就恢復。
+- 設成 `1` 時 `COHOST_ENABLED` 的值會被忽略（連麥一律關閉）。
+- 本機測試：啟動前設 `$env:DEMO_SAFE_MODE='1'`（Windows PowerShell）或 `export DEMO_SAFE_MODE=1`（macOS／Linux）。
