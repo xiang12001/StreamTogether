@@ -25,8 +25,9 @@ export const MIN_BITRATE_BPS = 500_000;
 export const VP8_MAX_BITRATE_BPS = 2_500_000;
 export const H264_VIEWER_LIMIT = 2;
 export const START_BITRATE_VIEWER_LIMIT = 2;
-// 濾鏡、頻譜、鏡頭小視窗、連麥經畫面合成時大約多出的延遲（ms）：直接處理影格時（Chrome）與退回 canvas 擷取時。
-export const EFFECT_DELAY_MS = Object.freeze({ relay: 10, canvas: 30 });
+// 濾鏡、頻譜、鏡頭小視窗、連麥經畫面合成時大約多出的延遲（ms）：直接處理影格時（Chrome，30 fps 實測多 6～12 ms）、
+// 60 fps（每格只有 16 ms 可以畫，實測掉到約 46 fps、多約 30 ms），以及退回 canvas 擷取時（多 25～30 ms）。
+export const EFFECT_DELAY_MS = Object.freeze({ relay: 10, relay60: 30, canvas: 30 });
 
 export const LATENCY_MODES = Object.freeze({
   normal: Object.freeze({
@@ -165,9 +166,10 @@ export function preferCodecs(codecs, mimeType) {
 }
 
 /** 經畫面合成時大約多出的延遲；不經合成時是 0。 */
-export function effectDelayMs(effects, { relay = true } = {}) {
+export function effectDelayMs(effects, { relay = true, fps = 30 } = {}) {
   if (!effects?.canvas) return 0;
-  return relay ? EFFECT_DELAY_MS.relay : EFFECT_DELAY_MS.canvas;
+  if (!relay) return EFFECT_DELAY_MS.canvas;
+  return fps > 30 ? EFFECT_DELAY_MS.relay60 : EFFECT_DELAY_MS.relay;
 }
 
 /** 麥克風擷取延遲（瀏覽器回報的 MediaStreamTrack.stats，秒）：沒有這個 API 或還沒有資料時回傳 null。 */
@@ -411,9 +413,9 @@ export class LatencyModeHost {
     }
     if (el.resolution) el.resolution.disabled = busy;
     if (el.fps) el.fps.disabled = busy;
-    const delay = effectDelayMs(this.host?.effects?.(), { relay: this.relay });
+    const delay = effectDelayMs(this.host?.effects?.(), { relay: this.relay, fps: captureTarget(this.choice).fps });
     if (el.effects) {
-      const text = delay ? `目前的效果（濾鏡、頻譜、鏡頭小視窗或連麥）約增加 ${delay} ms 延遲。` : "";
+      const text = delay ? `目前的效果（濾鏡、頻譜、鏡頭小視窗或連麥）約增加 ${delay} ms 延遲；不需要時關掉延遲最低。` : "";
       if (el.effects.textContent !== text) el.effects.textContent = text;
       el.effects.hidden = !text;
     }

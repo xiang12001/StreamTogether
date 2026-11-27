@@ -119,6 +119,7 @@ test("編碼器順序、效果延遲、讀編碼器、麥克風延遲", () => {
   assert.equal(effectDelayMs({ canvas: false }), 0);
   assert.equal(effectDelayMs({ canvas: true }), 10);
   assert.equal(effectDelayMs({ canvas: true }, { relay: false }), 30);
+  assert.equal(effectDelayMs({ canvas: true }, { fps: 60 }), 30, "60 fps 時畫面合成比較吃力");
   const report = (impl, codec, efficient) => new Map([
     ["o", { type: "outbound-rtp", kind: "video", codecId: "c", encoderImplementation: impl, powerEfficientEncoder: efficient }],
     ["c", { type: "codec", mimeType: codec }],
