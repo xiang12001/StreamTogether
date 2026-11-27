@@ -306,6 +306,8 @@ function updateControls() {
   // 直播分類（stream-category.js，#72）：直播中以伺服器的分類為準，開播或停播中鎖定；沒載入時不動作。
   globalThis.StreamTogetherCategory?.sync?.();
   globalThis.StreamTogetherLatencyMode?.sync?.();
+  // 自動畫面加強與鏡頭調整（picture-tuning.js，#86）：開播時開始每秒檢查畫面、停播時停止；沒載入時不動作。
+  globalThis.StreamTogetherPicture?.sync?.();
   // 有混音器時檢查聲音路徑（不需要混音就改送麥克風原始軌道）；沒有混音器時不動。
   if (mixer && canUseEffects()) scheduleAudioRoute();
   renderEffects();
@@ -579,6 +581,8 @@ async function syncVideo() {
   // 只分享螢幕時鏡頭軌就是等待畫面，不套濾鏡。沒載入時分別是 null 與 false。
   const waiting = sharing ? null : (globalThis.StreamTogetherSource?.placeholder?.() ?? null);
   const cameraless = !!globalThis.StreamTogetherSource?.cameraless?.();
+  // 自動畫面加強（picture-tuning.js，#86）：鏡頭畫面需要經畫面處理時的 ctx.filter；不需要、送螢幕或沒載入時為 null。
+  const enhance = sharing || cameraless || waiting ? null : (globalThis.StreamTogetherPicture?.softwareFilter?.() ?? null);
   setVideoPreference(sharing ? SCREEN_DEGRADATION_PREFERENCE : DEGRADATION_PREFERENCE);
   // 連麥中（#24）的來賓畫面：{ element, pip }；沒有連麥時為 null。
   const guest = globalThis.StreamTogetherCohost?.layer() ?? null;
@@ -586,7 +590,7 @@ async function syncVideo() {
   const visualizer = globalThis.StreamTogetherMusic?.visualizer() ?? null;
   // 延遲測試與連麥期間一律經 canvas，才能把標記或來賓畫進送出的畫面；結束後換回原本的軌道。
   const useCanvas = !waiting && ((sharing ? !!screenPip.checked : (filterCode !== ORIGINAL_FILTER && !cameraless))
-    || latencyMarking() || !!guest || !!visualizer);
+    || latencyMarking() || !!guest || !!visualizer || !!enhance);
 
   if (!useCanvas) {
     const target = sharing ? sharing.track : (waiting || cameraTrack);
@@ -633,6 +637,7 @@ async function syncVideo() {
       pipeline.setMarker(latencyMarker());
       if (guest) pipeline.setGuest(guest.element, guest.pip);
       if (visualizer) pipeline.setVisualizer(visualizer);
+      pipeline.setEnhance(enhance);
       pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
@@ -642,6 +647,7 @@ async function syncVideo() {
       pipeline.setMarker(latencyMarker());
       if (guest || pipeline.guest) pipeline.setGuest(guest?.element ?? null, guest?.pip);
       if (visualizer || pipeline.visualizer) pipeline.setVisualizer(visualizer);
+      pipeline.setEnhance(enhance);
     }
     const current = pipeline;
     const track = await pipelineReady;
@@ -1308,6 +1314,21 @@ globalThis.StreamTogetherSource?.attach?.({
   update: () => updateControls(),
 });
 
+// ===== 自動畫面加強與鏡頭調整（#86）=====
+// picture-tuning.js 只在需要時才讓鏡頭畫面經畫面處理（syncVideo），處理參數改變時只改 pipeline 的參數。
+globalThis.StreamTogetherPicture?.attach?.({
+  live: () => (canUseEffects() ? streamId : null),
+  camera: () => (globalThis.StreamTogetherSource?.cameraless?.() ? null : localStream?.getVideoTracks()[0] || null),
+  preview: () => video,
+  // 目前送出的是鏡頭（不是螢幕、等待畫面）。
+  cameraSource: () => !screen && !screenPending && !globalThis.StreamTogetherSource?.cameraless?.()
+    && !globalThis.StreamTogetherSource?.placeholder?.(),
+  fps: () => localStream?.getVideoTracks()[0]?.getSettings?.().frameRate ?? 30,
+  syncVideo: () => syncVideo(),
+  setEnhance: (filter) => pipeline?.setEnhance(filter),
+  pipelineStats: () => pipeline?.stats ?? null,
+});
+
 // ===== 連麥（#24）=====
 // cohost-host.js 經這些函式使用混音器、觀眾連線與送出的畫面；所有換軌都是 replaceTrack，不重新協商。
 globalThis.StreamTogetherCohost?.attach({
@@ -1420,6 +1441,8 @@ function releaseMedia() {
   screenVideo.srcObject = null;
   // 畫面來源（#84）：等待畫面與還沒交出去的選擇視窗跟著釋放；沒載入時不動作。
   globalThis.StreamTogetherSource?.reset?.();
+  // 自動畫面加強（#86）：鏡頭設定改回開播時的值（在下面停止鏡頭之前）。
+  globalThis.StreamTogetherPicture?.stop?.();
   videoPreference = DEGRADATION_PREFERENCE;
   closeMixer();
   // 聲音路徑的延遲檢查跟著停止（上面關觀眾連線時可能又排了一次）。
