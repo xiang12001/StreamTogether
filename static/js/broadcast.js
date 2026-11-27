@@ -594,6 +594,8 @@ async function syncVideo() {
     if (!pipeline) {
       pipeline = new FilterPipeline(source, filterCanvas, {
         frameRate: cameraTrack?.getSettings?.().frameRate,
+        // 直接讀這條軌道的影格（瀏覽器支援時，#80），不必等 <video> 顯示。
+        sourceTrack: sharing ? sharing.track : cameraTrack,
         overlay,
         pip: globalThis.StreamTogetherPip?.options() ?? null,
         onResize: () => {
@@ -610,7 +612,7 @@ async function syncVideo() {
       pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
-      pipeline.setSource(source);
+      pipeline.setSource(source, sharing ? sharing.track : cameraTrack);
       pipeline.setFilter(filter);
       pipeline.setOverlay(overlay);
       pipeline.setMarker(latencyMarker());

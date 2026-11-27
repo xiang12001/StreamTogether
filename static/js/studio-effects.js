@@ -246,16 +246,41 @@ export class FrameTicker {
   }
 }
 
+// ===== 直接處理影格（#80）=====
+// 瀏覽器有 MediaStreamTrackProcessor／MediaStreamTrackGenerator／VideoFrame 時：從來源軌道直接讀影格、畫完立刻
+// 做成 VideoFrame 交給輸出軌。實測（Chrome、720p30）比「等 <video> 顯示（約 15 ms）＋canvas captureStream 擷取
+// （約 10 ms）」少約 20 ms；畫濾鏡本身只要 0.2～0.5 ms（canvas 2D 已在 GPU 上），所以不另外改寫成 WebGL。
+// 沒有這些 API（Safari、Firefox）時照舊用 captureStream。
+export function frameRelaySupported(scope = globalThis) {
+  return typeof scope?.MediaStreamTrackProcessor === "function" && typeof scope?.MediaStreamTrackGenerator === "function"
+    && typeof scope?.VideoFrame === "function";
+}
+
+function defaultRelay() {
+  return frameRelaySupported() ? {
+    Processor: globalThis.MediaStreamTrackProcessor, Generator: globalThis.MediaStreamTrackGenerator, VideoFrame: globalThis.VideoFrame,
+  } : null;
+}
+
 // 從來源 <video>（鏡頭或分享的螢幕）定時畫到 canvas，再以 captureStream 輸出成新的影像軌。
+// 有 relay（上面）且給了來源軌道時，改成直接讀影格、畫完立刻輸出；來源軌道讀不到時仍從 <video> 畫，輸出不中斷。
 // 有 overlay 時疊上鏡頭小視窗。切換濾鏡、來源或小視窗的樣式與位置都只改繪製參數，
 // 同一條輸出軌持續送出，觀眾端不需要重新連線。
 export class FilterPipeline {
   constructor(source, canvas, {
     frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, pip = null, now = defaultNow,
-    createScratch = defaultScratchCanvas,
+    createScratch = defaultScratchCanvas, sourceTrack = null, relay = defaultRelay(),
   } = {}) {
     this.source = source;
     this.canvas = canvas;
+    // 直接處理影格：來源軌道、API（測試可注入）、目前的讀取器與輸出寫入器。
+    this.sourceTrack = sourceTrack;
+    this.relay = relay || null;
+    this.reader = null;
+    this.readGeneration = 0;
+    this.writer = null;
+    this.frameInput = null;
+    this.lastTimestamp = 0;
     this.overlay = overlay;
     this.setPip(pip);
     // 連麥來賓的畫面（#24）；null 代表不畫。
@@ -296,15 +321,89 @@ export class FilterPipeline {
   }
 
   // 換主畫面來源（鏡頭 ↔ 螢幕）；新來源還沒有畫面時保留上一格，不會送出空白。
-  setSource(source) {
+  // track：新來源的影像軌（直接處理影格用）；沒給時沿用原本的軌道。
+  setSource(source, track) {
     this.source = source;
+    if (track !== undefined && track !== this.sourceTrack) {
+      this.sourceTrack = track;
+      if (this.writer && !this.stopped) void this.readFrames(track);
+    }
     if (this.ticker && !this.stopped) this.watchFrames();
+  }
+
+  // 是否正在直接讀來源軌道的影格（讀不到時退回從 <video> 畫）。
+  get relaying() {
+    return !!this.reader;
+  }
+
+  // 直接讀來源軌道的影格：每格畫完就輸出。軌道結束或讀取失敗時退回 <video> 的 requestVideoFrameCallback。
+  async readFrames(track) {
+    const generation = ++this.readGeneration;
+    const previous = this.reader;
+    this.reader = null;
+    previous?.cancel?.().catch?.(() => {});
+    if (!this.relay || !track || track.readyState === "ended" || this.stopped) return;
+    let reader;
+    try {
+      reader = new this.relay.Processor({ track }).readable.getReader();
+    } catch {
+      return;
+    }
+    this.reader = reader;
+    this.unwatchFrames();
+    try {
+      for (;;) {
+        const { value: frame, done } = await reader.read();
+        if (done || this.stopped || generation !== this.readGeneration) {
+          frame?.close?.();
+          break;
+        }
+        this.frameInput = frame;
+        try {
+          if (this.draw()) this.lastFrameDrawAt = this.now();
+        } finally {
+          this.frameInput = null;
+          frame.close?.();
+        }
+      }
+    } catch {
+      // 讀取中斷（例如鏡頭被拔掉）：下面退回 <video>。
+    } finally {
+      if (generation === this.readGeneration) {
+        this.reader = null;
+        if (!this.stopped && this.ticker) this.watchFrames();
+      }
+    }
+  }
+
+  // 把 canvas 目前的畫面做成一格輸出（只在直接處理影格時；captureStream 會自己擷取）。
+  // 上一格還沒送進輸出軌時丟掉這一格，不讓佇列越排越長而增加延遲。
+  emit() {
+    const writer = this.writer;
+    if (!writer || this.stopped) return false;
+    if (writer.desiredSize !== null && writer.desiredSize <= 0) return false;
+    let frame;
+    try {
+      // 時間戳記（微秒）一定要遞增；來源影格與計時器補畫的格子共用同一個時鐘。
+      const timestamp = Math.max(this.lastTimestamp + 1, Math.round(this.now() * 1000));
+      this.lastTimestamp = timestamp;
+      frame = new this.relay.VideoFrame(this.canvas, { timestamp });
+    } catch {
+      return false;
+    }
+    writer.write(frame).then(() => frame.close?.(), () => frame.close?.());
+    return true;
   }
 
   // 低延遲：來源支援 requestVideoFrameCallback 時，鏡頭每送來一格就馬上畫，不必等下一次計時器
   // （平均少等半格，也不會因為兩個 30 fps 的節拍錯開而重複或漏掉影格）。計時器照常保留：
   // 分頁在背景、來源沒有新影格（螢幕畫面靜止、攝影機關閉）時，由計時器繼續畫。
   watchFrames() {
+    // 正在直接讀來源軌道的影格：不必再跟著 <video> 畫，否則同一格會畫兩次。
+    if (this.reader) {
+      this.unwatchFrames();
+      return;
+    }
     const source = this.source;
     if (this.frameSource === source && this.frameHandle !== null) return;
     this.unwatchFrames();
@@ -376,8 +475,15 @@ export class FilterPipeline {
       if (!this.context) throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
       // 沒有 ctx.filter（例如 iPhone）不再視為不支援：canvas 與 captureStream 照常可用，濾鏡改用混合模式近似。
       this.contextFilter = supportsContextFilter(this.context);
-      this.stream = this.canvas.captureStream(this.frameRate);
-      this.track = this.stream?.getVideoTracks?.()[0] || null;
+      if (this.relay) {
+        // 直接處理影格：輸出軌由 Generator 產生，每畫好一格就送出（emit）。
+        this.track = new this.relay.Generator({ kind: "video" });
+        this.writer = this.track.writable.getWriter();
+        this.stream = null;
+      } else {
+        this.stream = this.canvas.captureStream(this.frameRate);
+        this.track = this.stream?.getVideoTracks?.()[0] || null;
+      }
       if (!this.track) throw effectError("UNSUPPORTED", "這個瀏覽器不支援濾鏡。");
       // 與鏡頭相同，頻寬不足時優先保持流暢；分享螢幕時由頁面改成 detail。
       setContentHint(this.track, CAMERA_CONTENT_HINT);
@@ -410,19 +516,22 @@ export class FilterPipeline {
       if (!this.stopped) {
         this.ticker.start();
         this.watchFrames();
+        if (this.relay && this.sourceTrack) void this.readFrames(this.sourceTrack);
       }
     });
   }
 
   // 回傳是否畫出一格；來源尚未有畫面（寬高為 0）時不畫。
   draw() {
-    const { source, canvas, context, current } = this;
+    const { canvas, context, current } = this;
     if (this.stopped || !context || !current) return false;
-    this.resumePaused(source);
+    this.resumePaused(this.source);
     this.resumePaused(this.overlay);
     this.resumePaused(this.guest);
-    const sourceWidth = source?.videoWidth || 0;
-    const sourceHeight = source?.videoHeight || 0;
+    // 直接讀到的影格（VideoFrame）優先；沒有時從 <video> 畫。
+    const source = this.frameInput || this.source;
+    const sourceWidth = (this.frameInput ? source.displayWidth : source?.videoWidth) || 0;
+    const sourceHeight = (this.frameInput ? source.displayHeight : source?.videoHeight) || 0;
     if (!(sourceWidth > 0 && sourceHeight > 0)) return false;
     // canvas 尺寸跟著來源，觀眾收到的解析度與沒經過 canvas 時相同（不是 canvas 預設的 300×150）；
     // 超過 1920×1080 時等比縮小。
@@ -479,6 +588,7 @@ export class FilterPipeline {
         // 標記畫失敗只略過標記，主畫面這一格照常送出。
       }
     }
+    this.emit();
     return true;
   }
 
@@ -665,6 +775,11 @@ export class FilterPipeline {
     this.ticker?.stop();
     this.ticker = null;
     this.unwatchFrames();
+    this.readGeneration += 1;
+    this.reader?.cancel?.().catch?.(() => {});
+    this.reader = null;
+    this.writer?.close?.().catch?.(() => {});
+    this.writer = null;
     for (const track of this.stream?.getTracks?.() || (this.track ? [this.track] : [])) track.stop();
     if (this.pending) {
       const { reject } = this.pending;
