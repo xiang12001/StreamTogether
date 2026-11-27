@@ -111,6 +111,18 @@ export function bitrateFor(choice, count, codec = "video/VP8") {
   return Math.min(cap, Math.max(MIN_BITRATE_BPS, Math.floor(UPLOAD_BUDGET_BPS / viewers)));
 }
 
+// 觀眾 3 位以上時每位分到的位元率與對應的高度：觀眾多時主動縮小解析度，編碼工作量和原本相近
+// （實測 4 位觀眾、每位 1.5 Mbps 時原本是 360p；不縮小的話 VP8 會停在 720p，延遲多約 25 ms、CPU 多約 30%）。
+export const SHARED_HEIGHTS = Object.freeze([[2_500_000, null], [2_000_000, 540], [0, 360]]);
+
+/** 觀眾 3 位以上時的縮小倍率（scaleResolutionDownBy）；不需要縮小時回傳 null。 */
+export function scaleFor(choice, count, sourceHeight, codec = "video/VP8") {
+  if (Math.max(1, count) <= H264_VIEWER_LIMIT || !(sourceHeight > 0)) return null;
+  const bitrate = bitrateFor(choice, count, codec);
+  const height = SHARED_HEIGHTS.find(([minimum]) => bitrate >= minimum)?.[1] ?? null;
+  return height && sourceHeight > height ? Math.round((sourceHeight / height) * 100) / 100 : null;
+}
+
 /** 起始位元率（kbps）：觀眾 2 位以內才設，避免剛連上時從 180p 慢慢爬；觀眾多時維持瀏覽器預設。 */
 export function startBitrateFor(choice, count, codec) {
   if (Math.max(1, count) > START_BITRATE_VIEWER_LIMIT) return null;
@@ -239,6 +251,11 @@ export class LatencyModeHost {
 
   bitrate(count) {
     return bitrateFor(this.choice, count, this.codec(count));
+  }
+
+  // 觀眾 3 位以上時的縮小倍率（broadcast.js 的 peerLimits 在觀眾選「自動」時套用）。
+  scale(count, size) {
+    return scaleFor(this.choice, count, Math.min(size?.width || 0, size?.height || 0) || size?.height, this.codec(count));
   }
 
   answer(description, count) {

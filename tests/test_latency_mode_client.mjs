@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   DEFAULT_LATENCY_MODE, LATENCY_MODES, LATENCY_MODE_KEY, LatencyModeHost, LatencyModeViewer, VIEWER_BUFFER_MS,
   bitrateFor, captureTarget, captureVideoConstraints, codecFor, effectDelayMs, loadLatencyChoice, microphoneLatencyMs,
-  normalizeChoice, preferCodecs, readEncoder, startBitrateFor, storeLatencyChoice, withMicrophoneFormat, withStartBitrate,
+  normalizeChoice, preferCodecs, readEncoder, scaleFor, startBitrateFor, storeLatencyChoice, withMicrophoneFormat, withStartBitrate,
 } from "../static/js/latency-mode.js";
 import { QualityBadge, formatBadge, readBadge } from "../static/js/quality-badge.js";
 import { roundTripLabel, roundTripMs } from "../static/js/connection-type.js";
@@ -82,6 +82,15 @@ test("位元率：H.264 與 1080p 用模式上限，VP8 720p 沿用原本 2.5 Mb
   assert.equal(startBitrateFor({ mode: "normal" }, 1, "video/H264"), 4000);
   assert.equal(startBitrateFor({ mode: "low" }, 2, "video/H264"), 2000);
   assert.equal(startBitrateFor({ mode: "low" }, 3, "video/VP8"), null, "觀眾多時不改起始位元率");
+});
+
+test("觀眾 3 位以上時依每位的位元率縮小解析度：2 Mbps → 540p、1.5 Mbps → 360p；2 位以內不縮", () => {
+  assert.equal(scaleFor({ mode: "low" }, 2, 720), null);
+  assert.equal(scaleFor({ mode: "low" }, 3, 720), 1.33);
+  assert.equal(scaleFor({ mode: "low" }, 4, 720), 2);
+  assert.equal(scaleFor({ mode: "normal" }, 4, 1080), 3);
+  assert.equal(scaleFor({ mode: "low" }, 4, 360), null, "來源已經夠小");
+  assert.equal(scaleFor({ mode: "low" }, 4, 0), null);
 });
 
 test("起始位元率：只改影像編碼的 fmtp，VP8 沒有 fmtp 時補一行；不重複加；聲音與 rtx 不動", () => {

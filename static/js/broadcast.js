@@ -417,11 +417,12 @@ function autoBitrate() {
 }
 
 // 「自動」與原本相同（觀眾數平分預算）；觀眾自選較低畫質時取較小的位元率並縮小解析度，只會更省。
+// 直播延遲模式（#80）：觀眾 3 位以上時依每位分到的位元率縮小解析度；觀眾自己選了更小的畫質時以觀眾的為準。
 function peerLimits(peer) {
-  return {
-    ...qualityLimits(peer.quality, { autoBitrate: autoBitrate(), size: videoSourceSize() }),
-    degradationPreference: videoPreference,
-  };
+  const limits = qualityLimits(peer.quality, { autoBitrate: autoBitrate(), size: videoSourceSize() });
+  const shared = globalThis.StreamTogetherLatencyMode?.scale?.(peers.size, videoSourceSize()) ?? null;
+  if (shared > 1 && !(limits.scaleResolutionDownBy >= shared)) limits.scaleResolutionDownBy = shared;
+  return { ...limits, degradationPreference: videoPreference };
 }
 
 // 告訴那位觀眾是否已套用；伺服器只轉給該觀眾。失敗（例如斷線）時不重送，觀眾頁維持「等待套用」。
