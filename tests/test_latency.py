@@ -245,7 +245,7 @@ class LatencyTests(unittest.TestCase):
         # reconnecting／resume_deadline 是 #22 主播斷線寬限的欄位（方案 A），與延遲測試無關。
         self.assertEqual(set(states[-1]), {"live", "broadcaster_id", "stream_id", "title", "host_name", "started_at",
                                            "camera_enabled", "mic_enabled", "screen_sharing",
-                                           "reconnecting", "resume_deadline", "category"})
+                                           "reconnecting", "resume_deadline", "category", "latency_mode"})
         self.assertIsNotNone(self.room.latency_test, "切換鏡頭不會結束測試（由主播頁決定是否取消）")
 
     def test_storage_error_is_reported_without_leaking_details(self):

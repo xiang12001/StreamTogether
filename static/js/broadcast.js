@@ -294,6 +294,7 @@ function updateControls() {
   globalThis.StreamTogetherCameraSwitch?.sync?.();
   // 直播分類（stream-category.js，#72）：直播中以伺服器的分類為準，開播或停播中鎖定；沒載入時不動作。
   globalThis.StreamTogetherCategory?.sync?.();
+  globalThis.StreamTogetherLatencyMode?.sync?.();
   // 有混音器時檢查聲音路徑（不需要混音就改送麥克風原始軌道）；沒有混音器時不動。
   if (mixer && canUseEffects()) scheduleAudioRoute();
   renderEffects();
@@ -369,7 +370,7 @@ function renderQuality() {
   }
   const limit = bitrateRejected
     ? "位元率上限未套用（瀏覽器拒絕設定）"
-    : `每位觀眾影像上限 ${formatBitrate(videoBitrateForViewers(peers.size))}`;
+    : `每位觀眾影像上限 ${formatBitrate(autoBitrate())}`;
   // 自選較低畫質的觀眾另外計算，上傳只會比上面的上限更少。
   const reduced = [...peers.values()].filter((peer) => peer.quality !== AUTO_QUALITY).length;
   const choice = reduced ? `（其中 ${reduced} 位觀眾自選較低畫質）` : "";
@@ -410,10 +411,15 @@ function sourceShortEdge() {
   return width > 0 && height > 0 ? Math.min(width, height) : null;
 }
 
+// 「自動」的每位觀眾上限：觀眾數平分預算；直播延遲模式（latency-mode.js，#80）依模式與編碼器調整，沒載入時與原本相同。
+function autoBitrate() {
+  return globalThis.StreamTogetherLatencyMode?.bitrate?.(peers.size) ?? videoBitrateForViewers(peers.size);
+}
+
 // 「自動」與原本相同（觀眾數平分預算）；觀眾自選較低畫質時取較小的位元率並縮小解析度，只會更省。
 function peerLimits(peer) {
   return {
-    ...qualityLimits(peer.quality, { autoBitrate: videoBitrateForViewers(peers.size), size: videoSourceSize() }),
+    ...qualityLimits(peer.quality, { autoBitrate: autoBitrate(), size: videoSourceSize() }),
     degradationPreference: videoPreference,
   };
 }
@@ -470,6 +476,8 @@ function rebalanceBitrates() {
     // 套用途中已關閉、或被較新設定取代的連線不算瀏覽器拒絕。
     bitrateRejected = results.some((applied, index) => applied === false && currentPeer(targets[index]));
     renderQuality();
+    // 直播延遲模式（#80）：觀眾數改變時換成應該用的編碼器（H.264／VP8），不重新協商。
+    return globalThis.StreamTogetherLatencyMode?.rebalance?.();
   });
 }
 
@@ -1207,6 +1215,23 @@ globalThis.StreamTogetherCategory?.attach({
   busy: () => starting || stopping,
 });
 
+// 直播延遲模式（latency-mode.js，#80）：直播中切換時改鏡頭格式、位元率與編碼器，都不重新協商。
+globalThis.StreamTogetherLatencyMode?.attach?.({
+  socket,
+  live: () => (canUseEffects() ? streamId : null),
+  serverMode: () => roomState.latency_mode,
+  busy: () => starting || stopping,
+  sessions: () => [...peers.values()].map((peer) => peer.session),
+  camera: () => localStream?.getVideoTracks()[0] || null,
+  microphone: () => localStream?.getAudioTracks()[0] || null,
+  rebalance: () => (localStream ? rebalanceBitrates() : Promise.resolve()),
+  captureChanged: () => {
+    if (localStream) captureSummary = describeCapture(localStream);
+    renderQuality();
+  },
+  effects: () => ({ canvas: canvasActive() }),
+});
+
 globalThis.StreamTogetherCameraSwitch?.attach({
   live: () => (canUseEffects() ? streamId : null),
   token: () => generation,
@@ -1404,6 +1429,8 @@ async function addViewer(info) {
     }
   }, 20000);
   updateControls();
+  // 直播延遲模式（#80）：依觀眾數把要用的編碼器排第一；另一個仍在 offer 裡，之後可直接切換。
+  globalThis.StreamTogetherLatencyMode?.prepare?.(peer.session, peers.size);
   try {
     const offering = peer.session.createOffer();
     // createOffer 已先排入佇列，位元率設定排在其後，確保 encodings 已由 setLocalDescription 產生。
@@ -1502,15 +1529,19 @@ start.addEventListener("click", async () => {
       throw new Error("無法使用影音裝置，請用 localhost、127.0.0.1 或 HTTPS 開啟。");
     }
     // 先要求 720p／30fps 與回音消除、降噪；鏡頭不支援時自動退回瀏覽器預設，不因此無法開播。
+    // 直播延遲模式（latency-mode.js，#80）：依模式要求解析度與幀率、麥克風 48 kHz 單聲道；沒載入時與原本相同。
     const { stream: captured, fallback } = await captureMedia(navigator.mediaDevices, {
       isCancelled: () => generation !== token,
-      audio: globalThis.StreamTogetherPerformance?.captureAudio() ?? null,
+      audio: globalThis.StreamTogetherLatencyMode?.captureAudio?.() ?? globalThis.StreamTogetherPerformance?.captureAudio() ?? null,
+      video: globalThis.StreamTogetherLatencyMode?.captureVideo?.() ?? null,
     });
     if (generation !== token || !socket.connected) {
       stopTracks(captured);
       return;
     }
     localStream = captured;
+    // 鏡頭偏好流暢（#80）：頻寬不足時先降解析度、保持動作順。
+    setContentHint(captured.getVideoTracks()[0], CAMERA_CONTENT_HINT);
     outgoingVideo = captured.getVideoTracks()[0] || null;
     outgoingAudio = captured.getAudioTracks()[0] || null;
     captureSummary = describeCapture(captured);
@@ -1524,6 +1555,7 @@ start.addEventListener("click", async () => {
     // 直播分類（stream-category.js，#72）：開播前選的分類一起送出；沒載入時與原本相同。
     const result = await request(socket, "broadcast:start", {
       camera_enabled: true, mic_enabled: true, title, ...(globalThis.StreamTogetherCategory?.startPayload?.() ?? {}),
+      ...(globalThis.StreamTogetherLatencyMode?.startPayload?.() ?? {}),
     });
     if (generation !== token || !localStream) return;
     claiming = starting = false;
@@ -1642,7 +1674,9 @@ for (const event of ["webrtc:answer", "webrtc:ice"]) {
     try {
       // 演出模式（performance.js）：聲音每 10 ms 一包；沒載入或一般模式時照原本的 answer。
       if (event === "webrtc:answer") {
-        await peer.session.applyAnswer(globalThis.StreamTogetherPerformance?.answer?.(data.description) ?? data.description);
+        const answer = globalThis.StreamTogetherPerformance?.answer?.(data.description) ?? data.description;
+        // 直播延遲模式（#80）：起始位元率，觀眾一連上就是清楚的畫面；沒載入時與原本相同。
+        await peer.session.applyAnswer(globalThis.StreamTogetherLatencyMode?.answer?.(answer, peers.size) ?? answer);
       }
       else await peer.session.addCandidate(data.candidate);
     } catch (failure) {

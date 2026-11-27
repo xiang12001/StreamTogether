@@ -22,6 +22,7 @@ from auth import get_current_user, session_token_hash
 from database import StorageError
 from rooms import extension
 from interactions import SlidingWindowLimiter
+from latency_modes import latency_mode
 from stream_categories import stream_category
 from webrtc import WEBRTC_NAMESPACE, stream_title
 
@@ -32,10 +33,14 @@ TITLE_WINDOW_SECONDS = 30.0
 # 改分類（#72）：規則與標題相同，額度分開計算（改分類不會用掉改標題的次數）。
 CATEGORY_LIMIT = TITLE_LIMIT
 CATEGORY_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
+# 改直播延遲模式（#80）：規則與標題相同，額度分開計算。
+LATENCY_MODE_LIMIT = TITLE_LIMIT
+LATENCY_MODE_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
 MAX_ID_LENGTH = 128
 
 HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播標題。"
 CATEGORY_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播分類。"
+LATENCY_MODE_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播延遲。"
 
 
 class LiveInfoState:
@@ -44,6 +49,7 @@ class LiveInfoState:
     def __init__(self):
         self.title_limiter = SlidingWindowLimiter(TITLE_LIMIT, TITLE_WINDOW_SECONDS)
         self.category_limiter = SlidingWindowLimiter(CATEGORY_LIMIT, CATEGORY_WINDOW_SECONDS)
+        self.latency_mode_limiter = SlidingWindowLimiter(LATENCY_MODE_LIMIT, LATENCY_MODE_WINDOW_SECONDS)
 
 
 def format_elapsed(milliseconds):
@@ -170,5 +176,35 @@ def register_live_info_handlers(socketio):
                 socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
             return {"ok": True, "category": category, "changed": changed}
 
+    def set_latency_mode(data=None):
+        # 直播中改直播延遲模式（#80）：檢查與限流都和改標題相同；開播前的選擇由 broadcast:start 帶入。
+        # 伺服器只轉給觀眾（stream:state），擷取、編碼與緩衝的調整都在瀏覽器，不重新協商。
+        if not isinstance(data, dict) or not _identifier(data.get("stream_id")):
+            return _failure("INVALID_INPUT", "直播場次格式不正確。")
+        if not isinstance(data.get("latency_mode"), str):
+            return _failure("INVALID_INPUT", "直播延遲模式不正確。")
+        try:
+            mode = latency_mode(data["latency_mode"])
+        except ValueError as error:
+            return _failure("INVALID_INPUT", str(error))
+        try:
+            user, token_hash = get_current_user(), session_token_hash()
+        except StorageError:
+            current_app.logger.error("修改直播延遲時無法驗證主播登入。")
+            return _failure("STORAGE_ERROR", "暫時無法驗證登入，請稍後再試。")
+        live_room = room()
+        with live_room.lock:
+            if not is_current_host(live_room, user, token_hash, data["stream_id"]):
+                return _failure("HOST_REQUIRED", LATENCY_MODE_HOST_REQUIRED_MESSAGE)
+            if not state().latency_mode_limiter.allow(token_hash):
+                return _failure("RATE_LIMITED",
+                                f"直播延遲切換太頻繁，請稍候再試（每 {int(LATENCY_MODE_WINDOW_SECONDS)} 秒最多 {LATENCY_MODE_LIMIT} 次）。")
+            changed = mode != live_room.latency_mode
+            if changed:
+                live_room.latency_mode = mode
+                socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
+            return {"ok": True, "latency_mode": mode, "changed": changed}
+
     socketio.on_event("broadcast:title", set_title, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("broadcast:category", set_category, namespace=WEBRTC_NAMESPACE)
+    socketio.on_event("broadcast:latency_mode", set_latency_mode, namespace=WEBRTC_NAMESPACE)

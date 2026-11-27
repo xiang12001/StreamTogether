@@ -1090,3 +1090,109 @@
 .studio-page .filter-bar-extra {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+/* ===== 直播延遲（#80）：一般／低延遲／超低延遲，每個選項旁一句話說明取捨 ===== */
+.latency-mode-field {
+  min-width: 0;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.latency-mode-field legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.latency-mode-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.latency-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.latency-mode-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.latency-mode-option:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.latency-mode-option input {
+  flex: 0 0 auto;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.latency-mode-option > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.latency-mode-option strong {
+  font-size: var(--fs-sm);
+}
+
+.latency-mode-option .muted {
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.latency-mode-advanced summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.latency-mode-selects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.latency-mode-selects label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.latency-mode-selects select {
+  min-height: 2.75rem;
+}
+
+.latency-mode-field .stats-note {
+  margin: var(--space-2) 0 0;
+}
+
+.latency-mode-field .stats-note:empty,
+.latency-mode-effects[hidden] {
+  display: none;
+}
+
+@media (max-width: 38rem) {
+  .latency-mode-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

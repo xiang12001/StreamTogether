@@ -776,3 +776,34 @@ body:has(.watch-page.theater-mode) .app-shell {
   width: 1.25rem;
   height: 1.25rem;
 }
+
+/* ===== 畫質徽章（#80）：播放器右上角；語音解鎖按鈕出現時往下讓位 ===== */
+.watch-page .quality-badge {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 2;
+  max-width: calc(100% - 7rem);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-page .quality-badge[hidden] {
+  display: none;
+}
+
+.watch-page .video-stage:has(.tts-unlock:not([hidden])) .quality-badge {
+  top: calc(var(--space-3) + 3rem);
+}
+
+.watch-page .quality-badge-toggle {
+  margin-top: var(--space-2);
+}

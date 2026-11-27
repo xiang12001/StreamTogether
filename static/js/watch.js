@@ -215,6 +215,7 @@ function renderHeading() {
   // 直播分類標籤（stream-category.js，#72）：直播中才顯示；沒載入時不動作。
   globalThis.StreamTogetherCategoryTag?.render?.(roomState);
   globalThis.StreamTogetherSidebar?.state?.(roomState);
+  globalThis.StreamTogetherLatencyMode?.state?.(roomState);
   // 沒開播、斷線或舊版伺服器沒有開播時間時顯示「—」並停止計時。
   const elapsed = roomState.live ? elapsedSince(roomState.started_at, { offset: serverOffset }) : null;
   if (elapsed === null) uptime.stop();
@@ -814,6 +815,8 @@ socket.on("peer:prepare", (info) => {
       const applied = preferLowLatencyPlayback(event.receiver);
       value.bufferTarget = value.bufferTarget === undefined ? applied : value.bufferTarget && applied;
       renderBufferTarget(value.bufferTarget);
+      // 直播延遲模式（latency-mode.js，#80）：主播選「一般」時多留一點緩衝；沒載入時不動作。
+      globalThis.StreamTogetherLatencyMode?.receiver?.(event.receiver);
       if (event.streams[0]) video.srcObject = event.streams[0];
       else {
         if (!video.srcObject) video.srcObject = new MediaStream();

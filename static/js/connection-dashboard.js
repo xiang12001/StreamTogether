@@ -22,13 +22,13 @@ export const CHART_WARMUP_MS = 60_000;
 export function formatRow(metrics) {
   const dash = "—";
   const route = { direct: "直連", relay: "TURN 中繼" }[metrics.route] || dash;
-  const size = metrics.width && metrics.height ? `${metrics.width}×${metrics.height}` : "";
-  const fps = Number.isFinite(metrics.fps) ? `${Math.round(metrics.fps)} fps` : "";
+  // 解析度與幀率分成兩欄（#80）：一眼看出觀眾是不是已經到 720p／30 fps。
   return {
     rtt: Number.isFinite(metrics.rtt_ms) ? `${Math.round(metrics.rtt_ms)} ms` : dash,
     loss: Number.isFinite(metrics.loss_pct) ? `${metrics.loss_pct.toFixed(1)}%` : dash,
     bitrate: Number.isFinite(metrics.bitrate_kbps) ? formatBitrate(metrics.bitrate_kbps * 1000) : dash,
-    video: [size, fps].filter(Boolean).join("・") || dash,
+    resolution: metrics.width && metrics.height ? `${metrics.width}×${metrics.height}` : dash,
+    fps: Number.isFinite(metrics.fps) ? `${Math.round(metrics.fps)} fps` : dash,
     route,
   };
 }
@@ -169,7 +169,7 @@ export class ConnectionDashboard {
     header.scope = "row";
     header.textContent = stale ? `${row.label}（等待回報）` : row.label;
     tr.append(header);
-    for (const key of ["rtt", "loss", "bitrate", "video", "route"]) {
+    for (const key of ["rtt", "loss", "bitrate", "resolution", "fps", "route"]) {
       const cell = this.doc.createElement("td");
       cell.textContent = text[key];
       tr.append(cell);

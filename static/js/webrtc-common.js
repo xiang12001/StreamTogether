@@ -98,8 +98,10 @@ export const FALLBACK_MEDIA_CONSTRAINTS = { video: true, audio: true };
 const FALLBACK_ERRORS = new Set(["OverconstrainedError", "NotReadableError"]);
 
 // audio（演出模式，performance.js）：{ preferred, fallback } 取代預設的聲音設定；沒給時與原本相同。
-export async function captureMedia(mediaDevices, { isCancelled = () => false, audio = null } = {}) {
-  const preferred = audio ? { ...PREFERRED_MEDIA_CONSTRAINTS, audio: audio.preferred } : PREFERRED_MEDIA_CONSTRAINTS;
+// video（直播延遲模式，latency-mode.js，#80）：取代預設的影像條件；沒給時與原本相同。退回瀏覽器預設時不帶。
+export async function captureMedia(mediaDevices, { isCancelled = () => false, audio = null, video = null } = {}) {
+  const base = video ? { ...PREFERRED_MEDIA_CONSTRAINTS, video } : PREFERRED_MEDIA_CONSTRAINTS;
+  const preferred = audio ? { ...base, audio: audio.preferred } : base;
   const fallback = audio ? { ...FALLBACK_MEDIA_CONSTRAINTS, audio: audio.fallback } : FALLBACK_MEDIA_CONSTRAINTS;
   try {
     return { stream: await mediaDevices.getUserMedia(preferred), fallback: false };
