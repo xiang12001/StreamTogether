@@ -42,6 +42,8 @@
     <script type="module" src="{{ url_for('static', filename='js/latency-audio.js') }}"></script>
     {# 直播延遲模式（latency-mode.js，#80）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherLatencyMode。 #}
     <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
+{# 畫面來源（不露臉直播，#84）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherSource。 #}
+<script type="module" src="{{ url_for('static', filename='js/stream-source.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -132,6 +134,17 @@
               {# 瀏覽器擋下語音時由 broadcast.js 顯示；點這裡或頁面任何地方都會開始念。 #}
               <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
             </div>
+            {# 畫面來源（不露臉直播，#84）：鏡頭（預設）／螢幕／螢幕＋我的鏡頭；記在這個瀏覽器，直播中也能切換（觀眾不斷線）。
+               選「螢幕」時只要求分享螢幕與麥克風，不開鏡頭。文字與狀態由 stream-source.js 設定；不支援分享螢幕的瀏覽器停用後兩項。 #}
+            <fieldset id="stream-source" class="latency-mode-field stream-source-field" data-host-name="{{ current_user.username }}" aria-describedby="stream-source-note">
+              <legend>畫面來源</legend>
+              <div class="latency-mode-options stream-source-options">
+                <label class="latency-mode-option"><input type="radio" name="stream-source" value="camera" checked><span><strong>鏡頭</strong><span class="muted">鏡頭＋麥克風</span></span></label>
+                <label class="latency-mode-option"><input type="radio" name="stream-source" value="screen"><span><strong>螢幕</strong><span class="muted">只分享螢幕和麥克風，不開鏡頭（不露臉）</span></span></label>
+                <label class="latency-mode-option"><input type="radio" name="stream-source" value="screen-camera"><span><strong>螢幕＋我的鏡頭</strong><span class="muted">分享螢幕，我的鏡頭在角落小視窗</span></span></label>
+              </div>
+              <p id="stream-source-note" class="stats-note" aria-live="polite" hidden></p>
+            </fieldset>
             <div class="media-controls studio-controls" role="group" aria-label="直播控制">
               <button id="start-broadcast" type="button">開始直播</button>
               <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
@@ -445,6 +458,8 @@
                   </div>
                   <p id="thumbnail-note" class="stats-note">開播後可設定首頁直播卡片的縮圖；縮圖只在這一場有效，停播後清除。</p>
                   <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
+              {# 分享螢幕時才顯示（stream-source.js，#84）：「自動」縮圖改用等待畫面，不把螢幕內容放上首頁。 #}
+              <p id="thumbnail-source-note" class="stats-note" hidden></p>
                 </div>
               </div>
               {% if profile %}<section class="profile-form studio-profile" aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">我的頻道資訊</h3><p class="muted">分類、標籤與介紹會顯示在目錄及頻道頁。儲存資料不會中斷直播；直播中的標題請使用預覽下方的「更新標題」。</p><a class="button secondary" href="{{ url_for('channel_settings') }}" target="_blank" rel="noopener">另開頻道與圖片設定</a><details><summary>編輯頻道與開播資訊</summary>{% include '_channel_form.html' %}</details></section>{% endif %}
