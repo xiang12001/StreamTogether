@@ -266,6 +266,9 @@ function defaultRelay() {
 // 有 relay（上面）且給了來源軌道時，改成直接讀影格、畫完立刻輸出；來源軌道讀不到時仍從 <video> 畫，輸出不中斷。
 // 有 overlay 時疊上鏡頭小視窗。切換濾鏡、來源或小視窗的樣式與位置都只改繪製參數，
 // 同一條輸出軌持續送出，觀眾端不需要重新連線。
+// 自動畫面加強的輕微降噪：和「柔焦」同一種做法（縮小再放大），但用一般疊加、比例較高。
+export const ENHANCE_DENOISE = Object.freeze({ kind: "glow", scale: 0.5, alpha: 0.35, operation: "source-over" });
+
 export class FilterPipeline {
   constructor(source, canvas, {
     frameRate = DEFAULT_FRAME_RATE, createWorker, onResize, overlay = null, pip = null, now = defaultNow,
@@ -460,9 +463,12 @@ export class FilterPipeline {
     this.marker = typeof callback === "function" ? callback : null;
   }
 
-  // 自動畫面加強（picture-tuning.js，#86）：ctx.filter 字串，加在濾鏡之前；null 代表不加。下一格就套用。
-  setEnhance(filter) {
-    this.enhance = typeof filter === "string" && filter ? filter : null;
+  // 自動畫面加強（picture-tuning.js，#86）：{ filter（ctx.filter 字串，加在濾鏡之前）, denoise（輕微降噪）}；
+  // 也接受只有 filter 的字串。null 代表不加。下一格就套用。
+  setEnhance(value) {
+    const enhance = typeof value === "string" ? { filter: value, denoise: false } : value;
+    this.enhance = enhance && (enhance.filter || enhance.denoise)
+      ? { filter: typeof enhance.filter === "string" && enhance.filter ? enhance.filter : null, denoise: !!enhance.denoise } : null;
   }
 
   // 畫面處理的負載：送出的格數與因為輸出佇列滿了而丟掉的格數（只在直接處理影格時計算）。
@@ -560,9 +566,11 @@ export class FilterPipeline {
       // 上一格若在相容步驟中失敗，不透明度可能沒還原；每格開始時重設。
       context.globalAlpha = 1;
       // 相容模式不碰 filter 屬性，避免在沒有這個屬性的 context 上留下無效的設定。
-      if (this.contextFilter) context.filter = [this.enhance, current.filter].filter(Boolean).join(" ") || "none";
+      if (this.contextFilter) context.filter = [this.enhance?.filter, current.filter].filter(Boolean).join(" ") || "none";
       if (!current.base || !this.drawBase(source, current.base, width, height)) context.drawImage(source, 0, 0, width, height);
       if (!this.contextFilter) this.drawCompat(source, current.compat, width, height);
+      // 輕微降噪（#86）：把畫好的畫面縮成一半再放大、以 35% 疊回去（GPU 縮放，比 ctx.filter 的 blur 便宜很多）。
+      if (this.enhance?.denoise) this.drawEffects(canvas, [ENHANCE_DENOISE], width, height);
       if (current.tint) {
         if (this.contextFilter) context.filter = "none";
         context.globalCompositeOperation = "soft-light";

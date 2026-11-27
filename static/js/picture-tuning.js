@@ -123,15 +123,17 @@ export function smooth(previous, next, alpha = 0.4) {
   };
 }
 
-/** 畫面處理用的 ctx.filter 字串（加在濾鏡之前）；沒有要處理時回傳 null。 */
-export function enhanceFilter(params, { sharpenAvailable = false } = {}) {
+/**
+ * 畫面處理的參數：{ filter（ctx.filter 字串，加在濾鏡之前）, denoise（輕微降噪，FilterPipeline 用縮小再放大疊回）}；
+ * 不需要時回傳 null。降噪不用 ctx.filter 的 blur()：實測 720p30 會多 60 ms 以上。
+ */
+export function enhanceSettings(params, { sharpenAvailable = false } = {}) {
   if (!needsEnhance(params)) return null;
   const parts = [];
-  if (params.denoise) parts.push("blur(0.5px)");
-  else if (params.sharpen && sharpenAvailable) parts.push(`url(#${SHARPEN_FILTER_ID})`);
+  if (!params.denoise && params.sharpen && sharpenAvailable) parts.push(`url(#${SHARPEN_FILTER_ID})`);
   if (params.brightness > 1.004) parts.push(`brightness(${params.brightness})`);
   if (params.contrast > 1.004) parts.push(`contrast(${params.contrast})`);
-  return parts.length ? parts.join(" ") : null;
+  return { filter: parts.length ? parts.join(" ") : null, denoise: !!params.denoise };
 }
 
 // ===== 鏡頭設定（getCapabilities／applyConstraints）=====
@@ -437,10 +439,10 @@ export class PictureTuning {
     await applyCamera(this.track, hardwareTargets(this.controls, this.baseline, this.offsets));
   }
 
-  /** 送出的影像要不要經畫面處理，以及處理參數（ctx.filter 字串）；不處理時回傳 null。 */
+  /** 送出的影像要不要經畫面處理，以及處理參數（{ filter, denoise }）；不處理時回傳 null。 */
   softwareFilter() {
     if (!this.enabled || !this.software || !this.params || !this.host?.cameraSource?.()) return null;
-    return enhanceFilter(this.params, { sharpenAvailable: this.sharpenAvailable });
+    return enhanceSettings(this.params, { sharpenAvailable: this.sharpenAvailable });
   }
 
   tick() {

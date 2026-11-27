@@ -5,7 +5,7 @@ import test from "node:test";
 
 import {
   DENOISE_GAIN, DIM_MEAN, ENHANCE_KEY, LOAD_SECONDS, PictureTuning, SHARPEN_FILTER_ID, START_SAMPLES, STATUS, STOP_SAMPLES,
-  enhanceFilter, hardwareControls, hardwareTargets, loadEnhance, lumaStats, manualControls, needsEnhance, plan, smooth,
+  enhanceSettings, hardwareControls, hardwareTargets, loadEnhance, lumaStats, manualControls, needsEnhance, plan, smooth,
   stepHardware, storeEnhance,
 } from "../static/js/picture-tuning.js";
 import { FilterPipeline } from "../static/js/studio-effects.js";
@@ -120,13 +120,14 @@ test("判斷：正常不動；偏暗調亮（很暗改降噪）；平淡加對�
     { brightness: 1.2, contrast: 1.08, sharpen: true, denoise: false });
 });
 
-test("畫面處理的 ctx.filter：降噪或銳利化在前、亮度對比在後；不需要時 null", () => {
-  assert.equal(enhanceFilter({ brightness: 1, contrast: 1 }), null);
-  assert.equal(enhanceFilter({ brightness: 1.5, contrast: 1, denoise: true }), "blur(0.5px) brightness(1.5)");
-  assert.equal(enhanceFilter({ brightness: 1.1, contrast: 1.2, sharpen: true }, { sharpenAvailable: true }),
-    `url(#${SHARPEN_FILTER_ID}) brightness(1.1) contrast(1.2)`);
-  assert.equal(enhanceFilter({ brightness: 1.1, contrast: 1, sharpen: true }, { sharpenAvailable: false }), "brightness(1.1)",
-    "沒有 SVG 濾鏡時只調亮度與對比");
+test("畫面處理的參數：銳利化在前、亮度對比在後；降噪另外做（不用 blur）；不需要時 null", () => {
+  assert.equal(enhanceSettings({ brightness: 1, contrast: 1 }), null);
+  assert.deepEqual(enhanceSettings({ brightness: 1.5, contrast: 1, denoise: true }), { filter: "brightness(1.5)", denoise: true });
+  assert.deepEqual(enhanceSettings({ brightness: 1.1, contrast: 1.2, sharpen: true }, { sharpenAvailable: true }),
+    { filter: `url(#${SHARPEN_FILTER_ID}) brightness(1.1) contrast(1.2)`, denoise: false });
+  assert.deepEqual(enhanceSettings({ brightness: 1.1, contrast: 1, sharpen: true }, { sharpenAvailable: false }),
+    { filter: "brightness(1.1)", denoise: false }, "沒有 SVG 濾鏡時只調亮度與對比");
+  assert.ok(!JSON.stringify(enhanceSettings({ brightness: 1.6, contrast: 1.3, denoise: true })).includes("blur"));
 });
 
 test("FilterPipeline：加強加在濾鏡之前，下一格就套用；統計送出與丟掉的格數", () => {
@@ -141,6 +142,15 @@ test("FilterPipeline：加強加在濾鏡之前，下一格就套用；統計送
   pipeline.setEnhance("brightness(1.3)");
   pipeline.draw();
   assert.equal(filters.at(-1), "brightness(1.3) grayscale(1)");
+  // 降噪：主畫面畫完後，把畫面縮成一半再疊回（drawImage 多兩次），不用 blur。
+  const draws = filters.length;
+  const scratch = { width: 0, height: 0, getContext: () => ({ drawImage() {}, clearRect() {} }) };
+  pipeline.createScratch = () => scratch;
+  pipeline.setEnhance({ filter: "brightness(1.5)", denoise: true });
+  pipeline.draw();
+  assert.equal(filters[draws], "brightness(1.5) grayscale(1)");
+  assert.ok(filters.length >= draws + 2, "降噪多畫一次");
+  assert.ok(!filters.some((value) => /blur/.test(value)));
   pipeline.setFilter("original");
   pipeline.draw();
   assert.equal(filters.at(-1), "brightness(1.3)");
@@ -168,7 +178,8 @@ test("鏡頭不支援設定時：偏暗連續 3 次才開始畫面處理、正�
   tick(1);
   assert.equal(picture.software, true);
   assert.deepEqual(calls[0][0], "syncVideo", "開始處理時重新決定送出的影像（改經畫面處理）");
-  assert.match(calls[0][1], /^blur\(0\.5px\) brightness\(1\.\d+\)$/);
+  assert.match(calls[0][1].filter, /^brightness\(1\.\d+\)$/);
+  assert.equal(calls[0][1].denoise, true);
   assert.equal(el.status.textContent, STATUS.softwareDenoise);
   tick(1);
   assert.equal(calls.at(-1)[0], "setEnhance", "之後只改參數，不換軌");
