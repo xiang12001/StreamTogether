@@ -44,6 +44,8 @@
     <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
 {# 畫面來源（不露臉直播，#84）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherSource。 #}
 <script type="module" src="{{ url_for('static', filename='js/stream-source.js') }}"></script>
+{# 自動畫面加強與鏡頭調整（#86）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPicture。 #}
+<script type="module" src="{{ url_for('static', filename='js/picture-tuning.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -339,6 +341,23 @@
               <div id="filter-bar-extra" class="filter-bar filter-bar-extra" role="group" aria-label="進階濾鏡（直播中才能切換）"></div>
               {# 分享螢幕時才顯示：濾鏡暫停，切回鏡頭後恢復原本的選擇。 #}
               <p id="filter-note" class="stats-note" hidden></p>
+              {# 自動畫面加強與鏡頭調整（#86）：文字、滑桿範圍與顯示由 picture-tuning.js 設定；鏡頭不支援的項目隱藏。 #}
+              <section class="picture-panel" aria-labelledby="picture-heading">
+                <h4 id="picture-heading" class="section-label">自動畫面加強</h4>
+                <label class="monitor-field" for="auto-enhance">
+                  <input id="auto-enhance" type="checkbox" checked>
+                  <span>光線不足或畫面平淡時，自動調整亮度、對比、清晰度（暗處輕微降噪）</span>
+                </label>
+                <p id="auto-enhance-status" class="stats-note" aria-live="polite">開播後每秒檢查一次畫面；光線充足時不做任何處理（不增加延遲）。</p>
+                <h4 class="section-label">鏡頭調整</h4>
+                <div id="camera-adjust" class="camera-adjust" hidden>
+                  <label class="camera-adjust-row"><span>亮度</span><input type="range" data-setting="brightness" aria-label="鏡頭亮度"><output></output></label>
+                  <label class="camera-adjust-row"><span>曝光</span><input type="range" data-setting="exposure" aria-label="鏡頭曝光"><output></output></label>
+                  <label class="camera-adjust-row"><span>白平衡</span><input type="range" data-setting="white-balance" aria-label="鏡頭白平衡（色溫）"><output></output></label>
+                  <button id="camera-adjust-reset" class="secondary-button" type="button">恢復預設</button>
+                </div>
+                <p id="camera-adjust-note" class="stats-note" aria-live="polite">開播後可以調整（依鏡頭支援的項目）。</p>
+              </section>
             </div>
           </details>
 

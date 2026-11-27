@@ -415,7 +415,7 @@ export class LatencyModeHost {
     if (el.fps) el.fps.disabled = busy;
     const delay = effectDelayMs(this.host?.effects?.(), { relay: this.relay, fps: captureTarget(this.choice).fps });
     if (el.effects) {
-      const text = delay ? `目前的效果（濾鏡、頻譜、鏡頭小視窗或連麥）約增加 ${delay} ms 延遲；不需要時關掉延遲最低。` : "";
+      const text = delay ? `目前的效果（濾鏡、自動畫面加強、頻譜、鏡頭小視窗或連麥）約增加 ${delay} ms 延遲；不需要時關掉延遲最低。` : "";
       if (el.effects.textContent !== text) el.effects.textContent = text;
       el.effects.hidden = !text;
     }

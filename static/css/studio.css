@@ -1209,3 +1209,51 @@
 .stream-source-field .stats-note[hidden] {
   display: none;
 }
+/* ===== 自動畫面加強與鏡頭調整（#86）：在「濾鏡」區，滑桿一列一項；鏡頭不支援的項目整列隱藏 ===== */
+.picture-panel {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.picture-panel .stats-note {
+  margin: 0;
+}
+
+.picture-panel .stats-note[hidden],
+.camera-adjust[hidden],
+.camera-adjust-row[hidden] {
+  display: none;
+}
+
+.camera-adjust {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.camera-adjust-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) 4.5rem;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  font-size: var(--fs-sm);
+}
+
+.camera-adjust-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.camera-adjust-row output {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.camera-adjust .secondary-button {
+  justify-self: start;
+  min-height: 2.75rem;
+}
