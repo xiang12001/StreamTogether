@@ -306,6 +306,8 @@ function updateControls() {
   // 直播分類（stream-category.js，#72）：直播中以伺服器的分類為準，開播或停播中鎖定；沒載入時不動作。
   globalThis.StreamTogetherCategory?.sync?.();
   globalThis.StreamTogetherLatencyMode?.sync?.();
+  // 鏡頭調整（camera-adjust.js，#86 的 B2）：開播或換鏡頭時重新讀鏡頭支援的設定；沒載入時不動作。
+  globalThis.StreamTogetherCameraAdjust?.sync?.();
   // 有混音器時檢查聲音路徑（不需要混音就改送麥克風原始軌道）；沒有混音器時不動。
   if (mixer && canUseEffects()) scheduleAudioRoute();
   renderEffects();
@@ -1308,6 +1310,13 @@ globalThis.StreamTogetherSource?.attach?.({
   update: () => updateControls(),
 });
 
+// ===== 鏡頭調整（#86 的 B2）=====
+// camera-adjust.js 直接調鏡頭本身的設定（applyConstraints），不經畫面處理、不增加延遲；只分享螢幕時沒有鏡頭。
+globalThis.StreamTogetherCameraAdjust?.attach?.({
+  live: () => (canUseEffects() ? streamId : null),
+  camera: () => (globalThis.StreamTogetherSource?.cameraless?.() ? null : localStream?.getVideoTracks()[0] || null),
+});
+
 // ===== 連麥（#24）=====
 // cohost-host.js 經這些函式使用混音器、觀眾連線與送出的畫面；所有換軌都是 replaceTrack，不重新協商。
 globalThis.StreamTogetherCohost?.attach({
@@ -1420,6 +1429,8 @@ function releaseMedia() {
   screenVideo.srcObject = null;
   // 畫面來源（#84）：等待畫面與還沒交出去的選擇視窗跟著釋放；沒載入時不動作。
   globalThis.StreamTogetherSource?.reset?.();
+  // 鏡頭調整（#86 的 B2）：改過的鏡頭設定改回開播時的值（在下面停止鏡頭之前）。
+  globalThis.StreamTogetherCameraAdjust?.stop?.();
   videoPreference = DEGRADATION_PREFERENCE;
   closeMixer();
   // 聲音路徑的延遲檢查跟著停止（上面關觀眾連線時可能又排了一次）。
