@@ -1196,3 +1196,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* ===== 畫面來源（不露臉直播，#84）：沿用直播延遲的選項樣式；不支援分享螢幕時後兩項變淡 ===== */
+.stream-source-field {
+  margin: var(--space-3) 0;
+}
+
+.stream-source-field .latency-mode-option:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.stream-source-field .stats-note[hidden] {
+  display: none;
+}
