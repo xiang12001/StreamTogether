@@ -65,6 +65,8 @@ def create_app(test_config=None):
         TURN_RELAY_ONLY=settings.get("TURN_RELAY_ONLY") or "0",
         # 連麥（cohost.py，#24）：預設開啟；設 0 時頁面不顯示連麥、伺服器拒絕所有 cohost:* 事件。
         COHOST_ENABLED=settings.get("COHOST_ENABLED") or "1",
+        # Demo 安全模式（第 2 段 C5）：設 1 時關掉 Demo 用不到、出錯風險較高的功能（連麥、熱度列車特效、音樂頻譜）。
+        DEMO_SAFE_MODE=settings.get("DEMO_SAFE_MODE") or "0",
         # 每場觀眾上限（#40）：觀看分頁數，0 代表不限制；部署範本建議 12（主播上傳 6 Mbps ÷ 每人至少 0.5 Mbps）。
         VIEWER_LIMIT=settings.get("VIEWER_LIMIT") or "0",
         # 主播網路斷線後保留同一場的寬限秒數（#22）。
@@ -86,6 +88,18 @@ def create_app(test_config=None):
             raise RuntimeError("COHOST_ENABLED 必須是 0 或 1。")
         cohost_setting = cohost_setting.strip() == "1"
     app.config["COHOST_ENABLED"] = bool(cohost_setting)
+    safe_mode = app.config["DEMO_SAFE_MODE"]
+    if isinstance(safe_mode, str):
+        if safe_mode.strip() not in {"0", "1"}:
+            raise RuntimeError("DEMO_SAFE_MODE 必須是 0 或 1。")
+        safe_mode = safe_mode.strip() == "1"
+    app.config["DEMO_SAFE_MODE"] = bool(safe_mode)
+    if app.config["DEMO_SAFE_MODE"]:
+        # 連麥整個關閉（頁面不顯示、伺服器拒絕 cohost:*）；熱度列車不註冊（不計分、不廣播、頁面不載入）；
+        # 音樂頻譜的開關不顯示（背景音樂與自動避讓照常）。
+        app.config["COHOST_ENABLED"] = False
+    app.config["HYPE_ENABLED"] = not app.config["DEMO_SAFE_MODE"]
+    app.config["MUSIC_SPECTRUM_ENABLED"] = not app.config["DEMO_SAFE_MODE"]
     try:
         viewer_limit = int(str(app.config["VIEWER_LIMIT"]).strip())
     except ValueError:
@@ -160,7 +174,9 @@ def create_app(test_config=None):
         register_connection_stats_handlers(routed_socketio)
         register_audience_handlers(routed_socketio)
         register_song_handlers(routed_socketio)
-        register_hype_handlers(routed_socketio)
+        # Demo 安全模式（第 2 段 C5）不註冊熱度列車：聊天、表情與禮物照常，只是不累積熱度、不廣播特效。
+        if app.config["HYPE_ENABLED"]:
+            register_hype_handlers(routed_socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。

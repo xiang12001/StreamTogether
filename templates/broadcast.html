@@ -26,8 +26,10 @@
     <script type="module" src="{{ url_for('static', filename='js/audience.js') }}"></script>
     {# 點歌清單（songs.js，#57）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherSongs。 #}
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
-    {# 熱度列車（hype.js，#59）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherHype。 #}
+    {# 熱度列車（hype.js，#59）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherHype。Demo 安全模式（DEMO_SAFE_MODE=1）不載入。 #}
+    {% if config.HYPE_ENABLED %}
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
+    {% endif %}
     {# 主播短暫斷線恢復（broadcast-resume.js，#22）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherResume。 #}
     <script type="module" src="{{ url_for('static', filename='js/broadcast-resume.js') }}"></script>
     {# 進階濾鏡按鈕（filters-plus.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherFilters。 #}
@@ -265,8 +267,9 @@
                 <span>本機監聽音樂（請戴耳機；用喇叭時麥克風會再收進音樂）</span>
               </label>
               {# 音樂頻譜與自動避讓（#63）：由 music-extras.js 處理。頻譜畫進送出的畫面，觀眾看得到。 #}
-              <label class="monitor-field" for="music-visualizer">
-                <input id="music-visualizer" type="checkbox">
+              {# Demo 安全模式（DEMO_SAFE_MODE=1）隱藏音樂頻譜的開關（背景音樂與自動避讓照常）。 #}
+                <label class="monitor-field" for="music-visualizer"{% if not config.MUSIC_SPECTRUM_ENABLED %} hidden{% endif %}>
+                <input id="music-visualizer" type="checkbox"{% if not config.MUSIC_SPECTRUM_ENABLED %} disabled{% endif %}>
                 <span>在畫面底部顯示音樂頻譜（觀眾看得到）</span>
               </label>
               <label class="monitor-field" for="music-ducking">
