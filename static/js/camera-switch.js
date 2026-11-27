@@ -11,7 +11,8 @@
  */
 import { PREFERRED_MEDIA_CONSTRAINTS } from "./webrtc-common.js";
 
-const BASE_VIDEO = PREFERRED_MEDIA_CONSTRAINTS.video;
+// 換鏡頭時沿用直播延遲模式（latency-mode.js，#80）的解析度與幀率；沒載入時與開播的預設相同。
+const baseVideo = () => globalThis.StreamTogetherLatencyMode?.captureVideo?.() ?? PREFERRED_MEDIA_CONSTRAINTS.video;
 // 鏡頭被占用（多半是手機不能同時開兩個鏡頭）的錯誤：先關掉目前的鏡頭再試。
 const BUSY_ERRORS = new Set(["NotReadableError", "AbortError", "TrackStartError"]);
 const PERMISSION_ERRORS = new Set(["NotAllowedError", "SecurityError", "PermissionDeniedError"]);
@@ -41,9 +42,9 @@ export function switchPlans(track, devices) {
   const settings = track?.getSettings?.() || {};
   const plans = [];
   const facing = oppositeFacing(settings.facingMode);
-  if (facing) plans.push({ ...BASE_VIDEO, facingMode: { exact: facing } });
+  if (facing) plans.push({ ...baseVideo(), facingMode: { exact: facing } });
   const next = nextCameraId(devices, settings.deviceId);
-  if (next) plans.push({ ...BASE_VIDEO, deviceId: { exact: next } });
+  if (next) plans.push({ ...baseVideo(), deviceId: { exact: next } });
   return plans;
 }
 
@@ -238,7 +239,7 @@ export class CameraSwitch {
   async reopen(previousId) {
     const devices = this.mediaDevices();
     const device = previousId ? { deviceId: { exact: previousId } } : {};
-    for (const video of [{ ...BASE_VIDEO, ...device }, previousId ? device : true]) {
+    for (const video of [{ ...baseVideo(), ...device }, previousId ? device : true]) {
       try {
         return await devices.getUserMedia({ video, audio: false });
       } catch { /* 再試較寬鬆的要求 */ }

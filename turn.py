@@ -116,11 +116,19 @@ def turn_credentials(settings, *, now=time.time, token=secrets.token_hex):
     return {"username": username, "credential": turn_password(settings.secret, username)}
 
 
+def transport_rank(url):
+    """TURN 一律優先用 UDP（#80）：TCP 遇到掉封包要整段等重送，延遲會明顯變大，只當備用；TLS（turns:）最後。"""
+    if url.startswith("turns:"):
+        return 2
+    return 1 if url.endswith("?transport=tcp") else 0
+
+
 def ice_response(stun_servers, settings, **options):
     """/api/ice 的內容。沒有 TURN 時與原本完全相同；有 TURN 時多一筆 iceServers 與帳密的有效秒數。"""
     if settings is None:
         return {"iceServers": stun_servers, "iceTransportPolicy": "all"}
-    turn = {"urls": list(settings.urls), **turn_credentials(settings, **options)}
+    # 同一優先順序內維持設定的順序（sorted 是穩定排序）。
+    turn = {"urls": sorted(settings.urls, key=transport_rank), **turn_credentials(settings, **options)}
     return {
         "iceServers": [*stun_servers, turn],
         "iceTransportPolicy": "relay" if settings.relay_only else "all",

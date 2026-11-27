@@ -31,7 +31,11 @@
     <script type="module" src="{{ url_for('static', filename='js/latency-audio.js') }}"></script>
     {# 低延遲播放（low-latency.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLowLatency。 #}
     <script type="module" src="{{ url_for('static', filename='js/low-latency.js') }}"></script>
+    {# 直播延遲模式（latency-mode.js，#80）須在 watch.js 之前：它建立 globalThis.StreamTogetherLatencyMode（觀眾端播放緩衝）。 #}
+    <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
+    {# 畫質徽章（#80）：沿用 watch.js 的 getStats 報告。 #}
+    <script type="module" src="{{ url_for('static', filename='js/quality-badge.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/interactions.js') }}"></script>
     {# 連線類型（直連／穿透 NAT／經 TURN 中繼）：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/connection-type.js') }}"></script>
@@ -84,6 +88,9 @@
               <span class="badge badge-live"><span class="badge-on">LIVE</span><span class="badge-off">未開播</span></span>
               <span class="stage-viewers"><svg viewBox="0 0 24 24" width="16" height="16" focusable="false"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5Z"></path></svg><span id="stage-viewers">—</span></span>
             </div>
+            {# 畫質徽章（#80）：右上角「解析度 · 幀率 · 畫面延遲 · 聲音延遲 · 延遲模式」，由 quality-badge.js 每秒更新；
+               齒輪選單可以關掉。延遲是估計值（網路單程＋接收緩衝＋解碼），完整延遲請看「實測延遲」。 #}
+            <div id="quality-badge" class="quality-badge" title="估計值：網路單程（RTT/2）＋接收緩衝＋解碼，不含主播端的擷取與編碼；完整延遲請看下方「實測延遲」。" hidden></div>
             {# 瀏覽器擋下自動播放時由 watch.js 顯示。 #}
             <button id="play-media" class="stage-play" type="button" hidden>播放影像與聲音</button>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
@@ -111,6 +118,11 @@
                   <option value="auto">自動（預設）</option>
                 </select>
                 <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
+                {# 畫質徽章的開關（#80），記在這個瀏覽器。 #}
+                <label class="monitor-field quality-badge-toggle" for="quality-badge-toggle">
+                  <input id="quality-badge-toggle" type="checkbox" checked>
+                  <span>顯示畫質徽章</span>
+                </label>
               </div>
             </details>
             {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
@@ -310,6 +322,7 @@
               <div><dt>接收位元率（含聲音）</dt><dd id="stat-bitrate">—</dd></div>
               <div><dt>聲音位元率</dt><dd id="stat-audio">—</dd></div>
               <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
+              <div><dt>來回時間（RTT）</dt><dd id="stat-rtt">—</dd></div>
             </dl>
             <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
             <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，每秒推算，不含主播端擷取／編碼及觀眾端解碼／顯示；實際量到的延遲見上方「實測延遲」，完整的鏡頭到螢幕延遲請以碼表同框實測。</p>

@@ -44,12 +44,32 @@ export function connectionLabel(type) {
   return `${LABELS[type.kind]}（${type.local ?? "?"}↔${type.remote ?? "?"}${protocol}）`;
 }
 
+/** 來回時間（#80）：目前選用的 candidate pair 的 RTT；還沒有資料時回傳 null。 */
+export function roundTripMs(report) {
+  const seconds = selectedCandidatePair(report)?.currentRoundTripTime;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
+}
+
+export function roundTripLabel(report) {
+  const ms = report ? roundTripMs(report) : null;
+  if (ms === null) return "—";
+  const type = connectionType(report);
+  // 經 TURN 又只能走 TCP／TLS 時提醒：TCP 遇到掉封包會整段等重送，延遲明顯變大。
+  const tcp = type?.kind === "relay" && ["tcp", "tls"].includes(String(type.protocol).toLowerCase()) ? "（經 TURN 的 TCP，掉封包時會變慢）" : "";
+  return `${Math.round(ms)} ms${tcp}`;
+}
+
 export function initConnectionType(doc = globalThis.document, target = globalThis.window) {
   const element = doc?.getElementById?.("stat-route");
   if (!element || typeof target?.addEventListener !== "function") return false;
+  const rtt = doc.getElementById?.("stat-rtt") || null;
   target.addEventListener(STATS_EVENT, (event) => {
     const text = event.detail ? connectionLabel(connectionType(event.detail)) : "—";
     if (element.textContent !== text) element.textContent = text;
+    if (rtt) {
+      const value = roundTripLabel(event.detail);
+      if (rtt.textContent !== value) rtt.textContent = value;
+    }
   });
   return true;
 }

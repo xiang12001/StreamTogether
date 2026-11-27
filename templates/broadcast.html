@@ -40,6 +40,8 @@
     <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
     {# 延遲測試的測試音（latency-audio.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherLatencyTone。 #}
     <script type="module" src="{{ url_for('static', filename='js/latency-audio.js') }}"></script>
+    {# 直播延遲模式（latency-mode.js，#80）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherLatencyMode。 #}
+    <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -165,6 +167,30 @@
               </select>
               <p id="stream-category-status" class="stats-note title-status" aria-live="polite"></p>
             </div>
+            {# 直播延遲（#80）：一般／低延遲／超低延遲，預設低延遲；記在這個瀏覽器。直播中切換時改鏡頭格式、位元率與編碼器，
+               觀眾端改播放緩衝，都不重新協商、觀眾不中斷。文字與狀態由 latency-mode.js 設定。 #}
+            <fieldset id="latency-mode" class="latency-mode-field" aria-describedby="latency-mode-status">
+              <legend>直播延遲</legend>
+              <div class="latency-mode-options">
+                <label class="latency-mode-option"><input type="radio" name="latency-mode" value="normal"><span><strong>一般</strong><span class="muted">畫質優先（最高 1080p），觀眾端多留緩衝，網路不穩時比較不卡</span></span></label>
+                <label class="latency-mode-option"><input type="radio" name="latency-mode" value="low" checked><span><strong>低延遲</strong><span class="muted">畫質和延遲取平衡（720p／30 fps）</span></span></label>
+                <label class="latency-mode-option"><input type="radio" name="latency-mode" value="ultra"><span><strong>超低延遲</strong><span class="muted">延遲最低（720p／60 fps），網路不穩時較容易卡、畫質可能略降</span></span></label>
+              </div>
+              <p id="latency-mode-effects" class="stats-note latency-mode-effects" aria-live="polite" hidden></p>
+              <details class="latency-mode-advanced">
+                <summary>進階：解析度與幀率</summary>
+                <div class="latency-mode-selects">
+                  <label for="latency-resolution">解析度
+                    <select id="latency-resolution"><option value="auto">依直播延遲</option><option value="720">720p</option><option value="1080">1080p</option></select>
+                  </label>
+                  <label for="latency-fps">幀率
+                    <select id="latency-fps"><option value="auto">依直播延遲</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
+                  </label>
+                </div>
+                <p class="stats-note">鏡頭不支援時會用最接近的格式；實際拿到的格式顯示在「連線數據」分頁。</p>
+              </details>
+              <p id="latency-mode-status" class="stats-note" aria-live="polite"></p>
+            </fieldset>
             {# 延遲測試放在預覽下方：測試期間預覽也留在畫面內。文字由 broadcast.js 設定。 #}
             <div class="latency-test-row">
               <button id="latency-test" class="secondary-button latency-test-button" type="button" aria-describedby="latency-test-status" disabled>延遲測試</button>
@@ -495,7 +521,7 @@
                 <table class="dashboard-table">
                   <caption class="visually-hidden">每位觀眾收到的連線品質</caption>
                   <thead>
-                    <tr><th scope="col">觀眾</th><th scope="col">延遲（RTT）</th><th scope="col">掉包</th><th scope="col">位元率</th><th scope="col">畫面</th><th scope="col">連線</th></tr>
+                    <tr><th scope="col">觀眾</th><th scope="col">延遲（RTT）</th><th scope="col">掉包</th><th scope="col">位元率</th><th scope="col">解析度</th><th scope="col">幀率</th><th scope="col">連線</th></tr>
                   </thead>
                   <tbody id="dashboard-rows"></tbody>
                 </table>
@@ -511,6 +537,8 @@
             <section class="card" aria-labelledby="quality-heading">
               <h2 id="quality-heading" class="card-title">{{ icon('gauge') }}連線數據</h2>
               <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
+              {# 麥克風擷取延遲（#80）：瀏覽器回報（MediaStreamTrack.stats）時才顯示，由 latency-mode.js 每 2 秒更新。 #}
+              <p id="mic-latency" class="stats-note" hidden></p>
               <p class="stats-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
             </section>
           </div>

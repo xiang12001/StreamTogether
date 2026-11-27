@@ -177,7 +177,7 @@ class QualityTests(unittest.TestCase):
         # reconnecting／resume_deadline 是 #22 主播斷線寬限的欄位（方案 A），與畫質無關。
         self.assertEqual(set(self.room.state()), {"live", "broadcaster_id", "stream_id", "title", "host_name",
                                                   "started_at", "camera_enabled", "mic_enabled", "screen_sharing",
-                                                  "reconnecting", "resume_deadline", "category"},
+                                                  "reconnecting", "resume_deadline", "category", "latency_mode"},
                          "stream:state 沒有畫質欄位")
 
     def test_set_does_not_touch_the_database(self):

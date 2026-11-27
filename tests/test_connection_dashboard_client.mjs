@@ -126,7 +126,7 @@ test("儀表板只在自己開播時記錄；每位觀眾一列、離開移除�
   const rows = elements.rows.children;
   assert.equal(rows.length, 2);
   assert.equal(rows[0].children[0].textContent, "觀眾 1");
-  assert.deepEqual(rows[0].children.slice(1).map((cell) => cell.textContent), ["60 ms", "0.5%", "2.05 Mbps", "1280×720・30 fps", "直連"]);
+  assert.deepEqual(rows[0].children.slice(1).map((cell) => cell.textContent), ["60 ms", "0.5%", "2.05 Mbps", "1280×720", "30 fps", "直連"]);
   assert.equal(rows[1].children[0].textContent, "觀眾 2");
   assert.equal(rows[1].className, "is-poor");
   assert.equal(rows[1].children.at(-1).textContent, "TURN 中繼");
@@ -175,7 +175,7 @@ test("沒有回報超過 15 秒標成等待；人數峰值與留言數；折線�
 });
 
 test("格式與座標", () => {
-  assert.deepEqual(formatRow({ route: "unknown" }), { rtt: "—", loss: "—", bitrate: "—", video: "—", route: "—" });
+  assert.deepEqual(formatRow({ route: "unknown" }), { rtt: "—", loss: "—", bitrate: "—", resolution: "—", fps: "—", route: "—" });
   assert.equal(poor({ loss_pct: 5.1 }), true);
   assert.equal(poor({ rtt_ms: 300, loss_pct: 5 }), false);
   // #78：圖表高度 160 → 108。

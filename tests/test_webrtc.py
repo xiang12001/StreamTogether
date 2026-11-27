@@ -111,6 +111,8 @@ class WebRTCTests(unittest.TestCase):
             "reconnecting": False, "resume_deadline": None,
             # #72：直播分類，沒有直播時是預設「聊天」。
             "category": "chatting",
+            # #80：直播延遲模式，沒有直播時是預設「低延遲」。
+            "latency_mode": "low",
         })
         state = self.start(host)
         result = self.send(other, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})

@@ -242,7 +242,7 @@ class RoomSocketIO:
     WRITES = frozenset({"chat:send", "gift:send", "points:claim", "poll:create", "poll:vote", "poll:close",
                         "moderation:delete", "moderation:pin", "moderation:unpin", "moderation:mute",
                         "moderation:unmute", "broadcast:start",
-                        "broadcast:stop", "broadcast:media", "broadcast:title", "broadcast:category",
+                        "broadcast:stop", "broadcast:media", "broadcast:title", "broadcast:category", "broadcast:latency_mode",
                         "broadcast:thumbnail",
                         "latency:start", "latency:mark", "latency:stop", "quality:report",
                         "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline",
