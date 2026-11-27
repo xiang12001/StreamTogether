@@ -961,7 +961,8 @@ socket.on("disconnect", () => {
   renderHeading();
   updateControls();
 });
-socket.on("connect_error", () => { error.textContent = "無法連到影音服務，請確認伺服器後重新整理。"; });
+// 連不到網站時 Socket.IO 會自己一直重試（第 2 段 C2）：說明會自動接回，不要叫觀眾重新整理；連上後 connect 會清掉這行。
+socket.on("connect_error", () => { error.textContent = "暫時連不到網站，正在自動重試；網路恢復後會自己接回，不用重新整理。"; });
 window.addEventListener("pagehide", () => {
   pageActive = false;
   lifecycle += 1;
