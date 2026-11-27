@@ -1323,7 +1323,12 @@ globalThis.StreamTogetherPicture?.attach?.({
   // 目前送出的是鏡頭（不是螢幕、等待畫面）。
   cameraSource: () => !screen && !screenPending && !globalThis.StreamTogetherSource?.cameraless?.()
     && !globalThis.StreamTogetherSource?.placeholder?.(),
-  fps: () => localStream?.getVideoTracks()[0]?.getSettings?.().frameRate ?? 30,
+  // 以直播延遲模式要求的幀率與鏡頭實際的幀率較大者為準（有些鏡頭不回報幀率）。
+  fps: () => {
+    const wanted = globalThis.StreamTogetherLatencyMode?.captureVideo?.()?.frameRate;
+    const actual = localStream?.getVideoTracks()[0]?.getSettings?.().frameRate;
+    return Math.max(Number(wanted?.ideal ?? wanted?.max ?? wanted) || 0, Number(actual) || 0) || 30;
+  },
   syncVideo: () => syncVideo(),
   setEnhance: (filter) => pipeline?.setEnhance(filter),
   pipelineStats: () => pipeline?.stats ?? null,
