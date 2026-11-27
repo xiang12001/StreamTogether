@@ -134,7 +134,7 @@ test("FilterPipeline：加強加在濾鏡之前，下一格就套用；統計送
   const filters = [];
   const context = {
     filter: "none", globalCompositeOperation: "source-over", globalAlpha: 1,
-    drawImage() { filters.push(this.filter); }, fillRect() {},
+    drawImage() { filters.push(this.filter); }, fillRect() {}, save() {}, restore() {},
   };
   const pipeline = new FilterPipeline({ videoWidth: 1280, videoHeight: 720 }, { width: 0, height: 0 });
   Object.assign(pipeline, { context, contextFilter: true });
@@ -152,6 +152,7 @@ test("FilterPipeline：加強加在濾鏡之前，下一格就套用；統計送
   assert.ok(filters.length >= draws + 2, "降噪多畫一次");
   assert.ok(!filters.some((value) => /blur/.test(value)));
   pipeline.setFilter("original");
+  pipeline.setEnhance("brightness(1.3)");
   pipeline.draw();
   assert.equal(filters.at(-1), "brightness(1.3)");
   pipeline.setEnhance(null);
