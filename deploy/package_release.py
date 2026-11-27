@@ -23,7 +23,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "captions.py", "CAPTIONS.md",
               "cohost.py", "COHOST.md",
               "connection_stats.py", "CONNECTION-DASHBOARD.md",
-              "audience.py", "AUDIENCE.md", "STRESS-TEST.md", "songs.py", "SONGS.md", "hype.py", "HYPE-TRAIN.md", "FILTERS-PLUS.md", "MUSIC-EXTRAS.md", "CAMERA-SWITCH.md", "LOW-LATENCY.md", "stream_categories.py", "latency_modes.py", "STREAM-CATEGORIES.md", "SCREEN-ONLY.md",
+              "audience.py", "AUDIENCE.md", "STRESS-TEST.md", "songs.py", "SONGS.md", "hype.py", "HYPE-TRAIN.md", "FILTERS-PLUS.md", "MUSIC-EXTRAS.md", "CAMERA-SWITCH.md", "LOW-LATENCY.md", "stream_categories.py", "latency_modes.py", "STREAM-CATEGORIES.md", "SCREEN-ONLY.md", "CAMERA-ADJUST.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -76,7 +76,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/lyrics.js",
     "static/js/cohost-host.js", "static/js/cohost-guest.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
-    "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js", "static/js/studio-layout.js", "static/js/auth-ui.js", "static/js/latency-mode.js", "static/js/quality-badge.js", "static/js/stream-source.js",
+    "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js", "static/js/studio-layout.js", "static/js/auth-ui.js", "static/js/latency-mode.js", "static/js/quality-badge.js", "static/js/stream-source.js", "static/js/camera-adjust.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
 )
