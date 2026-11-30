@@ -46,10 +46,16 @@ function notifyPoints(balance) {
 
 // ===== 觀看頁 =====
 export class SongRequestPanel {
-  constructor(elements, { doc = globalThis.document, loggedIn = false, onPoints = notifyPoints } = {}) {
+  constructor(elements, {
+    doc = globalThis.document, loggedIn = false, onPoints = notifyPoints,
+    // 即時通知（notify.js）：沒載入時是 null，行為與原本相同。
+    notifier = () => globalThis.StreamTogetherNotify ?? null,
+  } = {}) {
     this.el = elements;
     this.doc = doc;
     this.loggedIn = loggedIn;
+    this.notifier = notifier;
+    this.refunds = 0;
     this.onPoints = (balance) => { if (Number.isInteger(balance)) onPoints(balance); };
     this.page = null;
     this.view = null;
@@ -78,6 +84,9 @@ export class SongRequestPanel {
         ? `主播跳過了「${data.title}」，已退回 ${formatTWD(data.amount)}。`
         : `直播結束，「${data.title}」沒有唱到，已退回 ${formatTWD(data.amount)}。`;
       this.onPoints(data.balance);
+      // 即時通知：一般資訊，幾秒後消失。
+      this.refunds += 1;
+      this.notifier()?.show({ key: `song-refund:${this.refunds}`, kind: "info", title: "點歌已退款", body: this.message });
       this.render();
     });
     socket.on("stream:state", () => {
@@ -162,14 +171,22 @@ export class SongRequestPanel {
 
 // ===== 主播後台 =====
 export class SongQueuePanel {
-  constructor(elements, { doc = globalThis.document } = {}) {
+  constructor(elements, {
+    doc = globalThis.document,
+    // 即時通知（notify.js）：沒載入時是 null，行為與原本相同。
+    notifier = () => globalThis.StreamTogetherNotify ?? null,
+  } = {}) {
     this.el = elements;
     this.doc = doc;
+    this.notifier = notifier;
     this.host = null;
     this.stream = null;
     this.view = null;
     this.busy = false;
     this.message = "";
+    // 這一場看過的點歌編號（null：還沒讀到第一份清單）與目前跳出的點歌通知 key。
+    this.knownSongs = null;
+    this.songKeys = new Set();
     elements.finish?.addEventListener("click", () => { void this.act("song:finish", {}); });
     elements.skipCurrent?.addEventListener("click", () => {
       if (this.view?.current) void this.act("song:skip", { song_id: this.view.current.id });
@@ -194,6 +211,7 @@ export class SongQueuePanel {
     this.stream = live;
     this.view = null;
     this.message = "";
+    this.knownSongs = null;
     if (live) void this.load();
     this.render();
   }
@@ -262,6 +280,42 @@ export class SongQueuePanel {
     }
     if (el.count) el.count.textContent = queue.length ? `${queue.length} 首等待中` : "";
     if (el.status && el.status.textContent !== this.message) el.status.textContent = this.message;
+    this.syncSongNotices(queue);
+  }
+
+  // 即時通知：開播後新來的點歌各一則，按鈕和清單相同（開始唱、跳過（退款）），直接呼叫上面的 act。
+  // 第一次讀到的清單（例如重新整理後已經在排的歌）不跳，只記下來；歌離開清單（開始唱、跳過、停播）時移除。
+  syncSongNotices(queue) {
+    const center = this.notifier();
+    if (!center) return;
+    if (!this.stream || !this.view) {
+      for (const key of this.songKeys) center.remove(key);
+      this.songKeys.clear();
+      return;
+    }
+    this.knownSongs ??= new Set(queue.map((entry) => entry.id));
+    const keys = new Set();
+    for (const entry of queue) {
+      const key = `song:${this.stream}:${entry.id}`;
+      if (!this.knownSongs.has(entry.id)) {
+        this.knownSongs.add(entry.id);
+        this.songKeys.add(key);
+      }
+      if (!this.songKeys.has(key)) continue;
+      keys.add(key);
+      center.show({
+        key, kind: "action", title: `${entry.name} 點了《${entry.title}》`,
+        actions: [
+          { label: "開始唱", primary: true, disabled: this.busy, onClick: () => { void this.act("song:start", { song_id: entry.id }); } },
+          { label: "跳過（退款）", disabled: this.busy, onClick: () => { void this.act("song:skip", { song_id: entry.id }); } },
+        ],
+      });
+    }
+    for (const key of this.songKeys) {
+      if (keys.has(key)) continue;
+      center.remove(key);
+      this.songKeys.delete(key);
+    }
   }
 }
 

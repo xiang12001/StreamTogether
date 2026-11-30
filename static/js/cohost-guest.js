@@ -43,6 +43,8 @@ export class CohostGuest {
     clearTimer = (id) => globalThis.clearTimeout(id),
     now = () => Date.now(),
     loggedIn = false,
+    // 即時通知（notify.js）：沒載入時是 null，行為與原本相同。
+    notifier = () => globalThis.StreamTogetherNotify ?? null,
   } = {}) {
     this.el = elements;
     this.mediaDevices = mediaDevices;
@@ -51,6 +53,9 @@ export class CohostGuest {
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.now = now;
+    this.notifier = notifier;
+    // 目前邀請的通知 key；邀請結束（接受、拒絕、過期、取消）時移除。
+    this.inviteKey = null;
     this.page = null;
     this.loggedIn = loggedIn;
     this.joinedStream = undefined;
@@ -89,6 +94,10 @@ export class CohostGuest {
       this.requested = false;
       this.message = "主播這次沒有接受申請，稍後可以再申請。";
       this.notice = true;
+      this.notifier()?.show({
+        key: `cohost-rejected:${data.stream_id}:${this.now()}`, kind: "info",
+        title: "主播這次沒有接受你的上台申請", body: "稍後可以再申請。",
+      });
       this.render();
     });
     socket.on("cohost:answer", (data) => {
@@ -410,6 +419,38 @@ export class CohostGuest {
       el.badge.hidden = !this.active;
       el.badge.textContent = this.active ? `與 ${this.active.name} 連麥中` : "";
     }
+    this.syncInviteNotice();
+  }
+
+  // ===== 即時通知（notify.js） =====
+
+  // 主播邀請或同意申請時一則需要回應的通知：「上台」「先預覽鏡頭」「不要」＋倒數（期限用伺服器給的 expires_in）。
+  // 「上台」「不要」直接呼叫上面的 accept／decline（和連麥卡片的按鈕相同）；邀請結束時移除。
+  syncInviteNotice() {
+    const center = this.notifier();
+    if (!center) return;
+    const invite = this.invite;
+    const key = invite ? `cohost-invite:${invite.inviteId}` : null;
+    if (this.inviteKey && this.inviteKey !== key) center.remove(this.inviteKey);
+    this.inviteKey = key;
+    if (!invite) return;
+    center.show({
+      key, kind: "action",
+      title: invite.via === "request" ? `${invite.hostName} 同意了你的申請` : `${invite.hostName} 邀請你上台`,
+      body: "按「上台」後，觀眾才會看到你的畫面、聽到你的聲音。",
+      deadline: invite.deadline,
+      actions: [
+        { label: "上台", primary: true, disabled: this.pending, onClick: () => { void this.accept(); } },
+        { label: "先預覽鏡頭", disabled: this.pending || !!this.media, onClick: () => this.previewFromNotice() },
+        { label: "不要", disabled: this.pending, onClick: () => { void this.decline(); } },
+      ],
+    });
+  }
+
+  // 「先預覽鏡頭」：捲動到連麥卡片（預覽畫面在那裡），並開始預覽。
+  previewFromNotice() {
+    this.el.root?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    void this.preview();
   }
 }
 

@@ -48,6 +48,8 @@ export class CohostHost {
     clearTimer = (id) => globalThis.clearTimeout(id),
     now = () => Date.now(),
     performanceMode = () => !!globalThis.StreamTogetherPerformance?.performance,
+    // 即時通知（notify.js）：沒載入時是 null，行為與原本相同。
+    notifier = () => globalThis.StreamTogetherNotify ?? null,
   } = {}) {
     this.el = elements;
     this.doc = doc;
@@ -56,6 +58,9 @@ export class CohostHost {
     this.clearTimer = clearTimer;
     this.now = now;
     this.performanceMode = performanceMode;
+    this.notifier = notifier;
+    // 目前畫面上每筆上台申請的通知 key；申請不在清單裡時移除。
+    this.requestKeys = new Set();
     this.host = null;
     this.stream = null;
     this.requests = [];
@@ -111,6 +116,7 @@ export class CohostHost {
     socket.on("cohost:ended", (data) => {
       const session = this.session;
       if (!session || (data?.invite_id !== session.inviteId && data?.connection_id !== session.connectionId)) return;
+      this.noticeEnded(session, data);
       void this.teardown(endMessage(data.reason, data.by));
     });
     this.pip.attach({
@@ -384,8 +390,46 @@ export class CohostHost {
     session.timers.clear();
     session.phase = "live";
     this.message = "";
+    this.notice(`cohost-live:${session.connectionId}`, `「${session.name}」已上台`);
     this.render();
     return undefined;
+  }
+
+  // ===== 即時通知（notify.js） =====
+
+  // 一般資訊：幾秒後自動消失。
+  notice(key, title, body = "") {
+    this.notifier()?.show({ key, kind: "info", title, body });
+  }
+
+  // 伺服器通知連麥結束：來賓拒絕邀請、來賓下台（含斷線、登出）時另外跳一則資訊。
+  noticeEnded(session, data) {
+    if (data?.reason === "declined") {
+      this.notice(`cohost-declined:${session.inviteId}`, `「${session.name}」拒絕了邀請`);
+    } else if (session.phase === "live" && (data?.by === "guest" || ["disconnected", "logged_out"].includes(data?.reason))) {
+      this.notice(`cohost-left:${session.connectionId}`, `「${session.name}」已下台`, endMessage(data.reason, data.by));
+    }
+  }
+
+  // 每筆上台申請一則需要回應的通知；「同意」「拒絕」直接呼叫上面的 invite／reject（和連麥區的按鈕相同）。
+  // 申請在別處被處理、取消或過期而不在清單裡時移除；停播時全部移除。
+  syncRequestNotices(cannotInvite, cannotReject) {
+    const center = this.notifier();
+    if (!center) return;
+    const keys = new Set();
+    for (const entry of this.stream ? this.requests : []) {
+      const key = `cohost-request:${this.stream}:${entry.guest}`;
+      keys.add(key);
+      center.show({
+        key, kind: "action", title: `${entry.name} 申請上台`, body: "同意後，對方還要按「上台」才會播出。",
+        actions: [
+          { label: "同意", primary: true, disabled: cannotInvite, onClick: () => { void this.invite(entry); } },
+          { label: "拒絕", disabled: cannotReject, onClick: () => { void this.reject(entry); } },
+        ],
+      });
+    }
+    for (const key of this.requestKeys) if (!keys.has(key)) center.remove(key);
+    this.requestKeys = keys;
   }
 
   applyVolume() {
@@ -474,6 +518,7 @@ export class CohostHost {
     this.renderList(el.online, el.onlineEmpty, this.online || [], (entry) => [
       this.button("邀請", "secondary-button", () => { void this.invite(entry); }, cannotInvite),
     ], [cannotInvite]);
+    this.syncRequestNotices(cannotInvite, cannotReject);
     if (el.refresh) el.refresh.disabled = !this.stream || !this.host?.socket.connected;
     if (el.controls) el.controls.hidden = !session;
     if (el.end) {
