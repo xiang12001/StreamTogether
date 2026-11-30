@@ -1,0 +1,74 @@
+"""3D 禮物特效（GIFT-3D.md，#94）：Three.js vendor 檔的雜湊、範本掛勾與打包清單。只讀檔案與暫存 SQLite。"""
+
+import hashlib
+from pathlib import Path
+import unittest
+
+from deploy import package_release
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+VENDOR_DIR = "static/js/vendor/three"
+# npm three@0.185.1（dist.integrity 已在下載時核對）。改版本時要一起更新這裡、GIFT-3D.md 與 PR 說明。
+VENDOR_SHA256 = {
+    f"{VENDOR_DIR}/three.module.min.js": "86bcee248b64f44bcfc23c331ae74619061957d59cab040171dcb6fb5900beb6",
+    f"{VENDOR_DIR}/three.core.min.js": "05b2609338c76cd65daf74f3ac515bc9a5045e1b3b33edc07d8c9bd55250fa90",
+    # 修改過：加兩行檔頭註解、import 改相對路徑（見下面的測試）。
+    f"{VENDOR_DIR}/RoomEnvironment.js": "44b2ed6f4cb52fe8ceee470d911900643bb61214bebfc1136ba3522bcf69f09d",
+    f"{VENDOR_DIR}/LICENSE.txt": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+}
+# 套件裡原本的 examples/jsm/environments/RoomEnvironment.js。
+UPSTREAM_ROOM_ENVIRONMENT_SHA256 = "55f466192cc84298755a424c5e040345006b2ee1455589b3b54126c2ea4123f4"
+LICENSE_HEADER = "/**\n * @license\n * Copyright 2010-2026 Three.js Authors\n * SPDX-License-Identifier: MIT\n */\n"
+
+
+def read_bytes(name):
+    return (BASE_DIR / name).read_bytes()
+
+
+class ThreeVendorTests(unittest.TestCase):
+    def test_vendor_files_match_locked_sha256(self):
+        for name, expected in VENDOR_SHA256.items():
+            with self.subTest(file=name):
+                self.assertEqual(hashlib.sha256(read_bytes(name)).hexdigest(), expected)
+
+    def test_builds_keep_the_license_header_and_load_each_other_by_relative_path(self):
+        module = read_bytes(f"{VENDOR_DIR}/three.module.min.js").decode("utf-8")
+        core = read_bytes(f"{VENDOR_DIR}/three.core.min.js").decode("utf-8")
+        self.assertTrue(module.startswith(LICENSE_HEADER))
+        self.assertTrue(core.startswith(LICENSE_HEADER))
+        self.assertIn('from"./three.core.min.js"', module, "three.module 需要同資料夾的 three.core")
+        license_text = read_bytes(f"{VENDOR_DIR}/LICENSE.txt").decode("utf-8")
+        self.assertTrue(license_text.startswith("The MIT License"))
+        self.assertIn("three.js authors", license_text)
+
+    def test_room_environment_only_changes_the_import_path(self):
+        modified = read_bytes(f"{VENDOR_DIR}/RoomEnvironment.js").decode("utf-8")
+        header, _, body = modified.partition("import {")
+        self.assertEqual(header.count("\n"), 2, "只加兩行檔頭註解")
+        self.assertIn("MIT", header)
+        self.assertIn("} from './three.module.min.js';", body)
+        self.assertNotIn("from 'three'", body, "瀏覽器沒有 importmap 時認不得 'three'")
+        restored = ("import {" + body).replace("} from './three.module.min.js';", "} from 'three';")
+        self.assertEqual(hashlib.sha256(restored.encode("utf-8")).hexdigest(), UPSTREAM_ROOM_ENVIRONMENT_SHA256,
+                         "去掉檔頭、改回 'three' 之後要和原檔完全相同")
+
+    def test_documentation_records_version_and_hashes(self):
+        guide = (BASE_DIR / "GIFT-3D.md").read_text(encoding="utf-8")
+        self.assertIn("0.185.1", guide)
+        for digest in [*VENDOR_SHA256.values(), UPSTREAM_ROOM_ENVIRONMENT_SHA256]:
+            with self.subTest(digest=digest[:12]):
+                self.assertIn(digest, guide)
+
+
+class GiftEffectsReleaseTests(unittest.TestCase):
+    def test_release_lists_include_vendor_files_and_guide(self):
+        for name in VENDOR_SHA256:
+            with self.subTest(asset=name):
+                self.assertIn(name, package_release.PRODUCTION_ASSET_FILES)
+        self.assertIn("GIFT-3D.md", package_release.ROOT_FILES)
+        self.assertNotIn("GIFT-3D.md", package_release.PRODUCTION_ROOT_FILES, "正式封裝不帶開發文件")
+
+
+if __name__ == "__main__":
+    unittest.main()
