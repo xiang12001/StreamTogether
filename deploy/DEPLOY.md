@@ -377,6 +377,22 @@ curl --fail https://YOUR_CONFIRMED_DOMAIN/health
 
 公開 HTTP IP 不能替代正式 HTTPS 的 Camera／Mic 驗收。RTT／getStats 不等於端到端影音延遲，另用共同畫面碼表等實際方法量測。
 
+### 10.1 部署後的唯讀煙霧測試
+
+從本機的 Git 工作區執行。需要 Node.js 24 或更新版本。
+
+```bash
+node deploy/smoke.mjs --url https://YOUR_CONFIRMED_DOMAIN --timeout-ms 5000 --require-turn
+```
+
+- 使用已確認的 HTTPS 網域。腳本以正常的 TLS 憑證驗證發出請求，並核對 HTTP 是否轉址至相同的 HTTPS 網域。
+- 腳本檢查首頁、註冊與登入表單、觀看頁、CSS、JavaScript、Socket.IO 客戶端，以及健康、直播狀態與 ICE API。WebSocket 必須能以 Engine.IO 4 握手並取得 Socket.IO 的 `/webrtc` namespace 確認。
+- `--require-turn` 用於 #91 的 TURN 配置驗收，要求 ICE API 提供 UDP、TCP、TLS over TCP 三種 TURN URL。只印檢查結果，不印 ICE 帳密或 API 內容。
+- 逾時按單一請求或握手計算，預設 5,000 毫秒。出口碼 0 為通過，1 為至少一項檢查失敗，2 為參數或執行環境錯誤。
+- 只有測試本機時才使用 `--allow-loopback-http`。此模式會明確標示 HTTPS 憑證與轉址跳過。
+
+帳號流程仍由組員以核准的測試帳號人工驗收，包含註冊、登入／登出、聊天及權限。影音流程須讓主播和觀眾操作真實裝置，測試鏡頭、麥克風、停播／重連及跨網路觀看。TURN 實際中繼請依 #91 用 `/watch?relay=1` 確認雙方有影音且顯示中繼連線。這些操作不會由腳本觸發。
+
 ## 11. 備份與故障排查
 
 MySQL 定期備份需私有權限，後續另規劃加密且與 VM 故障隔離的保存。先使用本機 Unix socket 管理權限建立 logical dump，不在參數放密碼、不放 Git：
