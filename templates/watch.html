@@ -9,6 +9,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
+    {# 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4（MIT，原檔未修改）以一般 script 提供全域 qrcode，須在 share-qr.js 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/share-qr.css') }}">
+    <script src="{{ url_for('static', filename='js/vendor/qrcode.js') }}" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/share-qr.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -161,6 +165,8 @@
               <li class="viewer-count" title="目前在直播間的觀看分頁數">{{ icon('eye', 16) }} <strong id="viewer-count">—</strong> 人觀看</li>
             </ul>
             <a class="button gift-jump" href="#gift-panel">🎁 送禮</a>
+            {# 分享直播（share-qr.js）：觀看網址與 QR code；視窗本身在頁面最後。頻道頁 /channels/<slug> 也用這一頁。 #}
+            {% with share_part = 'button' %}{% include '_share.html' %}{% endwith %}
             {% if config.COHOST_ENABLED %}
             {# 連麥（#24、#78）：直播中才顯示；狀態與邀請在下方的連麥卡片。文字與按鈕由 cohost-guest.js 設定。 #}
             <button id="cohost-request" class="secondary-button cohost-request" type="button" aria-pressed="false" aria-controls="cohost-guest" disabled hidden>申請上台</button>
@@ -332,5 +338,6 @@
       <noscript>請啟用 JavaScript，才能觀看直播。</noscript>
     </main>
     </div>
+    {% with share_part = 'dialog' %}{% include '_share.html' %}{% endwith %}
   </body>
 </html>

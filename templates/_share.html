@@ -1,0 +1,36 @@
+{# 分享直播（share-qr.js，SHARE-QR.md）：頁面用 {% with share_part = 'button' %} 放「分享」按鈕，'dialog' 放分享視窗。
+   觀看路徑只放路徑、不帶查詢參數：單房間是 /watch；多房間是頻道固定網址 /channels/<slug>（頻道頁啟用時才有）。
+   多房間但頻道頁沒啟用時只有 /watch?channel= 這種帶參數的網址，所以不輸出分享。
+   按鈕預設隱藏：share-qr.js 確認函式庫載入、網址正確後才顯示；名稱、網址、QR 與提醒由它以 textContent／DOM 寫入。 #}
+{%- set share_path = url_for('watch') if not config.MULTIROOM_ENABLED
+    else (url_for('channel_page', slug=socket_channel) if config.get('CHANNEL_PAGES_ENABLED') and socket_channel else '') -%}
+{%- if share_path and share_part == 'button' %}
+<button id="share-open" class="secondary-button share-open" type="button" aria-haspopup="dialog" aria-controls="share-dialog" hidden><svg class="section-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8a3 3 0 1 0 0-6a3 3 0 1 0 0 6z"></path><path d="M6 15a3 3 0 1 0 0-6a3 3 0 1 0 0 6z"></path><path d="M18 22a3 3 0 1 0 0-6a3 3 0 1 0 0 6z"></path><path d="M8.6 13.5l6.8 4"></path><path d="M15.4 6.5l-6.8 4"></path></svg>分享</button>
+{%- elif share_path and share_part == 'dialog' %}
+<dialog id="share-dialog" class="share-dialog" aria-labelledby="share-title" data-share-path="{{ share_path }}" data-share-name="{{ channel_profile.display_name if channel_profile else 'StreamTogether 直播間' }}" data-share-slug="{{ socket_channel }}">
+  <div id="share-panel" class="share-panel">
+    <div class="share-header">
+      <h2 id="share-title">分享直播</h2>
+      <button id="share-close" class="secondary-button share-close" type="button">關閉</button>
+    </div>
+    <p id="share-channel" class="share-channel"></p>
+    <p id="share-local-warning" class="share-warning" hidden></p>
+    <div id="share-qr" class="share-qr"></div>
+    <label class="share-url-field" for="share-url">觀看網址<input id="share-url" class="share-url" type="text" readonly></label>
+    <div class="share-actions">
+      <button id="share-copy" type="button">複製連結</button>
+      <button id="share-fullscreen-open" class="secondary-button" type="button">全螢幕顯示</button>
+      <button id="share-download" class="secondary-button" type="button">下載 QR（PNG）</button>
+    </div>
+    <p id="share-status" class="share-status" role="status" aria-live="polite"></p>
+  </div>
+  {# 全螢幕顯示：投影給觀眾掃描用；瀏覽器支援時再進入真正的全螢幕，Esc 先離開全螢幕。 #}
+  <div id="share-fullscreen" class="share-fullscreen" role="group" aria-label="全螢幕 QR code" hidden>
+    <button id="share-fullscreen-close" class="secondary-button share-fullscreen-close" type="button">關閉全螢幕</button>
+    <p id="share-fullscreen-warning" class="share-warning share-fullscreen-warning" hidden></p>
+    <div id="share-fullscreen-qr" class="share-fullscreen-qr"></div>
+    <p id="share-fullscreen-url" class="share-fullscreen-url"></p>
+    <p id="share-fullscreen-hint" class="share-fullscreen-hint"></p>
+  </div>
+</dialog>
+{%- endif %}
