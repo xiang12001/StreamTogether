@@ -73,6 +73,8 @@ PRODUCTION_ASSET_FILES = (
     "static/js/thumbnail.js",
     "static/js/performance.js", "static/js/audio-stats.js",
     "static/js/captions.js", "static/css/captions.css",
+    # 即時通知：右上角的通知堆疊（上台申請、邀請、點歌）。
+    "static/js/notify.js", "static/css/notify.css",
     "static/js/lyrics.js",
     "static/js/cohost-host.js", "static/js/cohost-guest.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
