@@ -7,7 +7,7 @@
 | 階段 | 內容 | 狀態 |
 |---|---|---|
 | 1 | Three.js vendor 檔、雜湊測試、打包清單 | 完成 |
-| 2 | `gift-fx.js`：決定 3D 或平面、排隊、連送、三段偏好、退路判斷 | 未開始 |
+| 2 | `gift-fx.js`：決定 3D 或平面、排隊、連送、三段偏好、退路判斷 | 完成（還沒接到頁面） |
 | 3 | `gift-3d.js`：四種等級的 3D 演出、資源釋放 | 未開始 |
 | 4 | 範本與頁面掛勾、「禮物特效」三段按鈕、主播後台「預覽特效」 | 未開始 |
 | 5 | 完整回歸、5006 埠實機量測（幀時間、webrtc 統計）、人工驗收步驟 | 未開始 |
@@ -39,6 +39,48 @@
   - 原檔的 SHA-256 是 `55f466192cc84298755a424c5e040345006b2ee1455589b3b54126c2ea4123f4`。`tests/test_gift_3d.py` 會把這兩處改回去，確認和原檔完全相同。
 - **雜湊鎖定**：`tests/test_gift_3d.py` 檢查四個檔案的 SHA-256；換版本時要一起更新測試、本文件與 PR 說明。
 - **載入時機**：頁面載入時不下載。第一次需要 3D 演出時，`gift-fx.js` 才用 dynamic import 載入；載入失敗就改用平面特效。
+
+## 調度：`static/js/gift-fx.js`
+
+- **掛勾**：
+  - `watch.js`（`page: "watch"`）與 `broadcast.js`（`page: "studio"`）用 `globalThis.StreamTogetherGiftFx?.attach({ page, alerts, toggle })` 取得 GiftFx。
+  - 它的 `show`／`clear`／`setEnabled` 和 GiftAlerts 用法相同。這個檔案沒載入時，兩個頁面照舊只用 GiftAlerts。
+- **分級**：依 `gift.price`，不寫死禮物代號。價格缺少或格式錯誤時用最低一級。
+
+  | 等級 | 價格 | 長度 |
+  |---|---|---|
+  | 皇冠級 | ≥500 | 5 秒 |
+  | 火箭級 | ≥200 | 4 秒 |
+  | 蛋糕級 | ≥50 | 3.5 秒 |
+  | 玫瑰級 | 其他 | 2.5 秒 |
+
+- **排隊與連送**：沿用 `gifts.js` 的常數與規則。
+  - 佇列上限 `MAX_QUEUED_GIFT_ALERTS`（10），連送上限 `MAX_GIFT_COMBO`（99）。
+  - 開始播放時後面還有人排隊，就縮短成 `GIFT_ALERT_RUSH_MS`（1.5 秒）。
+  - 同一人連送同一種禮物不重播：正在播的只加粒子、×N 跳動；排隊中的只加次數。
+- **三段按鈕**：「禮物特效：3D／簡易／關」依序切換。
+  - 觀看頁預設 3D，主播頁預設簡易；存在 localStorage（`streamtogether.giftfx.mode`、`streamtogether.giftfx.studio.mode`），讀寫都包在 try/catch。
+  - 原本兩段開關的 key 會同步寫入：之前選了「關」的人換成三段後仍是「關」；gift-fx.js 沒載入時，舊開關也記得。
+- **退路**：以下情況改用平面 GiftAlerts。
+
+  | 情況 | 處理 |
+  |---|---|
+  | 沒有 WebGL | 先用暫時的 canvas 試，沒有就不下載 Three.js |
+  | prefers-reduced-motion | 每則禮物都看一次系統設定 |
+  | webglcontextlost | 釋放 WebGL，這一頁之後都用平面 |
+  | 幀時間過長 | 連續 3 秒、每秒平均每幀超過 33 ms 就降級，並記在 sessionStorage（這次瀏覽、含重新整理） |
+  | Three.js 載入失敗或超過 10 秒 | 改用平面 |
+  | 建立 WebGLRenderer 失敗 | 改用平面 |
+
+  降級時，正在播與排隊中的禮物會交給 GiftAlerts，連送次數照樣累加。
+- **分頁隱藏**：暫停演出與計時器，不開始新的；排隊超過 20 秒的禮物在隱藏與回到前景時清掉。
+- **清除與釋放**：
+  - 停播、換場、斷線時 `clear()` 清掉 3D 與平面、佇列與計時器。
+  - `pagehide` 時釋放 WebGLRenderer 並移除畫布，回到頁面後需要時再建立。
+- **畫布**：放在 `#gift-layer` 後面、同一個播放器框裡，第一次需要 3D 時才建立。
+  - 寄件人名稱與 ×N 是疊在上面的 DOM，一律 textContent。
+  - 文字層是 `aria-live`，畫布對螢幕閱讀器隱藏。
+- **pixelRatio**：觀看頁最多 1.5，主播頁固定 1。
 
 ## 接手說明
 

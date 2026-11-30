@@ -61,9 +61,12 @@ class ThreeVendorTests(unittest.TestCase):
                 self.assertIn(digest, guide)
 
 
+GIFT_FX_ASSETS = ("static/js/gift-fx.js",)
+
+
 class GiftEffectsReleaseTests(unittest.TestCase):
     def test_release_lists_include_vendor_files_and_guide(self):
-        for name in VENDOR_SHA256:
+        for name in [*VENDOR_SHA256, *GIFT_FX_ASSETS]:
             with self.subTest(asset=name):
                 self.assertIn(name, package_release.PRODUCTION_ASSET_FILES)
         self.assertIn("GIFT-3D.md", package_release.ROOT_FILES)

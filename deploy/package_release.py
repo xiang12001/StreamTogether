@@ -80,7 +80,8 @@ PRODUCTION_ASSET_FILES = (
     "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js", "static/js/studio-layout.js", "static/js/auth-ui.js", "static/js/latency-mode.js", "static/js/quality-badge.js", "static/js/stream-source.js", "static/js/camera-adjust.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
-    # 3D 禮物特效（GIFT-3D.md）：Three.js r185（npm three@0.185.1，MIT），第一次播 3D 時才載入。
+    # 3D 禮物特效（GIFT-3D.md）：gift-fx.js 調度；Three.js r185（npm three@0.185.1，MIT）第一次播 3D 時才載入。
+    "static/js/gift-fx.js",
     "static/js/vendor/three/three.module.min.js", "static/js/vendor/three/three.core.min.js",
     "static/js/vendor/three/RoomEnvironment.js", "static/js/vendor/three/LICENSE.txt",
 )
