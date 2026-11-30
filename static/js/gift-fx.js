@@ -379,7 +379,9 @@ export class GiftFx {
           // 建立 WebGLRenderer 失敗（例如顯示卡驅動不支援）：和沒有 WebGL 一樣處理。
           throw Object.assign(error instanceof Error ? error : new Error(String(error)), { degradeReason: "no-webgl" });
         }
-        return this.engine;
+        // 第一次播放前先編譯四種演出的著色器，之後每段開場不再編譯；預熱失敗或逾時也照常播放。
+        const engine = this.engine;
+        return Promise.resolve(engine.prepare?.()).then(() => engine, () => engine);
       });
       // 失敗時清掉，之後不再重試（已改用平面特效）。
       this.engineLoad.catch(() => { this.engineLoad = null; });

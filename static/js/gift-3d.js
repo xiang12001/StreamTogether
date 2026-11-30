@@ -12,6 +12,8 @@
  */
 
 export const MAX_PARTICLES = 600;
+// 預先編譯著色器最多等這麼久；超過就照舊在第一次使用時編譯，第一個禮物不會一直等。
+export const PREPARE_TIMEOUT_MS = 4000;
 // 每幀最多前進 50 ms：卡頓後不會一次跳太多，物理也比較穩。
 const MAX_STEP_SECONDS = 0.05;
 const CAMERA_Z = 10;
@@ -263,13 +265,18 @@ class Show {
     return 0;
   }
 
-  dispose() {
+  // keep：預熱用的那一組把 material 收進 keep（不釋放），讓編譯好的著色器程式留著；一般演出全部釋放。
+  dispose(keep = null) {
     for (const pieces of this.pieces) pieces.release();
     this.group.traverse((object) => {
       // Sprite 的 geometry 是 Three.js 所有 sprite 共用的，不能釋放。
       if (!object.isSprite) object.geometry?.dispose?.();
       const materials = Array.isArray(object.material) ? object.material : [object.material];
-      for (const material of materials) material?.dispose?.();
+      for (const material of materials) {
+        if (!material) continue;
+        if (keep) keep.add(material);
+        else material.dispose?.();
+      }
       if (object.isInstancedMesh) object.dispose?.();
     });
     this.group.removeFromParent();
@@ -769,6 +776,18 @@ export class Gift3DEngine {
     this.lastTime = null;
     this.elapsed = 0;
     this.duration = 1;
+    // 預熱留下的 material：只用來留住已編譯的著色器程式，dispose() 時才釋放。
+    this.keepAlive = new Set();
+    this.preparing = null;
+    // 畫布大小改變（劇場模式、視窗縮放）時由瀏覽器通知；動畫每一幀都不讀版面，避免在 rAF 裡強迫重新排版。
+    this.pendingSize = null;
+    if (typeof globalThis.ResizeObserver === "function") {
+      this.resizeObserver = new globalThis.ResizeObserver((entries) => {
+        const box = entries.at(-1)?.contentRect;
+        if (box) this.pendingSize = [box.width, box.height];
+      });
+      this.resizeObserver.observe(canvas);
+    }
     this.contextLost = (event) => {
       event?.preventDefault?.();
       this.stop();
@@ -777,16 +796,46 @@ export class Gift3DEngine {
     canvas.addEventListener?.("webglcontextlost", this.contextLost);
   }
 
-  // 依畫布的實際大小調整 renderer 與鏡頭（劇場模式、視窗縮放都會變）。
-  resize() {
-    const width = Math.max(1, Math.round(this.canvas.clientWidth || 0));
-    const height = Math.max(1, Math.round(this.canvas.clientHeight || 0));
+  // 依畫布的實際大小調整 renderer 與鏡頭。size 來自 ResizeObserver；沒有時（每段開場）才讀一次畫布大小。
+  resize(size = null) {
+    const [rawWidth, rawHeight] = size ?? [this.canvas.clientWidth, this.canvas.clientHeight];
+    const width = Math.max(1, Math.round(rawWidth || 0));
+    const height = Math.max(1, Math.round(rawHeight || 0));
     if (width === this.view.width && height === this.view.height) return;
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     const halfHeight = CAMERA_Z * Math.tan((CAMERA_FOV * Math.PI) / 360);
     this.view = { halfWidth: halfHeight * this.camera.aspect, halfHeight, width, height };
+  }
+
+  /**
+   * 預熱：第一個 3D 禮物前把四種演出用到的著色器編譯好，並留住一組 material。
+   * 有 compileAsync（KHR_parallel_shader_compile）就用它，但實測 Chrome＋ANGLE（D3D11）編譯時仍會卡住
+   * 主執行緒與 GPU 程序，整頁（含直播影像）停頓約 0.8 秒，所以整頁只做一次。量測見 GIFT-3D.md。
+   * Three.js 在最後一個使用者釋放時會刪掉著色器程式；沒有這一步，每段演出結束釋放 material 後，
+   * 下一段開場都要重新編譯（實測約 90～240 ms 的卡頓）。每段演出自己的 geometry／material 照樣在結束時釋放。
+   */
+  prepare() {
+    if (!this.preparing) {
+      let timer;
+      const limit = new Promise((resolve) => { timer = globalThis.setTimeout(resolve, PREPARE_TIMEOUT_MS); });
+      const warmUp = this.warmUp().catch(() => {}).finally(() => globalThis.clearTimeout(timer));
+      this.preparing = Promise.race([warmUp, limit]);
+    }
+    return this.preparing;
+  }
+
+  async warmUp() {
+    const THREE = this.THREE;
+    this.resize();
+    const group = new THREE.Group();
+    const shows = Object.values(SHOWS).map((Show) => new Show(this));
+    for (const show of shows) group.add(show.group);
+    // 以實際場景（燈光、環境圖）為準編譯，程式快取的鍵才會和真正演出時相同。
+    if (typeof this.renderer.compileAsync === "function") await this.renderer.compileAsync(group, this.camera, this.scene);
+    else this.renderer.compile?.(group, this.camera, this.scene);
+    for (const show of shows) show.dispose(this.keepAlive);
   }
 
   play({ tier, duration, count = 1 }) {
@@ -830,8 +879,11 @@ export class Gift3DEngine {
     this.elapsed += dt * 1000;
     const t = Math.min(1, this.elapsed / this.duration);
     try {
-      // 演出中切換劇場模式或縮放視窗：畫布大小變了就重設（沒變時直接略過）。
-      this.resize();
+      // 演出中切換劇場模式或縮放視窗：用 ResizeObserver 給的大小重設，不在這裡讀版面。
+      if (this.pendingSize) {
+        this.resize(this.pendingSize);
+        this.pendingSize = null;
+      }
       show.update(t, dt);
       const shake = show.shake(t);
       const offset = () => (shake > 0 ? (this.random() - 0.5) * 2 * shake : 0);
@@ -886,6 +938,9 @@ export class Gift3DEngine {
   dispose() {
     this.stop();
     this.canvas.removeEventListener?.("webglcontextlost", this.contextLost);
+    this.resizeObserver?.disconnect();
+    for (const material of this.keepAlive) material.dispose?.();
+    this.keepAlive.clear();
     this.glowTexture?.dispose?.();
     this.environmentTarget?.dispose?.();
     this.scene.environment = null;

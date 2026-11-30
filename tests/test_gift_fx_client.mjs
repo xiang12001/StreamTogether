@@ -112,7 +112,7 @@ function makeAlerts(doc) {
 }
 
 // 假的 3D 元件：記錄播放、連送、暫停與釋放；options 是 gift-fx.js 傳進來的畫布、pixelRatio 與回呼。
-function makeEngineLoader({ fail = false, throwOnCreate = false, pending = false } = {}) {
+function makeEngineLoader({ fail = false, throwOnCreate = false, pending = false, prepare = null } = {}) {
   const engines = [];
   let release;
   const gate = pending ? new Promise((resolve) => { release = resolve; }) : null;
@@ -128,6 +128,7 @@ function makeEngineLoader({ fail = false, throwOnCreate = false, pending = false
         stop() { this.stopped += 1; }, pause() { this.paused += 1; }, resume() { this.resumed += 1; },
         dispose() { this.disposed += 1; },
       };
+      if (prepare) engine.prepare = prepare;
       engines.push(engine);
       return engine;
     };
@@ -341,6 +342,25 @@ test("Three.js 載入失敗、逾時或建立 WebGLRenderer 失敗：改用平�
   await settle();
   assert.equal(noContext.fx.degradedReason, "no-webgl");
   assert.equal(noContext.alerts.shown.length, 1);
+});
+
+test("第一次播放前等 3D 元件預熱（編譯著色器）；預熱失敗也照常播放", async () => {
+  let finish;
+  const warming = new Promise((resolve) => { finish = resolve; });
+  const loader = makeEngineLoader({ prepare: () => warming });
+  const { fx } = makeFx({ loader });
+  fx.show(gift("甲", "crown", 500));
+  await settle();
+  assert.equal(loader.engines[0].plays.length, 0, "預熱完成前不播");
+  finish();
+  await settle();
+  assert.equal(loader.engines[0].plays.length, 1);
+  const failing = makeEngineLoader({ prepare: () => Promise.reject(new Error("test-only: compile failed")) });
+  const other = makeFx({ loader: failing });
+  other.fx.show(gift("甲", "rose", 10));
+  await settle();
+  assert.equal(failing.engines[0].plays.length, 1);
+  assert.equal(other.fx.degradedReason, null);
 });
 
 test("Three.js 只在第一次需要 3D 時載入一次，整頁共用一個 3D 元件", async () => {

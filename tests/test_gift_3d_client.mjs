@@ -23,7 +23,8 @@ function seeded(seed = 7) {
 
 function makeRenderer() {
   return {
-    pixelRatio: null, sizes: [], clearAlphas: [], renders: 0, cleared: 0, disposed: 0, lost: 0,
+    pixelRatio: null, sizes: [], clearAlphas: [], renders: 0, cleared: 0, disposed: 0, lost: 0, compiled: [],
+    compileAsync(scene, camera, target) { this.compiled.push({ scene, camera, target }); return Promise.resolve(scene); },
     setPixelRatio(ratio) { this.pixelRatio = ratio; },
     setSize(width, height, updateStyle) { this.sizes.push([width, height, updateStyle]); },
     setClearColor(color, alpha) { this.clearAlphas.push(alpha); },
@@ -117,6 +118,38 @@ test("四種等級都能播放：用 Three.js 幾何體組出模型，結束後�
   }
 });
 
+test("預熱：用實際場景編譯四種演出的著色器（有 compileAsync 就用），留住一組 material；dispose 時才釋放", async () => {
+  const { engine, renderer } = makeEngine();
+  const types = new Set();
+  const original = renderer.compileAsync.bind(renderer);
+  let tracked;
+  renderer.compileAsync = (scene, camera, target) => {
+    scene.traverse((object) => { if (object.material) types.add(object.material.type); });
+    tracked = trackDisposal(scene);
+    return original(scene, camera, target);
+  };
+  await engine.prepare();
+  assert.equal(renderer.compiled.length, 1);
+  assert.equal(renderer.compiled[0].target, engine.scene, "以實際場景的燈光與環境圖編譯");
+  assert.equal(renderer.compiled[0].camera, engine.camera);
+  for (const type of ["MeshStandardMaterial", "MeshBasicMaterial", "PointsMaterial", "SpriteMaterial"]) assert.ok(types.has(type), type);
+  const geometries = [...tracked.resources].filter((resource) => resource.isBufferGeometry);
+  const materials = [...tracked.resources].filter((resource) => resource.isMaterial);
+  assert.ok(geometries.length > 10 && geometries.every((geometry) => tracked.disposed.has(geometry)), "預熱的 geometry 釋放");
+  assert.ok(materials.every((material) => !tracked.disposed.has(material)), "material 留著（著色器程式不被刪）");
+  assert.equal(engine.keepAlive.size, materials.length);
+  assert.equal(engine.particleCount(), 0);
+  assert.equal(await engine.prepare(), undefined, "只預熱一次");
+  assert.equal(renderer.compiled.length, 1);
+  engine.play({ tier: "crown", duration: 5000 });
+  const show = trackDisposal(engine.show.group);
+  engine.stop();
+  assert.equal(show.disposed.size, show.resources.size, "每段演出自己的資源照樣釋放");
+  engine.dispose();
+  assert.ok(materials.every((material) => tracked.disposed.has(material)), "整個 3D 元件釋放時才釋放預熱的 material");
+  assert.equal(engine.keepAlive.size, 0);
+});
+
 test("只在演出時跑 requestAnimationFrame：結束、暫停就停，恢復再跑", () => {
   const { engine, renderer, frames } = makeEngine();
   assert.equal(frames.pending.size, 0, "建立時不跑");
@@ -187,6 +220,35 @@ test("pixelRatio 照 gift-fx.js 給的上限；畫布大小改變時重設 rende
   assert.ok(engine.view.halfWidth < 4, "直式的畫面：可見寬度變小");
   assert.ok(engine.show.fit(1.15) < 1, "模型跟著縮小，放得下");
   assert.equal(makeEngine({ pixelRatio: 1 }).renderer.pixelRatio, 1);
+});
+
+test("畫布大小改變時用 ResizeObserver 的通知重設；動畫每一幀都不讀版面（不在 rAF 裡強迫重新排版）", () => {
+  const observers = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.disconnected = true; }
+  };
+  try {
+    let reads = 0;
+    const canvas = makeCanvas();
+    for (const [name, value] of [["clientWidth", 1280], ["clientHeight", 720]]) {
+      Object.defineProperty(canvas, name, { get: () => { reads += 1; return value; } });
+    }
+    const { engine, renderer, frames } = makeEngine({ canvas });
+    assert.equal(observers[0].target, canvas);
+    engine.play({ tier: "rose", duration: 2500 });
+    const afterPlay = reads;
+    frames.run(300);
+    assert.equal(reads, afterPlay, "演出中不讀 clientWidth／clientHeight");
+    observers[0].callback([{ contentRect: { width: 1600, height: 900 } }]);
+    frames.step();
+    assert.deepEqual(renderer.sizes.at(-1), [1600, 900, false]);
+    engine.dispose();
+    assert.equal(observers[0].disconnected, true);
+  } finally {
+    delete globalThis.ResizeObserver;
+  }
 });
 
 test("皇冠：畫面變暗、落地後才有輕微鏡頭震動；其他等級不變暗", () => {
