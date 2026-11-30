@@ -16,6 +16,9 @@
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     {# 演出模式（performance.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPerformance。 #}
     <script type="module" src="{{ url_for('static', filename='js/performance.js') }}"></script>
+    {# 即時通知（notify.js）：右上角的通知堆疊；cohost-host.js、songs.js 經 globalThis.StreamTogetherNotify 跳通知。 #}
+    <script type="module" src="{{ url_for('static', filename='js/notify.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notify.css') }}">
     {% if config.COHOST_ENABLED %}
     {# 連麥（cohost-host.js，#24）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCohost。COHOST_ENABLED=0 時不載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/cohost-host.js') }}"></script>
@@ -85,6 +88,11 @@
         </dl>
         {# 另開分頁：離開這一頁會結束直播。 #}
         <a class="button secondary" href="{{ url_for('channel_page', slug=socket_channel) if config.get('CHANNEL_PAGES_ENABLED') else url_for('watch', channel=socket_channel or none) }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
+        {# 即時通知的設定：桌面通知（按了才請求權限，只在分頁在背景時發）與提示音（預設關）。文字由 notify.js 設定。 #}
+        <div class="notify-controls" role="group" aria-label="通知設定">
+          <button id="notify-desktop" class="secondary-button notify-control" type="button" aria-pressed="false">開啟桌面通知</button>
+          <button id="notify-sound" class="secondary-button notify-control" type="button" aria-pressed="false">提示音：關</button>
+        </div>
       </header>
 
       <div class="studio-layout">
