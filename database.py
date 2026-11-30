@@ -319,7 +319,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
             except self.errors as error:
                 if self._is_duplicate(error):
                     raise PointsClaimError(
-                        "ALREADY_CLAIMED", "今天已經領過點數，明天再來。", user["points"],
+                        "ALREADY_CLAIMED", "今天已經領過了，明天再來。", user["points"],
                     ) from None
                 raise
             claim_id = cursor.lastrowid
@@ -348,7 +348,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
             self._execute(cursor, "UPDATE users SET points = points - ? WHERE id = ? AND points >= ?",
                           (amount, user["id"], amount))
             if cursor.rowcount != 1:
-                raise GiftError("INSUFFICIENT_POINTS", "點數不足。", user["points"])
+                raise GiftError("INSUFFICIENT_POINTS", "餘額不足。", user["points"])
             return {"user_id": user["id"], "username": user["username"], "balance": user["points"] - amount}
 
     def refund_points(self, user_id, amount):
@@ -397,7 +397,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 (price, sender["id"], price),
             )
             if cursor.rowcount != 1:
-                raise GiftError("INSUFFICIENT_POINTS", "點數不足，無法送出這個禮物。", sender["points"])
+                raise GiftError("INSUFFICIENT_POINTS", "餘額不足，無法送出這個禮物。", sender["points"])
             self._execute(cursor, "SELECT points FROM users WHERE id = ?", (sender["id"],))
             balance = int(cursor.fetchone()["points"])
             self._execute(

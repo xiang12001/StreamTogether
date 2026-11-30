@@ -1,6 +1,12 @@
 "use strict";
 
 (() => {
+  // 金額用新台幣顯示（固定 1 點 = NT$1）；規則和 gifts.js 的 formatTWD 相同。這個檔案是一般 script，不能 import，
+  // tests/test_gifts_client.mjs 會比對兩份的結果。
+  function formatTWD(value) {
+    return Number.isInteger(value) ? `NT$${value.toLocaleString("zh-TW")}` : "—";
+  }
+
   const messageList = document.getElementById("messages");
   // 頁面沒有聊天室區塊時不建立聊天室 Socket，也不影響影音 Socket。
   if (!messageList) return;
@@ -343,7 +349,7 @@
       } else {
         const { gift } = row;
         const item = messageItem(gift.nickname, gift.created_at,
-          `🎁 送了 ${gift.emoji} ${gift.gift_name}（${gift.price} 點）`, gift);
+          `🎁 送了 ${gift.emoji} ${gift.gift_name}（${formatTWD(gift.price)}）`, gift);
         item.className = "chat-message chat-gift";
         item.dataset.giftId = String(gift.id);
         if (gift.message) {

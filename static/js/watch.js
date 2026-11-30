@@ -2,7 +2,7 @@ import {
   loadIce, request, PeerSession, mediaErrorMessage,
   preferLowLatencyPlayback, readPlaybackStats, formatPlaybackStats, ReactionLayer,
 } from "./webrtc-common.js";
-import { GIFT_MESSAGE_MAX_LENGTH, GiftAlerts, Leaderboard, formatPoints, messageLength } from "./gifts.js";
+import { GIFT_MESSAGE_MAX_LENGTH, GiftAlerts, Leaderboard, formatTWD, messageLength } from "./gifts.js";
 import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
 import { GiftSpeaker } from "./speech.js";
 import { TheaterMode } from "./theater.js";
@@ -232,7 +232,7 @@ function giftHintText() {
   if (!roomState.live) return "直播開始後才能送禮。";
   if (giftPending) return "正在送出禮物…";
   if (giftMessageTooLong()) return `斗內留言最多 ${GIFT_MESSAGE_MAX_LENGTH} 字，縮短後才能送禮。`;
-  return "按下禮物即送出並扣點；點數不足的禮物會停用。";
+  return "按下禮物即送出並扣款；餘額不足的禮物會停用。";
 }
 
 function renderGiftMessageCount() {
@@ -246,8 +246,9 @@ function renderDailyClaim() {
   dailyClaim.hidden = !giftReady || balance === null || daily === null;
   const claimed = daily?.claimed === true;
   dailyClaim.disabled = dailyClaim.hidden || !socket.connected || claimPending || claimed;
-  dailyClaim.textContent = claimPending ? "領取中…" : claimed ? "明天再來" : "領取今日點數";
-  if (daily) dailyClaim.title = `每天（台灣時間）可領一次 ${daily.amount} 點`;
+  // 金額以伺服器回覆的 daily.amount 為準（Demo 模擬金額，1 點 = NT$1）。
+  dailyClaim.textContent = claimPending ? "領取中…" : claimed ? "明天再來" : `每日領 ${formatTWD(daily?.amount)}`;
+  if (daily) dailyClaim.title = `每天（台灣時間）可領一次 ${formatTWD(daily.amount)}`;
 }
 
 function updateGiftControls() {
@@ -255,7 +256,7 @@ function updateGiftControls() {
   const canSend = socket.connected && roomState.live && giftReady && balance !== null && !giftPending
     && !giftMessageTooLong();
   for (const item of giftCatalog) item.button.disabled = !canSend || balance < item.price;
-  giftBalance.textContent = balance === null ? "—" : formatPoints(balance);
+  giftBalance.textContent = balance === null ? "—" : formatTWD(balance);
   giftHint.textContent = giftHintText();
   // 訪客不能送禮，留言欄一併停用；送出中鎖住，避免送出後才改到文字。
   giftMessage.disabled = balance === null || giftPending;
@@ -390,9 +391,9 @@ function renderGiftButtons(catalog) {
     emoji.textContent = gift.emoji;
     const label = document.createElement("span");
     label.className = "gift-button-label";
-    label.textContent = `${gift.name}・${formatPoints(gift.price)}`;
+    label.textContent = `${gift.name}・${formatTWD(gift.price)}`;
     button.append(emoji, label);
-    button.setAttribute("aria-label", `送出${gift.name}（${gift.price} 點）`);
+    button.setAttribute("aria-label", `送出${gift.name}（${formatTWD(gift.price)}）`);
     button.addEventListener("click", () => { void sendGift(gift.code); });
     return { ...gift, button };
   });
@@ -439,7 +440,7 @@ async function sendGift(code) {
   } catch (failure) {
     if (socket.id !== sid) return;
     if (failure.code === "ACK_TIMEOUT") {
-      giftError.textContent = "未收到送禮確認，點數可能已扣除；已重新讀取餘額。";
+      giftError.textContent = "未收到送禮確認，款項可能已扣除；已重新讀取餘額。";
       void syncGifts();
       return;
     }
@@ -471,7 +472,7 @@ async function claimDaily() {
   } catch (failure) {
     if (socket.id !== sid) return;
     if (failure.code === "ACK_TIMEOUT") {
-      giftError.textContent = "未收到領取確認，點數可能已入帳；已重新讀取餘額。";
+      giftError.textContent = "未收到領取確認，款項可能已入帳；已重新讀取餘額。";
       void syncGifts();
       return;
     }

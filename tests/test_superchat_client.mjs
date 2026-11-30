@@ -80,12 +80,12 @@ test("禮物越貴顯示越久，分級依價格而非禮物代號", () => {
   assert.deepEqual(durations, [...durations].sort((a, b) => b - a));
 });
 
-test("卡片以 textContent 顯示送禮者、禮物、點數與留言，到時自動移除", () => withFakeDom(({ timers }) => {
+test("卡片以 textContent 顯示送禮者、禮物、金額與留言，到時自動移除", () => withFakeDom(({ timers }) => {
   const { stage, empty, queue } = makeQueue();
   assert.equal(empty.hidden, false);
   const xss = '<img src=x onerror="alert(1)">';
   assert.equal(queue.show(giftEvent(xss, "crown", `${xss} 加油`)), "shown");
-  assert.deepEqual(cardText(stage), ["🎁", xss, "送了 皇冠・500 點", `${xss} 加油`]);
+  assert.deepEqual(cardText(stage), ["🎁", xss, "送了 皇冠・NT$500", `${xss} 加油`]);
   const [card] = stage.children;
   assert.equal(card.className, "superchat superchat-tier-4");
   assert.equal(card.children[2].className, "superchat-progress");
@@ -100,7 +100,7 @@ test("卡片以 textContent 顯示送禮者、禮物、點數與留言，到時�
 test("沒有留言或留言只有空白時不產生留言列；格式錯誤的事件不顯示", () => withFakeDom(({ timers }) => {
   const { stage, queue } = makeQueue();
   assert.equal(queue.show(giftEvent("甲", "rose", "   ")), "shown");
-  assert.deepEqual(cardText(stage), ["🎁", "甲", "送了 玫瑰・10 點"]);
+  assert.deepEqual(cardText(stage), ["🎁", "甲", "送了 玫瑰・NT$10"]);
   queue.clear();
   for (const data of [null, {}, { sender: 1, gift: { name: "火箭", emoji: "🚀", price: 200 } },
     { sender: "甲", gift: { name: "火箭", emoji: "🚀", price: "200" } }, { sender: "甲", gift: { name: "火箭", emoji: "🚀" } }]) {

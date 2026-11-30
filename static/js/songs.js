@@ -5,6 +5,7 @@
  *   以 streamtogether:points 事件通知 watch.js 更新點數。
  * - 主播頁：broadcast.js 經 attachHost 提供 socket 與 live()（自己正在直播的 stream_id），每次更新畫面時呼叫 sync()。
  */
+import { formatTWD } from "./gifts.js";
 import { mediaErrorMessage, request } from "./webrtc-common.js";
 
 export const SONG_PRICE = 100;
@@ -74,8 +75,8 @@ export class SongRequestPanel {
     socket.on("song:refunded", (data) => {
       if (typeof data?.title !== "string") return;
       this.message = data.reason === "skipped"
-        ? `主播跳過了「${data.title}」，已退回 ${data.amount} 點。`
-        : `直播結束，「${data.title}」沒有唱到，已退回 ${data.amount} 點。`;
+        ? `主播跳過了「${data.title}」，已退回 ${formatTWD(data.amount)}。`
+        : `直播結束，「${data.title}」沒有唱到，已退回 ${formatTWD(data.amount)}。`;
       this.onPoints(data.balance);
       this.render();
     });
@@ -118,7 +119,7 @@ export class SongRequestPanel {
     try {
       const result = await request(this.page.socket, "song:request", { stream_id: stream, title });
       if (this.el.input) this.el.input.value = "";
-      this.message = `已點歌「${result.song?.title ?? title}」，扣 ${result.price ?? SONG_PRICE} 點。`;
+      this.message = `已點歌「${result.song?.title ?? title}」，扣款 ${formatTWD(result.price ?? SONG_PRICE)}。`;
       this.onPoints(result.balance);
     } catch (failure) {
       this.errorText = mediaErrorMessage(failure);
@@ -150,10 +151,10 @@ export class SongRequestPanel {
     if (el.input) el.input.disabled = !live || !this.loggedIn || this.pending;
     if (el.submit) {
       el.submit.disabled = !live || !this.loggedIn || this.pending || length === 0 || length > MAX_TITLE_LENGTH;
-      el.submit.textContent = this.pending ? "點歌中…" : `點歌（${view?.price ?? SONG_PRICE} 點）`;
+      el.submit.textContent = this.pending ? "點歌中…" : `點歌（${formatTWD(view?.price ?? SONG_PRICE)}）`;
     }
     let status = this.message;
-    if (!status && live && !this.loggedIn) status = "登入後可以花點數點歌。";
+    if (!status && live && !this.loggedIn) status = "登入後可以用 Demo 金額點歌。";
     if (el.status && el.status.textContent !== status) el.status.textContent = status;
     if (el.error && el.error.textContent !== this.errorText) el.error.textContent = this.errorText;
   }
@@ -216,7 +217,7 @@ export class SongQueuePanel {
     try {
       const result = await request(this.host.socket, event, { stream_id: stream, ...payload });
       if (validView(result) && result.stream_id === this.stream) this.view = result;
-      this.message = event === "song:skip" ? `已跳過，退回 ${result.refunded ?? SONG_PRICE} 點給點歌的觀眾。` : "";
+      this.message = event === "song:skip" ? `已跳過，退回 ${formatTWD(result.refunded ?? SONG_PRICE)} 給點歌的觀眾。` : "";
     } catch (failure) {
       this.message = mediaErrorMessage(failure);
     } finally {
@@ -249,7 +250,7 @@ export class SongQueuePanel {
         actions.className = "song-actions";
         actions.append(
           this.button("開始唱", "song-start", () => { void this.act("song:start", { song_id: entry.id }); }),
-          this.button("跳過（退點）", "secondary-button song-skip", () => { void this.act("song:skip", { song_id: entry.id }); }),
+          this.button("跳過（退款）", "secondary-button song-skip", () => { void this.act("song:skip", { song_id: entry.id }); }),
         );
         node.append(...songLabel(this.doc, entry), actions);
         return node;

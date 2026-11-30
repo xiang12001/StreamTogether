@@ -187,14 +187,14 @@ def register_song_handlers(socketio):
                 broadcast(songs)
         refund(refunds, "stream_ended")
         if isinstance(spent, GiftError):
-            return _failure(spent.code, f"點數不足，點歌需要 {SONG_PRICE} 點。", balance=spent.balance)
+            return _failure(spent.code, f"餘額不足，點歌需要 NT${SONG_PRICE:,}。", balance=spent.balance)
         if spent is None:
-            return _failure("STORAGE_ERROR", "點歌未能完成，請稍後再試；這次沒有扣點。")
+            return _failure("STORAGE_ERROR", "點歌未能完成，請稍後再試；這次沒有扣款。")
         if entry is None:
             # 扣點期間停播或換場：立即退回。
             refund([{"id": 0, "title": title, "user_id": spent["user_id"], "price": SONG_PRICE, "sid": request.sid}],
                    "stream_ended")
-            return _failure("NOT_LIVE", "直播已結束或換場，點數已退回。")
+            return _failure("NOT_LIVE", f"直播已結束或換場，已退回 NT${SONG_PRICE:,}。")
         return {"ok": True, "song": _public(entry), "balance": spent["balance"], "price": SONG_PRICE}
 
     def sync(data=None):

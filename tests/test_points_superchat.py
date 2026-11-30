@@ -524,7 +524,7 @@ class PointsSocketTests(unittest.TestCase):
 
     def test_pages_render_claim_message_voice_and_superchat_controls(self):
         watch = login_user(self.app, username="觀眾甲").get("/watch").get_data(as_text=True)
-        for marker in ('id="daily-claim"', "領取今日點數", 'id="gift-message"', 'id="gift-message-count"',
+        for marker in ('id="daily-claim"', "每日領 NT$500", 'id="gift-message"', 'id="gift-message-count"',
                        'id="tts-toggle"', 'id="tts-unlock"', "點一下啟用語音"):
             self.assertIn(marker, watch)
         studio = login_user(self.app, username="主播甲").get("/broadcast").get_data(as_text=True)
