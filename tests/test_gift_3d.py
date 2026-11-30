@@ -13,16 +13,14 @@ from tests.helpers import login_user
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 VENDOR_DIR = "static/js/vendor/three"
-# npm three@0.185.1（dist.integrity 已在下載時核對）。改版本時要一起更新這裡、GIFT-3D.md 與 PR 說明。
+# npm three@0.185.1（dist.integrity 已在下載時核對），兩個 build 檔都未修改。改版本時要一起更新這裡、GIFT-3D.md 與 PR 說明。
 VENDOR_SHA256 = {
     f"{VENDOR_DIR}/three.module.min.js": "86bcee248b64f44bcfc23c331ae74619061957d59cab040171dcb6fb5900beb6",
     f"{VENDOR_DIR}/three.core.min.js": "05b2609338c76cd65daf74f3ac515bc9a5045e1b3b33edc07d8c9bd55250fa90",
-    # 修改過：加兩行檔頭註解、import 改相對路徑（見下面的測試）。
-    f"{VENDOR_DIR}/RoomEnvironment.js": "44b2ed6f4cb52fe8ceee470d911900643bb61214bebfc1136ba3522bcf69f09d",
     f"{VENDOR_DIR}/LICENSE.txt": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
 }
-# 套件裡原本的 examples/jsm/environments/RoomEnvironment.js。
-UPSTREAM_ROOM_ENVIRONMENT_SHA256 = "55f466192cc84298755a424c5e040345006b2ee1455589b3b54126c2ea4123f4"
+# 第一個 3D 禮物的卡頓主要來自環境圖：RoomEnvironment.js 與 PMREMGenerator 已拿掉，改用程式畫的 matcap。
+REMOVED_VENDOR_FILES = (f"{VENDOR_DIR}/RoomEnvironment.js",)
 LICENSE_HEADER = "/**\n * @license\n * Copyright 2010-2026 Three.js Authors\n * SPDX-License-Identifier: MIT\n */\n"
 
 
@@ -46,21 +44,21 @@ class ThreeVendorTests(unittest.TestCase):
         self.assertTrue(license_text.startswith("The MIT License"))
         self.assertIn("three.js authors", license_text)
 
-    def test_room_environment_only_changes_the_import_path(self):
-        modified = read_bytes(f"{VENDOR_DIR}/RoomEnvironment.js").decode("utf-8")
-        header, _, body = modified.partition("import {")
-        self.assertEqual(header.count("\n"), 2, "只加兩行檔頭註解")
-        self.assertIn("MIT", header)
-        self.assertIn("} from './three.module.min.js';", body)
-        self.assertNotIn("from 'three'", body, "瀏覽器沒有 importmap 時認不得 'three'")
-        restored = ("import {" + body).replace("} from './three.module.min.js';", "} from 'three';")
-        self.assertEqual(hashlib.sha256(restored.encode("utf-8")).hexdigest(), UPSTREAM_ROOM_ENVIRONMENT_SHA256,
-                         "去掉檔頭、改回 'three' 之後要和原檔完全相同")
+    def test_room_environment_and_pmrem_are_gone(self):
+        for name in REMOVED_VENDOR_FILES:
+            with self.subTest(file=name):
+                self.assertFalse((BASE_DIR / name).exists())
+                self.assertNotIn(name, package_release.PRODUCTION_ASSET_FILES)
+        for name in GIFT_FX_ASSETS[:2]:
+            source = (BASE_DIR / name).read_text(encoding="utf-8")
+            with self.subTest(file=name):
+                self.assertNotRegex(source, r"RoomEnvironment|PMREMGenerator|MeshStandardMaterial|MeshPhysicalMaterial",
+                                    "金屬感改用 matcap，不需要環境圖與 PBR 材質")
 
     def test_documentation_records_version_and_hashes(self):
         guide = (BASE_DIR / "GIFT-3D.md").read_text(encoding="utf-8")
         self.assertIn("0.185.1", guide)
-        for digest in [*VENDOR_SHA256.values(), UPSTREAM_ROOM_ENVIRONMENT_SHA256]:
+        for digest in VENDOR_SHA256.values():
             with self.subTest(digest=digest[:12]):
                 self.assertIn(digest, guide)
 
@@ -86,7 +84,7 @@ class TemplateHookTests(unittest.TestCase):
                 self.assertLess(head.index("js/gift-fx.js"), head.index(page_script),
                                 "gift-fx.js 要先建立 globalThis.StreamTogetherGiftFx")
                 self.assertLess(head.index("css/gift-fx.css"), head.index("css/polish.css"))
-                self.assertNotIn("vendor/three", head, "Three.js 第一次需要 3D 時才 dynamic import")
+                self.assertNotIn("vendor/three", head, "Three.js 由 gift-fx.js 在頁面載入後閒置時 dynamic import")
 
     def test_rendered_pages_carry_the_hooks_and_the_studio_preview_menu(self):
         directory = tempfile.TemporaryDirectory()
@@ -103,6 +101,8 @@ class TemplateHookTests(unittest.TestCase):
         self.assertEqual(studio.count('id="gift-preview"'), 1)
         menu = studio.split('id="gift-preview"', 1)[1].split("</select>", 1)[0]
         self.assertEqual(re.findall(r'<option value="(\w*)"', menu), ["", "crown", "rocket", "cake", "rose"])
+        labels = re.findall(r'<option value="\w+">([^<]*)</option>', menu)
+        self.assertEqual(labels, ["皇冠級", "火箭級", "蛋糕級", "玫瑰級"], "選項只寫等級，不寫點數")
         self.assertNotIn('id="gift-preview"', watch, "預覽特效只在主播後台")
 
     def test_page_scripts_only_use_the_global_hook(self):

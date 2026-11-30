@@ -1,18 +1,20 @@
 /**
  * 3D 禮物特效的演出（GIFT-3D.md，#94）：皇冠、火箭、蛋糕、玫瑰四級。模型全部用 Three.js 幾何體在程式裡組出來，
- * 不下載模型或貼圖檔（光暈貼圖是程式畫的漸層）。由 gift-fx.js 在第一次需要 3D 時 dynamic import，
- * 並傳入 THREE 與 RoomEnvironment；這個檔案自己不 import Three.js，測試可以換成假的 renderer。
+ * 不下載模型或貼圖檔（光暈與 matcap 貼圖都是程式畫的）。由 gift-fx.js 在頁面載入後閒置時 dynamic import 並暖機，
+ * 傳入 THREE；這個檔案自己不 import Three.js，測試可以換成假的 renderer。
  *
  * 效能：
  * - 整頁只用一個 WebGLRenderer、重複使用；只在演出時跑 requestAnimationFrame，暫停或結束就停。
+ * - 材質只用 MeshMatcapMaterial（金屬感來自 matcap 貼圖，不需要燈光與環境圖），同色共用一個 material；
+ *   需要編譯的著色器只有幾種，暖機時一次編譯好。
  * - 粒子（含金幣、彩帶、花瓣）同時最多 MAX_PARTICLES 個；連送加的粒子也受這個上限約束。
- * - 每段演出結束釋放這一段的 geometry／material，並把畫布清成透明。
+ * - 每段演出結束釋放這一段的 geometry 與自己的 material，並把畫布清成透明。
  * - 光暈用加法混合的 sprite／points，不用 EffectComposer／bloom 後製。
  * 畫布只疊在頁面上，不畫進主播送出的影像。動畫都以 0～1 的進度撰寫：排隊時縮短成 1.5 秒也會完整播完。
  */
 
 export const MAX_PARTICLES = 600;
-// 預先編譯著色器最多等這麼久；超過就照舊在第一次使用時編譯，第一個禮物不會一直等。
+// 暖機編譯著色器最多等這麼久；超過就不等（之後第一次用到時才編譯），暖機不會一直卡著。
 export const PREPARE_TIMEOUT_MS = 4000;
 // 每幀最多前進 50 ms：卡頓後不會一次跳太多，物理也比較穩。
 const MAX_STEP_SECONDS = 0.05;
@@ -28,6 +30,7 @@ const COLORS = {
 };
 
 const clamp01 = (value) => Math.min(1, Math.max(0, value));
+const roundMs = (value) => Math.round(value * 10) / 10;
 // t 在 [start, end] 之間的進度（0～1）。
 const range = (t, start, end) => clamp01((t - start) / (end - start));
 const easeOutCubic = (x) => 1 - (1 - x) ** 3;
@@ -265,7 +268,8 @@ class Show {
     return 0;
   }
 
-  // keep：預熱用的那一組把 material 收進 keep（不釋放），讓編譯好的著色器程式留著；一般演出全部釋放。
+  // keep：暖機用的那一組把自己的 material 收進 keep（不釋放），讓編譯好的著色器程式留著；一般演出全部釋放。
+  // 共用的 matcap material（engine.material）整頁共用，演出結束不釋放。
   dispose(keep = null) {
     for (const pieces of this.pieces) pieces.release();
     this.group.traverse((object) => {
@@ -273,7 +277,7 @@ class Show {
       if (!object.isSprite) object.geometry?.dispose?.();
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       for (const material of materials) {
-        if (!material) continue;
+        if (!material || material.userData?.shared) continue;
         if (keep) keep.add(material);
         else material.dispose?.();
       }
@@ -289,12 +293,10 @@ class CrownShow extends Show {
   constructor(engine) {
     super(engine);
     const THREE = this.THREE;
-    // 金屬感來自 RoomEnvironment 的環境圖（scene.environment）。
-    const gold = new THREE.MeshStandardMaterial({ color: COLORS.gold, metalness: 1, roughness: 0.22, envMapIntensity: 1.3,
-      side: THREE.DoubleSide });
-    const gem = new THREE.MeshStandardMaterial({ color: COLORS.violet, emissive: COLORS.purple, emissiveIntensity: 0.7,
-      metalness: 0.15, roughness: 0.08 });
-    const pearl = new THREE.MeshStandardMaterial({ color: COLORS.white, metalness: 0.4, roughness: 0.15 });
+    // 金屬亮面與寶石的光澤來自 matcap 貼圖（金、寶石紫），珍珠用柔和的白。
+    const gold = engine.material("gold");
+    const gem = engine.material("gem");
+    const pearl = engine.material("satin", COLORS.white);
     // 光束：從上方打下的半透明圓錐，加法混合，在皇冠後面慢慢擺動。
     this.beams = new THREE.Group();
     [COLORS.goldLight, COLORS.lavender, COLORS.goldLight, COLORS.lilac, COLORS.goldLight].forEach((color, index) => {
@@ -339,10 +341,10 @@ class CrownShow extends Show {
     this.halo = this.glowSprite(this.color(COLORS.goldDeep), 5, 0);
     this.halo.position.z = -1;
     this.group.add(this.halo);
-    // 金幣雨：薄圓柱，落地後從上方分批落下並翻轉。
+    // 金幣雨：薄圓柱，落地後從上方分批落下並翻轉。和其他小物件一樣用每個的顏色（同一種著色器）。
     this.coins = this.instanced({
-      geometry: new THREE.CylinderGeometry(0.17, 0.17, 0.05, 20),
-      material: new THREE.MeshStandardMaterial({ color: COLORS.goldDeep, metalness: 1, roughness: 0.3 }), count: 40,
+      geometry: new THREE.CylinderGeometry(0.17, 0.17, 0.05, 20), material: gold, count: 40,
+      colors: [COLORS.white, COLORS.goldLight],
     });
     this.sparkles = this.particles({ capacity: 360, size: 0.28, texture: engine.glowTexture, blending: THREE.AdditiveBlending });
     this.comboColors = [this.color(COLORS.gold), this.color(COLORS.goldLight), this.color(COLORS.lilac)];
@@ -421,17 +423,16 @@ class RocketShow extends Show {
     this.rocket = new THREE.Group();
     // 先繞機身自轉（本地 Y）再轉向飛行方向（Z）。
     this.rocket.rotation.order = "ZYX";
-    const hull = new THREE.MeshStandardMaterial({ color: 0xf3f0ff, metalness: 0.35, roughness: 0.35 });
-    const accent = new THREE.MeshStandardMaterial({ color: COLORS.purple, metalness: 0.4, roughness: 0.3 });
-    const glass = new THREE.MeshStandardMaterial({ color: COLORS.goldLight, emissive: COLORS.goldDeep, emissiveIntensity: 0.5,
-      metalness: 0.2, roughness: 0.1 });
+    // 銀色機身、紫色機頭與尾翼、金色舷窗；噴嘴是暗一點的銀。
+    const hull = engine.material("silver");
+    const accent = engine.material("purple");
+    const glass = engine.material("gold");
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.34, 1.5, 28), hull);
     const nose = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 28), accent);
     nose.position.y = 1.1;
     const porthole = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), glass);
     porthole.position.set(0, 0.25, 0.29);
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.2, 18),
-      new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.8, roughness: 0.4 }));
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.2, 18), engine.material("silver", 0x6b7280));
     nozzle.position.y = -0.85;
     this.rocket.add(body, nose, porthole, nozzle);
     for (let index = 0; index < 3; index += 1) {
@@ -527,10 +528,10 @@ class CakeShow extends Show {
   constructor(engine) {
     super(engine);
     const THREE = this.THREE;
-    const standard = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0, ...extra });
+    // 奶油、蛋糕體用柔和的 satin 上色；盤子是金屬金。
+    const standard = (color) => engine.material("satin", color);
     this.cake = new THREE.Group();
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.3, 0.08, 48), standard(COLORS.gold, { metalness: 0.9,
-      roughness: 0.25 }));
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.3, 0.08, 48), engine.material("gold"));
     plate.position.y = -0.32;
     const bottom = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.55, 48), standard(COLORS.pink));
     const bottomIcing = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.08, 10, 48), standard(COLORS.cream));
@@ -542,7 +543,7 @@ class CakeShow extends Show {
     topIcing.position.y = 0.72;
     topIcing.rotation.x = Math.PI / 2;
     this.cake.add(plate, bottom, bottomIcing, top, topIcing);
-    const berry = standard(COLORS.rose, { roughness: 0.3 });
+    const berry = standard(COLORS.rose);
     for (let index = 0; index < 8; index += 1) {
       const angle = (index / 8) * Math.PI * 2;
       const dot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), berry);
@@ -566,7 +567,7 @@ class CakeShow extends Show {
     this.group.add(this.cake);
     // 兩側噴出的彩帶：細長的雙面平面，紫、金、粉、白。落地時才噴。
     this.confetti = this.instanced({
-      geometry: new THREE.PlaneGeometry(0.1, 0.28), material: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+      geometry: new THREE.PlaneGeometry(0.1, 0.28), material: engine.material("satin"),
       count: 90, colors: [COLORS.purple, COLORS.gold, COLORS.pink, COLORS.white, COLORS.lavender, COLORS.goldLight],
     });
     this.sparkles = this.particles({ capacity: 160, size: 0.26, texture: engine.glowTexture, blending: THREE.AdditiveBlending });
@@ -624,9 +625,8 @@ class RoseShow extends Show {
     super(engine);
     const THREE = this.THREE;
     this.rose = new THREE.Group();
-    const petal = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0, side: THREE.DoubleSide });
-    const red = petal(COLORS.rose);
-    const light = petal(COLORS.roseLight);
+    const red = engine.material("satin", COLORS.rose);
+    const light = engine.material("satin", COLORS.roseLight);
     this.bloom = new THREE.Group();
     // 花苞：一顆小球，外面兩圈球面片當花瓣，一層比一層大、往外翻。
     this.bloom.add(new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), red));
@@ -641,11 +641,9 @@ class RoseShow extends Show {
         this.bloom.add(mesh);
       }
     }
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 8),
-      new THREE.MeshStandardMaterial({ color: COLORS.green, roughness: 0.6 }));
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 8), engine.material("satin", COLORS.green));
     stem.position.y = -0.85;
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), new THREE.MeshStandardMaterial({ color: COLORS.leaf,
-      roughness: 0.5 }));
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), engine.material("satin", COLORS.leaf));
     leaf.scale.set(1.4, 0.35, 0.6);
     leaf.position.set(0.18, -0.8, 0);
     leaf.rotation.z = 0.5;
@@ -654,7 +652,7 @@ class RoseShow extends Show {
     // 炸開後飄落的花瓣：彎曲的小球面片。
     this.petals = this.instanced({
       geometry: new THREE.SphereGeometry(0.16, 8, 6, 0, Math.PI * 0.7, 0, Math.PI * 0.5),
-      material: new THREE.MeshStandardMaterial({ roughness: 0.5, side: THREE.DoubleSide }), count: 48,
+      material: engine.material("satin"), count: 48,
       colors: [COLORS.rose, COLORS.roseLight, COLORS.pink, COLORS.lilac],
     });
     this.sparkles = this.particles({ capacity: 140, size: 0.24, texture: engine.glowTexture, blending: THREE.AdditiveBlending });
@@ -720,26 +718,98 @@ function defaultGlowTexture(THREE, doc = globalThis.document) {
   return texture;
 }
 
-// RoomEnvironment 產生反光用的環境圖（皇冠的金屬感）；整頁只做一次。失敗時沒有反光，其他照常。
-function defaultEnvironment(THREE, RoomEnvironment, renderer) {
-  if (!RoomEnvironment) return null;
-  try {
-    const generator = new THREE.PMREMGenerator(renderer);
-    const room = new RoomEnvironment();
-    const target = generator.fromScene(room, 0.04);
-    room.dispose?.();
-    generator.dispose();
-    return target;
-  } catch {
-    return null;
+// matcap：程式畫的「打好光的小球」，顏色只由畫面上的法線方向決定，所以不需要燈光、環境圖或下載貼圖。
+// 金屬（金、銀、紫）：反射到上方是亮的天空、下方是暗的地面，中間一道亮帶（像攝影棚的柔光箱），加主高光與邊緣光。
+// 寶石：整體偏亮、中心更亮，看起來像在發光。satin：柔和的白，靠 material 的顏色上色（蛋糕、花瓣、彩帶）。
+export const MATCAP_SIZE = 128;
+// 暗部刻意不壓到很黑：皇冠微微前傾，正面的法線朝下，太暗會變成咖啡色。
+export const MATCAP_STYLES = Object.freeze({
+  gold: Object.freeze({ kind: "metal", dark: [150, 98, 24], base: [232, 178, 60], light: [255, 232, 150], highlight: [255, 251, 230] }),
+  silver: Object.freeze({ kind: "metal", dark: [96, 102, 116], base: [184, 190, 204], light: [238, 242, 250], highlight: [255, 255, 255] }),
+  purple: Object.freeze({ kind: "metal", dark: [60, 24, 120], base: [136, 76, 240], light: [200, 176, 255], highlight: [248, 242, 255] }),
+  gem: Object.freeze({ kind: "gem", dark: [100, 50, 200], base: [160, 100, 255], light: [214, 186, 255], highlight: [255, 255, 255] }),
+  satin: Object.freeze({ kind: "satin", dark: [170, 170, 178], base: [222, 222, 228], light: [255, 255, 255], highlight: [255, 255, 255] }),
+});
+const normalize3 = (x, y, z) => { const length = Math.hypot(x, y, z); return [x / length, y / length, z / length]; };
+// 主光在左上前方，補光在右側。
+const KEY_LIGHT = normalize3(-0.45, 0.65, 0.62);
+const FILL_LIGHT = normalize3(0.75, 0.15, 0.64);
+const mixColor = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const smoothstep = (edge0, edge1, x) => { const t = clamp01((x - edge0) / (edge1 - edge0)); return t * t * (3 - 2 * t); };
+const dot3 = (v, x, y, z) => v[0] * x + v[1] * y + v[2] * z;
+
+// 法線 (nx, ny)（畫面右、上為正，在單位圓內）在這張 matcap 上的顏色，回傳 0～255 的 [r, g, b]。
+export function matcapColor(style, nx, ny) {
+  const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+  // 視線（-z 方向）在表面反射後的方向。
+  const rx = 2 * nz * nx;
+  const ry = 2 * nz * ny;
+  const rz = 2 * nz * nz - 1;
+  const rim = (1 - nz) ** 3;
+  let color;
+  if (style.kind === "satin") {
+    const diffuse = 0.5 + 0.5 * Math.max(0, dot3(KEY_LIGHT, nx, ny, nz));
+    color = mixColor(style.dark, style.light, diffuse);
+    const spec = Math.max(0, dot3(KEY_LIGHT, rx, ry, rz)) ** 24 * 0.35;
+    color = mixColor(color, style.highlight, Math.min(1, spec + rim * 0.12));
+  } else {
+    color = ry >= 0 ? mixColor(style.base, style.light, smoothstep(-0.05, 0.55, ry))
+      : mixColor(style.base, style.dark, 0.75 * smoothstep(0, 0.8, -ry));
+    // 柔光箱的亮帶，以及下方地板反上來的一點光。
+    color = mixColor(color, style.light, Math.exp(-(((ry - 0.12) / 0.08) ** 2)) * 0.6);
+    color = mixColor(color, style.light, Math.exp(-(((ry + 0.55) / 0.18) ** 2)) * 0.25);
+    if (style.kind === "gem") color = mixColor(color, style.light, 0.25 + 0.35 * nz);
+    const key = Math.max(0, dot3(KEY_LIGHT, rx, ry, rz)) ** 48;
+    const fill = Math.max(0, dot3(FILL_LIGHT, rx, ry, rz)) ** 10 * 0.35;
+    color = mixColor(color, style.highlight, Math.min(1, key + fill + rim * 0.35));
   }
+  return color.map((value) => Math.round(Math.min(255, Math.max(0, value))));
+}
+
+// 一張 matcap 的畫布：有 OffscreenCanvas 就用（不碰 DOM），沒有就用 document 的 canvas。圓外延用邊緣的顏色。
+function paintMatcap(style, doc = globalThis.document) {
+  const size = MATCAP_SIZE;
+  const canvas = typeof globalThis.OffscreenCanvas === "function" ? new globalThis.OffscreenCanvas(size, size)
+    : Object.assign(doc.createElement("canvas"), { width: size, height: size });
+  const context = canvas.getContext("2d");
+  const image = context.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let nx = ((x + 0.5) / size) * 2 - 1;
+      let ny = 1 - ((y + 0.5) / size) * 2;
+      const length = Math.hypot(nx, ny);
+      if (length > 1) {
+        nx /= length;
+        ny /= length;
+      }
+      const [r, g, b] = matcapColor(style, nx, ny);
+      const index = (y * size + x) * 4;
+      image.data[index] = r;
+      image.data[index + 1] = g;
+      image.data[index + 2] = b;
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return canvas;
+}
+
+function defaultMatcaps(THREE) {
+  const textures = {};
+  for (const [name, style] of Object.entries(MATCAP_STYLES)) {
+    const texture = new THREE.CanvasTexture(paintMatcap(style));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    textures[name] = texture;
+  }
+  return textures;
 }
 
 export class Gift3DEngine {
   constructor({
-    THREE, RoomEnvironment = null, canvas, pixelRatio = 1,
+    THREE, canvas, pixelRatio = 1,
     onFrame = () => {}, onContextLost = () => {}, onError = () => {},
-    renderer = null, environment = null, glowTexture = null, random = Math.random,
+    renderer = null, glowTexture = null, matcaps = null, random = Math.random,
+    now = () => globalThis.performance?.now?.() ?? Date.now(),
     requestAnimationFrame = (callback) => globalThis.requestAnimationFrame(callback),
     cancelAnimationFrame = (id) => globalThis.cancelAnimationFrame(id),
   }) {
@@ -749,25 +819,26 @@ export class Gift3DEngine {
     this.onContextLost = onContextLost;
     this.onError = onError;
     this.random = random;
+    this.now = now;
     this.requestFrame = requestAnimationFrame;
     this.cancelFrame = cancelAnimationFrame;
+    const started = now();
     this.renderer = renderer || new THREE.WebGLRenderer({
       canvas, alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: "low-power",
     });
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setClearColor(0x000000, 0);
+    const created = now();
+    // 材質都是 matcap／basic／sprite／points，不受光照影響：場景不放燈光，也沒有環境圖。
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 16 / 9, 0.1, 100);
     this.camera.position.set(0, 0, CAMERA_Z);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.7);
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
-    key.position.set(3, 5, 6);
-    const rim = new THREE.DirectionalLight(COLORS.lavender, 1.2);
-    rim.position.set(-4, 2, -3);
-    this.scene.add(ambient, key, rim);
     this.glowTexture = glowTexture ? glowTexture() : defaultGlowTexture(THREE);
-    this.environmentTarget = environment ? environment() : defaultEnvironment(THREE, RoomEnvironment, this.renderer);
-    this.scene.environment = this.environmentTarget?.texture ?? null;
+    this.matcaps = matcaps ? matcaps() : defaultMatcaps(THREE);
+    // 同色共用的 matcap material（key 是「貼圖:顏色」），整頁共用到 dispose()。
+    this.materials = new Map();
+    // 暖機各段的時間（ms，量測用）：建立 WebGLRenderer、畫 matcap 貼圖、編譯著色器、預先畫一次。
+    this.timings = { rendererMs: roundMs(created - started), texturesMs: roundMs(now() - created), compileMs: null, warmRenderMs: null };
     const halfHeight = CAMERA_Z * Math.tan((CAMERA_FOV * Math.PI) / 360);
     this.view = { halfWidth: (halfHeight * 16) / 9, halfHeight, width: 0, height: 0 };
     this.show = null;
@@ -776,8 +847,9 @@ export class Gift3DEngine {
     this.lastTime = null;
     this.elapsed = 0;
     this.duration = 1;
-    // 預熱留下的 material：只用來留住已編譯的著色器程式，dispose() 時才釋放。
+    // 暖機留下的演出自己的 material：只用來留住已編譯的著色器程式，dispose() 時才釋放。
     this.keepAlive = new Set();
+    this.disposed = false;
     this.preparing = null;
     // 畫布大小改變（劇場模式、視窗縮放）時由瀏覽器通知；動畫每一幀都不讀版面，避免在 rAF 裡強迫重新排版。
     this.pendingSize = null;
@@ -809,12 +881,26 @@ export class Gift3DEngine {
     this.view = { halfWidth: halfHeight * this.camera.aspect, halfHeight, width, height };
   }
 
+  // 同色共用的 MeshMatcapMaterial：同一張 matcap＋同一個顏色只建一個。全部雙面，著色器只有一種（加上小物件的 instanced 版）。
+  material(kind, color = COLORS.white) {
+    const key = `${kind}:${color}`;
+    let material = this.materials.get(key);
+    if (!material) {
+      material = new this.THREE.MeshMatcapMaterial({
+        matcap: this.matcaps[kind] ?? this.matcaps.satin, color, side: this.THREE.DoubleSide,
+      });
+      material.userData.shared = true;
+      this.materials.set(key, material);
+    }
+    return material;
+  }
+
   /**
-   * 預熱：第一個 3D 禮物前把四種演出用到的著色器編譯好，並留住一組 material。
-   * 有 compileAsync（KHR_parallel_shader_compile）就用它，但實測 Chrome＋ANGLE（D3D11）編譯時仍會卡住
-   * 主執行緒與 GPU 程序，整頁（含直播影像）停頓約 0.8 秒，所以整頁只做一次。量測見 GIFT-3D.md。
-   * Three.js 在最後一個使用者釋放時會刪掉著色器程式；沒有這一步，每段演出結束釋放 material 後，
-   * 下一段開場都要重新編譯（實測約 90～240 ms 的卡頓）。每段演出自己的 geometry／material 照樣在結束時釋放。
+   * 暖機：把四種演出各建一次，編譯它們用到的著色器，再在隱藏的畫布上實際畫一次後清掉，並留住一組 material。
+   * - 有 compileAsync（KHR_parallel_shader_compile）就用它。實際畫一次，是因為瀏覽器有些著色器版本要到真正繪製時才準備。
+   * - Three.js 在最後一個使用者釋放時會刪掉著色器程式：共用的 matcap material 本來就留著；
+   *   演出自己的 material（光暈、光束、粒子）留一組在 keepAlive，dispose() 時才釋放。
+   * gift-fx.js 在頁面載入後閒置時呼叫（量測見 GIFT-3D.md）；超過 PREPARE_TIMEOUT_MS 就不等，之後照常播放。
    */
   prepare() {
     if (!this.preparing) {
@@ -828,14 +914,32 @@ export class Gift3DEngine {
 
   async warmUp() {
     const THREE = this.THREE;
+    const started = this.now();
     this.resize();
     const group = new THREE.Group();
     const shows = Object.values(SHOWS).map((Show) => new Show(this));
     for (const show of shows) group.add(show.group);
-    // 以實際場景（燈光、環境圖）為準編譯，程式快取的鍵才會和真正演出時相同。
-    if (typeof this.renderer.compileAsync === "function") await this.renderer.compileAsync(group, this.camera, this.scene);
-    else this.renderer.compile?.(group, this.camera, this.scene);
-    for (const show of shows) show.dispose(this.keepAlive);
+    // 粒子平常只畫已發出的部分；暖機時各畫一粒，Points 也一起準備好。
+    group.traverse((object) => { if (object.isPoints) object.geometry.setDrawRange(0, 1); });
+    try {
+      // 以實際場景為準編譯，程式快取的鍵才會和真正演出時相同。
+      if (typeof this.renderer.compileAsync === "function") await this.renderer.compileAsync(group, this.camera, this.scene);
+      else this.renderer.compile?.(group, this.camera, this.scene);
+      const compiled = this.now();
+      // 畫布這時沒有演出、是隱藏的：畫一次再清成透明。逾時後才編譯完、已經在演出時就不畫。
+      if (!this.show && !this.disposed) {
+        this.scene.add(group);
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.render(this.scene, this.camera);
+        this.scene.remove(group);
+        this.renderer.clear();
+      }
+      this.timings.compileMs = roundMs(compiled - started);
+      this.timings.warmRenderMs = roundMs(this.now() - compiled);
+    } finally {
+      group.removeFromParent();
+      for (const show of shows) show.dispose(this.disposed ? null : this.keepAlive);
+    }
   }
 
   play({ tier, duration, count = 1 }) {
@@ -937,13 +1041,15 @@ export class Gift3DEngine {
   // 整個 3D 元件不用了（關閉頁面、context lost 或降級）：釋放 renderer 與共用資源。
   dispose() {
     this.stop();
+    this.disposed = true;
     this.canvas.removeEventListener?.("webglcontextlost", this.contextLost);
     this.resizeObserver?.disconnect();
     for (const material of this.keepAlive) material.dispose?.();
     this.keepAlive.clear();
+    for (const material of this.materials.values()) material.dispose?.();
+    this.materials.clear();
+    for (const texture of Object.values(this.matcaps ?? {})) texture?.dispose?.();
     this.glowTexture?.dispose?.();
-    this.environmentTarget?.dispose?.();
-    this.scene.environment = null;
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
   }

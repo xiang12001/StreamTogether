@@ -6,11 +6,12 @@ import test from "node:test";
 import { GIFT_ALERT_RUSH_MS, MAX_GIFT_COMBO, MAX_QUEUED_GIFT_ALERTS } from "../static/js/gifts.js";
 import {
   DEFAULT_GIFT_FX_MODE, ENGINE_LOAD_TIMEOUT_MS, FRAME_BUDGET_MS, FrameMonitor, GIFT_3D_TIERS, GIFT_FX_DEGRADED_KEY,
-  GIFT_FX_MODE_KEYS, GIFT_QUEUE_TTL_MS, GiftFx, LEGACY_GIFT_FX_KEYS, PIXEL_RATIO_CAP, attachGiftFx, giftFxDuration,
-  giftTier, loadGiftFxMode, nextGiftFxMode, storeGiftFxMode,
+  GIFT_FX_MODE_KEYS, GIFT_QUEUE_TTL_MS, GiftFx, LEGACY_GIFT_FX_KEYS, PIXEL_RATIO_CAP, WARMUP_FALLBACK_DELAY_MS,
+  WARMUP_IDLE_TIMEOUT_MS, attachGiftFx, giftFxDuration, giftTier, loadGiftFxMode, nextGiftFxMode, storeGiftFxMode,
 } from "../static/js/gift-fx.js";
 
-const settle = async () => { for (let index = 0; index < 10; index += 1) await Promise.resolve(); };
+// 等目前排定的 Promise 都跑完（macrotask 之前會先清空 microtask）；不會推進假時鐘。
+const settle = () => new Promise((resolve) => { setImmediate(resolve); });
 
 // 可手動前進的時鐘與計時器。
 function makeClock(start = 1_000) {
@@ -48,6 +49,7 @@ function makeElement(tag = "div") {
     },
     setAttribute(name, value) { this.attributes.set(name, String(value)); },
     getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; },
+    removeAttribute(name) { this.attributes.delete(name); },
     append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } },
     replaceChildren(...children) { this.children = []; this.append(...children); },
     after(sibling) {
@@ -80,13 +82,18 @@ function makeDocument() {
   return doc;
 }
 
-function makeWindow(devicePixelRatio = 2) {
+// idle：給陣列時提供 requestIdleCallback（只記錄，由測試決定何時執行）；沒給時和沒有 requestIdleCallback 的瀏覽器一樣。
+// frames：給陣列時提供 requestAnimationFrame（同樣只記錄）。
+function makeWindow(devicePixelRatio = 2, { idle = null, frames = null } = {}) {
   const listeners = new Map();
-  return {
+  const win = {
     devicePixelRatio,
     addEventListener(name, listener) { listeners.set(name, [...(listeners.get(name) || []), listener]); },
-    dispatch(name) { for (const listener of listeners.get(name) || []) listener({ type: name }); },
+    dispatch(name, extra = {}) { for (const listener of listeners.get(name) || []) listener({ type: name, ...extra }); },
   };
+  if (idle) win.requestIdleCallback = (callback, options) => { idle.push({ callback, options }); return idle.length; };
+  if (frames) win.requestAnimationFrame = (callback) => { frames.push(callback); return frames.length; };
+  return win;
 }
 
 function makeStorage(initial = {}, { broken = false } = {}) {
@@ -139,7 +146,8 @@ function makeEngineLoader({ fail = false, throwOnCreate = false, pending = false
   return loader;
 }
 
-function makeFx(options = {}) {
+// warm（預設 true）：建立後先暖機完成，測試從「3D 已就緒」開始；false 時由測試自己控制暖機。
+async function makeFx(options = {}) {
   const doc = options.doc || makeDocument();
   const win = options.win || makeWindow(options.devicePixelRatio ?? 2);
   const clock = options.clock || makeClock();
@@ -153,6 +161,7 @@ function makeFx(options = {}) {
     loadEngine: loader, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     webgl: () => options.webgl ?? true, reducedMotion: () => options.reducedMotion?.() ?? false,
   });
+  if (options.warm !== false) await fx.warmUp();
   return { fx, doc, win, clock, alerts, storage, session, loader, toggle, engine: () => loader.engines.at(-1) };
 }
 
@@ -170,9 +179,8 @@ test("等級依價格選擇：500 皇冠、200 火箭、50 蛋糕、其他玫瑰
 
 test("未知價格：缺少、非數字或負數用最低一級；不認識的禮物代號照價格分級", async () => {
   for (const price of [undefined, null, Number.NaN, "500", -1, 0]) assert.equal(giftTier(price).name, "rose", String(price));
-  const { fx, engine } = makeFx();
+  const { fx, engine } = await makeFx();
   assert.equal(fx.show(gift("甲", "unicorn", 300)), "shown");
-  await settle();
   assert.equal(engine().plays[0].tier, "rocket", "沒寫死代號：300 點落在火箭級");
 });
 
@@ -184,28 +192,24 @@ test("排隊時縮短：開始播放時後面還有人排隊，就用 GiftAlerts
 });
 
 test("一次播一則，其餘排隊；排隊中的下一則用縮短時間", async () => {
-  const { fx, clock, engine } = makeFx();
+  const { fx, clock, engine } = await makeFx();
   assert.equal(fx.show(gift("甲", "crown", 500)), "shown");
   assert.equal(fx.show(gift("乙", "rose", 10)), "queued");
   assert.equal(fx.show(gift("丙", "cake", 50)), "queued");
-  await settle();
-  assert.equal(engine().plays.length, 1);
+  assert.equal(engine().plays.length, 1, "暖機後開演不用等");
   assert.equal(engine().plays[0].duration, 5000);
   clock.advance(5000);
-  await settle();
   assert.equal(engine().plays.length, 2);
   assert.equal(engine().plays[1].tier, "rose");
   assert.equal(engine().plays[1].duration, GIFT_ALERT_RUSH_MS, "後面還有丙在排隊");
   clock.advance(GIFT_ALERT_RUSH_MS);
-  await settle();
   assert.equal(engine().plays[2].duration, 3500, "最後一則沒人排隊，用原本長度");
   assert.ok(engine().stopped >= 2, "每段結束都會 stop（釋放這一段的資源）");
 });
 
 test("連送不重播：同一人同一種禮物只加次數、加粒子並讓 ×N 跳動", async () => {
-  const { fx, engine } = makeFx();
+  const { fx, engine } = await makeFx();
   fx.show(gift("甲", "rocket", 200));
-  await settle();
   assert.equal(fx.show(gift("甲", "rocket", 200)), "combo");
   assert.equal(fx.show(gift("甲", "rocket", 200)), "combo");
   assert.equal(engine().plays.length, 1, "不重播");
@@ -220,16 +224,15 @@ test("連送不重播：同一人同一種禮物只加次數、加粒子並讓 �
 });
 
 test("連送上限 99：超過後另起一則", async () => {
-  const { fx } = makeFx();
+  const { fx } = await makeFx();
   fx.show(gift("甲", "rose", 10));
-  await settle();
   for (let index = 1; index < MAX_GIFT_COMBO; index += 1) assert.equal(fx.show(gift("甲", "rose", 10)), "combo");
   assert.equal(fx.current.event.count, MAX_GIFT_COMBO);
   assert.equal(fx.show(gift("甲", "rose", 10)), "queued");
 });
 
-test("佇列上限與 GiftAlerts 相同：播放 1 則＋排隊 10 則，第 12 則丟掉", () => {
-  const { fx } = makeFx();
+test("佇列上限與 GiftAlerts 相同：播放 1 則＋排隊 10 則，第 12 則丟掉", async () => {
+  const { fx } = await makeFx();
   assert.equal(MAX_QUEUED_GIFT_ALERTS, 10);
   fx.show(gift("觀眾0", "rose", 10));
   for (let index = 1; index <= MAX_QUEUED_GIFT_ALERTS; index += 1) {
@@ -240,19 +243,161 @@ test("佇列上限與 GiftAlerts 相同：播放 1 則＋排隊 10 則，第 12 
 });
 
 test("格式不對的事件不播；名稱與 ×N 只用 textContent", async () => {
-  const { fx } = makeFx();
+  const { fx } = await makeFx();
   assert.equal(fx.show({ gift: { name: "玫瑰", emoji: "🌹" } }), "dropped");
   assert.equal(fx.show(null), "dropped");
   fx.show(gift("<img src=x onerror=alert(1)>", "cake", 50, { color: "red; background:url(x)" }));
-  await settle();
   assert.equal(fx.stage.sender.textContent, "<img src=x onerror=alert(1)>");
   assert.equal(fx.stage.sender.style.color, "", "顏色格式不符時不套用");
   assert.equal(fx.stage.action.textContent, "送了 cake");
 });
 
+// ===== 暖機 =====
+test("頁面 load 之後閒置時才暖機（requestIdleCallback，最多等 5 秒）；沒有 requestIdleCallback 就等 1.5 秒", async () => {
+  const idle = [];
+  const win = makeWindow(2, { idle });
+  const { fx, loader } = await makeFx({ win, warm: false });
+  assert.equal(loader.calls, 0, "頁面載入時不下載 Three.js");
+  assert.equal(fx.warm.state, "idle");
+  win.dispatch("load");
+  assert.equal(fx.warm.state, "scheduled");
+  assert.equal(idle.length, 1);
+  assert.equal(idle[0].options.timeout, WARMUP_IDLE_TIMEOUT_MS);
+  assert.equal(loader.calls, 0, "還沒閒置");
+  idle[0].callback();
+  await settle();
+  assert.equal(loader.calls, 1);
+  assert.equal(fx.warm.state, "ready");
+  win.dispatch("load");
+  assert.equal(idle.length, 1, "只暖機一次");
+  fx.show(gift("甲", "rose", 10));
+  fx.show(gift("乙", "cake", 50));
+  assert.equal(loader.engines.length, 1, "整頁共用一個 3D 元件");
+
+  const plain = await makeFx({ warm: false });
+  plain.win.dispatch("load");
+  plain.clock.advance(WARMUP_FALLBACK_DELAY_MS - 1);
+  assert.equal(plain.loader.calls, 0);
+  plain.clock.advance(1);
+  await settle();
+  assert.equal(plain.loader.calls, 1);
+  assert.equal(plain.fx.warm.state, "ready");
+
+  const loaded = makeDocument();
+  loaded.readyState = "complete";
+  const late = await makeFx({ doc: loaded, warm: false });
+  assert.equal(late.fx.warm.state, "scheduled", "掛上時頁面已經 load 完：直接排");
+});
+
+test("暖機依序：載入 Three.js → 建立 3D 元件 → 編譯著色器；各段時間記在 warm.phases，並用 performance.mark 標出", async () => {
+  const clock = makeClock();
+  const loader = makeEngineLoader({ prepare: () => { clock.advance(30); return Promise.resolve(); } });
+  const { fx } = await makeFx({ loader, clock, warm: false });
+  const before = performance.getEntriesByName("gift-fx:warmup-end").length;
+  const engine = await fx.warmUp();
+  assert.equal(engine, loader.engines[0]);
+  assert.equal(engine.options.canvas, fx.stage.canvas, "畫布在暖機時建立，交給 3D 元件");
+  assert.equal(fx.warm.state, "ready");
+  assert.equal(fx.warm.phases.compileMs, 30);
+  assert.equal(fx.warm.phases.totalMs, 30);
+  for (const name of ["warmup-start", "import-start", "import-end", "renderer-start", "renderer-end", "compile-start",
+    "compile-end", "warmup-end"]) {
+    assert.ok(performance.getEntriesByName(`gift-fx:${name}`).length > 0, name);
+  }
+  assert.equal(performance.getEntriesByName("gift-fx:warmup-end").length, before + 1);
+  assert.equal(await fx.warmUp(), engine, "已就緒：直接回傳同一個 3D 元件");
+  assert.equal(loader.calls, 1);
+});
+
+test("暖機最後讓文字層與畫布先出現一下（文字層 1% 不透明、不念給螢幕閱讀器），兩幀＋0.1 秒後收起；分頁隱藏時最多等 0.4 秒", async () => {
+  const frames = [];
+  const runFrame = () => { const callbacks = frames.splice(0); for (const callback of callbacks) callback(16); };
+  const { fx, clock } = await makeFx({ win: makeWindow(2, { frames }), warm: false });
+  const ready = fx.warmUp();
+  await settle();
+  const { root, caption, sender, action } = fx.stage;
+  assert.equal(root.dataset.warming, "", "出現中（CSS 讓它 visibility: visible、文字層 opacity 0.01）");
+  assert.equal(fx.warm.state, "loading");
+  assert.equal(sender.textContent, "預覽");
+  assert.equal(action.textContent, "送了 皇冠級");
+  assert.deepEqual([caption.getAttribute("aria-live"), caption.getAttribute("aria-hidden")], ["off", "true"]);
+  runFrame();
+  runFrame();
+  clock.advance(99);
+  await settle();
+  assert.equal(fx.warm.state, "loading", "兩幀之後再停 0.1 秒");
+  clock.advance(1);
+  assert.equal(await ready, fx.engine);
+  assert.equal(root.dataset.warming, undefined);
+  assert.equal(sender.textContent, "", "示範文字清掉");
+  assert.deepEqual([caption.getAttribute("aria-live"), caption.getAttribute("aria-hidden")], ["polite", null]);
+  assert.equal(fx.warm.state, "ready");
+  assert.equal(clock.timers.size, 0, "沒有留下計時器");
+  assert.equal(typeof fx.warm.phases.preshowMs, "number");
+
+  const hidden = await makeFx({ win: makeWindow(2, { frames: [] }), warm: false });
+  const hiddenReady = hidden.fx.warmUp();
+  await settle();
+  hidden.clock.advance(400);
+  assert.equal(await hiddenReady, hidden.fx.engine, "畫面不更新（分頁隱藏）也會完成");
+  assert.equal(hidden.fx.stage.root.dataset.warming, undefined);
+});
+
+test("暖機完成前收到的禮物用平面特效、不等；完成後的禮物用 3D；編譯失敗也照常就緒", async () => {
+  let finish;
+  const warming = new Promise((resolve) => { finish = resolve; });
+  const loader = makeEngineLoader({ prepare: () => warming });
+  const { fx, alerts } = await makeFx({ loader, warm: false });
+  const ready = fx.warmUp();
+  await settle();
+  assert.equal(fx.warm.state, "loading", "還在編譯著色器");
+  assert.equal(fx.show(gift("甲", "crown", 500)), "flat");
+  assert.equal(alerts.shown.length, 1);
+  assert.equal(loader.engines[0].plays.length, 0);
+  finish();
+  assert.equal(await ready, loader.engines[0]);
+  assert.equal(fx.show(gift("乙", "crown", 500)), "shown");
+  assert.equal(loader.engines[0].plays.length, 1);
+  const failing = makeEngineLoader({ prepare: () => Promise.reject(new Error("test-only: compile failed")) });
+  const other = await makeFx({ loader: failing });
+  assert.equal(other.fx.warm.state, "ready");
+  assert.equal(other.fx.show(gift("甲", "rose", 10)), "shown");
+  assert.equal(other.fx.degradedReason, null);
+});
+
+test("偏好是簡易／關、減少動態、沒有 WebGL 或這次瀏覽已降級時不暖機，也不下載 Three.js；切回 3D 才暖機", async () => {
+  for (const [label, options, reason] of [
+    ["簡易", { storage: makeStorage({ [GIFT_FX_MODE_KEYS.watch]: "simple" }) }, "mode-simple"],
+    ["關", { storage: makeStorage({ [GIFT_FX_MODE_KEYS.watch]: "off" }) }, "mode-off"],
+    ["減少動態", { reducedMotion: () => true }, "reduced-motion"],
+    ["沒有 WebGL", { webgl: false }, "no-webgl"],
+    ["已降級", { session: makeStorage({ [GIFT_FX_DEGRADED_KEY]: "slow" }) }, "slow"],
+  ]) {
+    const { fx, win, loader, clock } = await makeFx({ ...options, warm: false });
+    win.dispatch("load");
+    clock.advance(WARMUP_FALLBACK_DELAY_MS * 2);
+    await settle();
+    assert.equal(loader.calls, 0, label);
+    assert.deepEqual([fx.warm.state, fx.warm.reason], ["skipped", reason], label);
+  }
+  const { fx, win, loader, clock, toggle } = await makeFx({
+    storage: makeStorage({ [GIFT_FX_MODE_KEYS.watch]: "simple" }), warm: false,
+  });
+  win.dispatch("load");
+  toggle.click();
+  assert.equal(fx.warm.state, "skipped", "切到關也不暖機");
+  toggle.click();
+  assert.equal(fx.mode, "3d");
+  assert.equal(fx.warm.state, "scheduled", "切回 3D 時排暖機");
+  clock.advance(WARMUP_FALLBACK_DELAY_MS);
+  await settle();
+  assert.equal(loader.calls, 1);
+  assert.equal(fx.warm.state, "ready");
+});
+
 // ===== 退路 =====
-test("沒有 WebGL：改用平面 GiftAlerts，不下載 Three.js", () => {
-  const { fx, alerts, loader, toggle } = makeFx({ webgl: false });
+test("沒有 WebGL：改用平面 GiftAlerts，不下載 Three.js", async () => {
+  const { fx, alerts, loader, toggle } = await makeFx({ webgl: false });
   assert.equal(fx.show(gift("甲", "crown", 500)), "flat");
   assert.equal(alerts.shown.length, 1);
   assert.equal(loader.calls, 0);
@@ -260,22 +405,27 @@ test("沒有 WebGL：改用平面 GiftAlerts，不下載 Three.js", () => {
   assert.match(toggle.title, /不支援 WebGL/);
 });
 
-test("prefers-reduced-motion：改用平面特效；之後關掉減少動態就恢復 3D", async () => {
+test("prefers-reduced-motion：不暖機、改用平面；關掉減少動態後下一則先用平面並排暖機，完成後恢復 3D", async () => {
   let reduce = true;
-  const { fx, alerts, loader, engine } = makeFx({ reducedMotion: () => reduce });
-  assert.equal(fx.show(gift("甲", "crown", 500)), "flat");
-  assert.equal(alerts.shown.length, 1);
+  const { fx, alerts, loader, clock, engine } = await makeFx({ reducedMotion: () => reduce });
   assert.equal(loader.calls, 0);
+  assert.deepEqual([fx.warm.state, fx.warm.reason], ["skipped", "reduced-motion"]);
+  assert.equal(fx.show(gift("甲", "crown", 500)), "flat");
   reduce = false;
-  assert.equal(fx.show(gift("乙", "crown", 500)), "shown");
+  assert.equal(fx.show(gift("乙", "crown", 500)), "flat", "暖機完成前不等");
+  assert.equal(alerts.shown.length, 2);
+  assert.equal(fx.warm.state, "scheduled");
+  clock.advance(WARMUP_FALLBACK_DELAY_MS);
   await settle();
+  assert.equal(fx.show(gift("丙", "crown", 500)), "shown");
   assert.equal(engine().plays.length, 1);
+  reduce = true;
+  assert.equal(fx.show(gift("丁", "rose", 10)), "flat", "就緒後每則仍看系統設定");
 });
 
 test("webglcontextlost：正在播與排隊的交給平面特效（含連送次數），之後都用平面，並釋放 WebGL", async () => {
-  const { fx, alerts, engine } = makeFx();
+  const { fx, alerts, engine } = await makeFx();
   fx.show(gift("甲", "crown", 500));
-  await settle();
   fx.show(gift("甲", "crown", 500));
   fx.show(gift("乙", "rose", 10));
   engine().options.onContextLost();
@@ -283,14 +433,14 @@ test("webglcontextlost：正在播與排隊的交給平面特效（含連送次�
   assert.deepEqual(alerts.shown.map((data) => data.sender), ["甲", "甲", "乙"], "連送 2 次也交給平面特效併成 ×2");
   assert.equal(engine().disposed, 1);
   assert.equal(fx.stage, null, "畫布移除");
+  assert.deepEqual([fx.warm.state, fx.warm.reason], ["skipped", "context-lost"]);
   assert.equal(fx.show(gift("丙", "cake", 50)), "flat");
 });
 
 test("幀時間過長：連續 3 秒平均每幀超過 33 ms 才降級，並記在這次瀏覽", async () => {
   const session = makeStorage();
-  const { fx, alerts, engine } = makeFx({ session });
+  const { fx, alerts, engine } = await makeFx({ session });
   fx.show(gift("甲", "crown", 500));
-  await settle();
   const { onFrame } = engine().options;
   let time = 0;
   const run = (seconds, frameMs) => {
@@ -305,9 +455,9 @@ test("幀時間過長：連續 3 秒平均每幀超過 33 ms 才降級，並記�
   assert.equal(fx.degradedReason, "slow");
   assert.equal(session.data.get(GIFT_FX_DEGRADED_KEY), "slow");
   assert.equal(alerts.shown.length, 1, "正在播的皇冠改用平面特效");
-  const reloaded = makeFx({ session });
+  const reloaded = await makeFx({ session });
   assert.equal(reloaded.fx.show(gift("乙", "rose", 10)), "flat", "重新整理後這次瀏覽仍用平面");
-  assert.equal(reloaded.loader.calls, 0);
+  assert.equal(reloaded.loader.calls, 0, "也不暖機");
 });
 
 test("幀時間監看：分頁切換造成的長間隔不算，30 fps 剛好不降級", () => {
@@ -321,68 +471,36 @@ test("幀時間監看：分頁切換造成的長間隔不算，30 fps 剛好不�
   assert.equal(FRAME_BUDGET_MS, 33);
 });
 
-test("Three.js 載入失敗、逾時或建立 WebGLRenderer 失敗：改用平面特效，頁面不會壞", async () => {
-  const failed = makeFx({ loader: makeEngineLoader({ fail: true }) });
-  assert.equal(failed.fx.show(gift("甲", "crown", 500)), "shown");
-  failed.fx.show(gift("乙", "rose", 10));
-  await settle();
+test("暖機時 Three.js 載入失敗、逾時或建立 WebGLRenderer 失敗：改用平面特效、不再重試，頁面不會壞", async () => {
+  const failed = await makeFx({ loader: makeEngineLoader({ fail: true }) });
   assert.equal(failed.fx.degradedReason, "load-failed");
-  assert.deepEqual(failed.alerts.shown.map((data) => data.sender), ["甲", "乙"]);
-  assert.equal(failed.fx.show(gift("丙", "rose", 10)), "flat");
+  assert.deepEqual([failed.fx.warm.state, failed.fx.warm.reason], ["failed", "load-failed"]);
+  assert.equal(failed.fx.show(gift("甲", "crown", 500)), "flat");
+  assert.equal(await failed.fx.warmUp(), null);
+  assert.equal(failed.loader.calls, 1, "不再重試");
 
-  const slow = makeFx({ loader: makeEngineLoader({ pending: true }) });
-  slow.fx.show(gift("甲", "crown", 500));
+  const slow = await makeFx({ loader: makeEngineLoader({ pending: true }), warm: false });
+  const pendingWarm = slow.fx.warmUp();
+  assert.equal(slow.fx.show(gift("甲", "crown", 500)), "flat", "暖機中的禮物不等");
   slow.clock.advance(ENGINE_LOAD_TIMEOUT_MS);
-  await settle();
+  assert.equal(await pendingWarm, null);
   assert.equal(slow.fx.degradedReason, "load-failed");
   assert.equal(slow.alerts.shown.length, 1);
 
-  const noContext = makeFx({ loader: makeEngineLoader({ throwOnCreate: true }) });
-  noContext.fx.show(gift("甲", "crown", 500));
-  await settle();
+  const noContext = await makeFx({ loader: makeEngineLoader({ throwOnCreate: true }) });
   assert.equal(noContext.fx.degradedReason, "no-webgl");
-  assert.equal(noContext.alerts.shown.length, 1);
-});
-
-test("第一次播放前等 3D 元件預熱（編譯著色器）；預熱失敗也照常播放", async () => {
-  let finish;
-  const warming = new Promise((resolve) => { finish = resolve; });
-  const loader = makeEngineLoader({ prepare: () => warming });
-  const { fx } = makeFx({ loader });
-  fx.show(gift("甲", "crown", 500));
-  await settle();
-  assert.equal(loader.engines[0].plays.length, 0, "預熱完成前不播");
-  finish();
-  await settle();
-  assert.equal(loader.engines[0].plays.length, 1);
-  const failing = makeEngineLoader({ prepare: () => Promise.reject(new Error("test-only: compile failed")) });
-  const other = makeFx({ loader: failing });
-  other.fx.show(gift("甲", "rose", 10));
-  await settle();
-  assert.equal(failing.engines[0].plays.length, 1);
-  assert.equal(other.fx.degradedReason, null);
-});
-
-test("Three.js 只在第一次需要 3D 時載入一次，整頁共用一個 3D 元件", async () => {
-  const { fx, clock, loader } = makeFx();
-  assert.equal(loader.calls, 0, "頁面載入時不下載");
-  fx.show(gift("甲", "rose", 10));
-  await settle();
-  clock.advance(2500);
-  fx.show(gift("乙", "rose", 10));
-  await settle();
-  assert.equal(loader.calls, 1);
-  assert.equal(loader.engines.length, 1);
+  assert.equal(noContext.fx.stage, null, "畫布移除");
+  assert.equal(noContext.fx.show(gift("甲", "crown", 500)), "flat");
 });
 
 // ===== 三段偏好 =====
-test("三段偏好：觀看頁預設 3D、主播頁預設簡易；按鈕依序 3D → 簡易 → 關，存在 localStorage", () => {
+test("三段偏好：觀看頁預設 3D、主播頁預設簡易；按鈕依序 3D → 簡易 → 關，存在 localStorage", async () => {
   assert.deepEqual(DEFAULT_GIFT_FX_MODE, { watch: "3d", studio: "simple" });
   assert.equal(nextGiftFxMode("3d"), "simple");
   assert.equal(nextGiftFxMode("simple"), "off");
   assert.equal(nextGiftFxMode("off"), "3d");
   const storage = makeStorage();
-  const watch = makeFx({ storage });
+  const watch = await makeFx({ storage });
   assert.equal(watch.toggle.textContent, "禮物特效：3D");
   assert.equal(watch.toggle.getAttribute("aria-pressed"), "true");
   watch.toggle.click();
@@ -393,12 +511,12 @@ test("三段偏好：觀看頁預設 3D、主播頁預設簡易；按鈕依序 3
   assert.equal(watch.toggle.getAttribute("aria-pressed"), "false");
   assert.equal(watch.alerts.enabled, false);
   assert.equal(storage.data.get(LEGACY_GIFT_FX_KEYS.watch), "off", "同步舊的兩段開關");
-  assert.equal(makeFx({ storage }).toggle.textContent, "禮物特效：關", "重新整理後沿用");
-  const studio = makeFx({ page: "studio", storage });
+  assert.equal((await makeFx({ storage })).toggle.textContent, "禮物特效：關", "重新整理後沿用");
+  const studio = await makeFx({ page: "studio", storage });
   assert.equal(studio.toggle.textContent, "禮物特效：簡易", "主播頁另存 key，預設簡易");
 });
 
-test("偏好：舊的兩段開關選了關仍是關；localStorage 無法使用時用預設值、不會出錯", () => {
+test("偏好：舊的兩段開關選了關仍是關；localStorage 無法使用時用預設值、不會出錯", async () => {
   const legacy = makeStorage({ [LEGACY_GIFT_FX_KEYS.watch]: "off" });
   assert.equal(loadGiftFxMode("watch", legacy), "off");
   assert.equal(loadGiftFxMode("watch", makeStorage({ [LEGACY_GIFT_FX_KEYS.watch]: "on" })), "3d");
@@ -406,27 +524,26 @@ test("偏好：舊的兩段開關選了關仍是關；localStorage 無法使用�
   const broken = makeStorage({}, { broken: true });
   assert.equal(loadGiftFxMode("watch", broken), "3d");
   assert.doesNotThrow(() => storeGiftFxMode("watch", "off", broken));
-  const { fx, toggle } = makeFx({ storage: broken });
+  const { fx, toggle } = await makeFx({ storage: broken });
   toggle.click();
   assert.equal(fx.mode, "simple", "存不了也照樣切換");
 });
 
-test("簡易模式用平面特效；關閉時不播也不排隊", () => {
+test("簡易模式用平面特效；關閉時不播也不排隊", async () => {
   const storage = makeStorage({ [GIFT_FX_MODE_KEYS.watch]: "simple" });
-  const simple = makeFx({ storage });
+  const simple = await makeFx({ storage });
   assert.equal(simple.fx.show(gift("甲", "crown", 500)), "flat");
   assert.equal(simple.loader.calls, 0);
-  const off = makeFx({ storage: makeStorage({ [GIFT_FX_MODE_KEYS.watch]: "off" }) });
+  const off = await makeFx({ storage: makeStorage({ [GIFT_FX_MODE_KEYS.watch]: "off" }) });
   assert.equal(off.fx.show(gift("甲", "crown", 500)), "off");
   assert.equal(off.alerts.shown.length, 0);
 });
 
 // ===== 清除、隱藏與釋放 =====
 test("停播或換場（clear）：停掉 3D 與平面、清空佇列與計時器；之後的禮物重新開始", async () => {
-  const { fx, clock, alerts, engine } = makeFx();
+  const { fx, clock, alerts, engine } = await makeFx();
   fx.show(gift("甲", "crown", 500));
   fx.show(gift("乙", "rose", 10));
-  await settle();
   fx.clear();
   assert.equal(fx.current, null);
   assert.equal(fx.queue.length, 0);
@@ -438,9 +555,8 @@ test("停播或換場（clear）：停掉 3D 與平面、清空佇列與計時�
 });
 
 test("換模式時清掉正在播的；切到關時平面特效也停用", async () => {
-  const { fx, alerts, engine, toggle } = makeFx();
+  const { fx, alerts, engine, toggle } = await makeFx();
   fx.show(gift("甲", "crown", 500));
-  await settle();
   toggle.click();
   assert.equal(fx.current, null);
   assert.ok(engine().stopped >= 1);
@@ -449,26 +565,30 @@ test("換模式時清掉正在播的；切到關時平面特效也停用", async
   assert.equal(alerts.enabled, false);
 });
 
-test("關閉頁面（pagehide）：釋放 WebGLRenderer 並移除畫布；回到頁面後需要時再建立", async () => {
-  const { fx, win, engine, alerts, loader } = makeFx();
+test("關閉頁面（pagehide）：釋放 WebGLRenderer 並移除畫布；從往返快取回來（pageshow）時再暖機", async () => {
+  const { fx, win, engine, alerts, loader, clock } = await makeFx();
   fx.show(gift("甲", "rose", 10));
-  await settle();
   const canvasRoot = fx.stage.root;
   assert.equal(alerts.stage.children.includes(canvasRoot), true);
   win.dispatch("pagehide");
   assert.equal(engine().disposed, 1);
   assert.equal(canvasRoot.removed, true);
   assert.equal(fx.stage, null);
-  fx.show(gift("乙", "rose", 10));
+  assert.equal(fx.warm.state, "idle");
+  win.dispatch("pageshow", { persisted: false });
+  assert.equal(fx.warm.state, "idle", "一般的載入由 load 排暖機");
+  win.dispatch("pageshow", { persisted: true });
+  assert.equal(fx.warm.state, "scheduled");
+  clock.advance(WARMUP_FALLBACK_DELAY_MS);
   await settle();
   assert.equal(loader.engines.length, 2);
+  assert.equal(fx.show(gift("乙", "rose", 10)), "shown");
 });
 
 test("分頁隱藏：暫停演出與計時器、不開始新的、清掉排隊太久的；回來後接著播", async () => {
-  const { fx, doc, clock, engine } = makeFx();
+  const { fx, doc, clock, engine } = await makeFx();
   fx.show(gift("甲", "crown", 500));
   fx.show(gift("乙", "rose", 10));
-  await settle();
   clock.advance(2000);
   doc.hidden = true;
   doc.dispatch("visibilitychange");
@@ -486,71 +606,55 @@ test("分頁隱藏：暫停演出與計時器、不開始新的、清掉排隊�
   assert.equal(fx.current, null);
 });
 
-test("載入中被隱藏：載入完成後先暫停，回到前景才開始計時", async () => {
-  const loader = makeEngineLoader({ pending: true });
-  const { fx, doc, clock } = makeFx({ loader });
-  fx.show(gift("甲", "rose", 10));
-  doc.hidden = true;
-  doc.dispatch("visibilitychange");
-  loader.release();
-  await settle();
-  assert.equal(loader.engines[0].paused, 1);
-  assert.equal(clock.timers.size, 0);
-  doc.hidden = false;
-  doc.dispatch("visibilitychange");
-  assert.equal(clock.timers.size, 1);
-});
-
 // ===== 畫布、pixelRatio、預覽與掛勾 =====
 test("畫布放在 #gift-layer 後面、pointer 由 CSS 關閉；pixelRatio 觀看頁最多 1.5、主播頁 1", async () => {
-  const watch = makeFx({ devicePixelRatio: 3 });
-  watch.fx.show(gift("甲", "rose", 10));
-  await settle();
+  const watch = await makeFx({ devicePixelRatio: 3 });
   const siblings = watch.alerts.stage.children;
   assert.equal(siblings[siblings.indexOf(watch.alerts.container) + 1], watch.fx.stage.root);
   assert.equal(watch.fx.stage.canvas.getAttribute("aria-hidden"), "true");
   assert.equal(watch.fx.stage.caption.getAttribute("aria-live"), "polite");
   assert.equal(watch.engine().options.canvas, watch.fx.stage.canvas);
   assert.equal(watch.engine().options.pixelRatio, PIXEL_RATIO_CAP.watch);
-  const studio = makeFx({ page: "studio", devicePixelRatio: 3, storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "3d" }) });
-  studio.fx.show(gift("甲", "rose", 10));
-  await settle();
+  const studio = await makeFx({ page: "studio", devicePixelRatio: 3, storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "3d" }) });
   assert.equal(studio.engine().options.pixelRatio, 1);
-  const lowDpi = makeFx({ devicePixelRatio: 1 });
-  lowDpi.fx.show(gift("甲", "rose", 10));
-  await settle();
+  const lowDpi = await makeFx({ devicePixelRatio: 1 });
   assert.equal(lowDpi.engine().options.pixelRatio, 1);
 });
 
-test("主播後台預覽特效：選單選一級就在本機播放並回到預設，不論目前模式", async () => {
+test("主播後台預覽特效：不論目前模式；還沒暖機時先暖機再播（只在本機），選單回到預設", async () => {
   const doc = makeDocument();
   const select = makeElement("select");
   doc.ids.set("gift-preview", select);
   const alerts = makeAlerts(doc);
   const storage = makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "off" });
   const loader = makeEngineLoader();
+  const clock = makeClock();
   const fx = attachGiftFx({
-    page: "studio", alerts, toggle: makeElement("button"), doc, win: makeWindow(), storage, session: makeStorage(),
-    loadEngine: loader, webgl: () => true, reducedMotion: () => false,
+    page: "studio", alerts, toggle: makeElement("button"), doc, win: makeWindow(2, { idle: [] }), storage,
+    session: makeStorage(), loadEngine: loader, webgl: () => true, reducedMotion: () => false,
+    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   });
+  assert.equal(loader.calls, 0, "主播頁「關」：載入時不暖機");
   select.value = "crown";
   select.dispatch("change");
-  await settle();
   assert.equal(select.value, "", "選完回到「預覽特效」");
+  await settle();
+  assert.equal(loader.calls, 1, "預覽時才暖機");
   assert.equal(loader.engines[0].plays[0].tier, "crown");
   assert.equal(fx.stage.sender.textContent, "預覽");
   for (const tier of GIFT_3D_TIERS) assert.ok(["shown", "queued", "combo"].includes(fx.preview(tier.name)), tier.name);
   assert.equal(fx.preview("unknown"), "dropped");
+  assert.equal(alerts.shown.length, 0, "預覽不出現平面特效");
   const source = await readFile(new URL("../static/js/gift-fx.js", import.meta.url), "utf8");
   assert.doesNotMatch(source, /\bsocket\.|\.emit\(|\bio\(/, "預覽不送任何 socket 事件");
 });
 
-test("預覽時 3D 不能用：簡易模式改播平面，關閉模式不播", () => {
+test("預覽時 3D 不能用：簡易模式改播平面，關閉模式不播", async () => {
   const storage = makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "simple" });
-  const simple = makeFx({ page: "studio", storage, webgl: false });
+  const simple = await makeFx({ page: "studio", storage, webgl: false });
   assert.equal(simple.fx.preview("rocket"), "flat");
   assert.equal(simple.alerts.shown[0].gift.name, "火箭級");
-  const off = makeFx({ page: "studio", webgl: false, storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "off" }) });
+  const off = await makeFx({ page: "studio", webgl: false, storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "off" }) });
   assert.equal(off.fx.preview("rocket"), "off");
 });
 
@@ -560,7 +664,9 @@ test("頁面掛勾：只接受觀看頁與主播頁，回傳和 GiftAlerts 用�
   const alerts = makeAlerts(doc);
   assert.equal(attachGiftFx({ page: "home", alerts, doc }), null);
   assert.equal(attachGiftFx({ page: "watch", doc }), null);
-  const fx = attachGiftFx({ page: "watch", alerts, doc, win: makeWindow(), storage: makeStorage(), session: makeStorage() });
+  const fx = attachGiftFx({
+    page: "watch", alerts, doc, win: makeWindow(2, { idle: [] }), storage: makeStorage(), session: makeStorage(),
+  });
   for (const method of ["show", "clear", "setEnabled"]) assert.equal(typeof fx[method], "function", method);
   fx.setEnabled(false);
   assert.equal(fx.mode, "off");
@@ -568,23 +674,28 @@ test("頁面掛勾：只接受觀看頁與主播頁，回傳和 GiftAlerts 用�
   assert.equal(fx.mode, "3d");
 });
 
-test("每段 3D 演出記下幀時間（量測用）；全域掛勾的 stats() 只回傳副本", async () => {
-  const { fx, clock, engine } = makeFx();
+test("每段 3D 演出記下幀時間（量測用）；全域掛勾的 stats() 只回傳副本，含暖機狀態", async () => {
+  const { fx, clock, engine } = await makeFx();
   fx.show(gift("甲", "rose", 10));
-  await settle();
   for (let time = 0; time <= 1000; time += 20) engine().options.onFrame(time);
   clock.advance(2500);
   assert.deepEqual(fx.history.at(-1), { tier: "rose", frames: 50, averageMs: 20, maxMs: 20 });
   const doc = makeDocument();
   const attached = globalThis.StreamTogetherGiftFx.attach({
-    page: "watch", alerts: makeAlerts(doc), doc, win: makeWindow(), storage: makeStorage(), session: makeStorage(),
+    page: "watch", alerts: makeAlerts(doc), doc, win: makeWindow(2, { idle: [] }), storage: makeStorage(),
+    session: makeStorage(),
   });
   attached.history.push({ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 });
   const stats = globalThis.StreamTogetherGiftFx.stats();
-  assert.deepEqual(stats, { page: "watch", mode: "3d", degraded: null,
-    history: [{ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 }] });
+  assert.deepEqual(stats, {
+    page: "watch", mode: "3d", degraded: null,
+    warmup: { state: "idle", reason: null, startedMs: null, readyMs: null, phases: null },
+    history: [{ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 }],
+  });
   stats.history[0].frames = 0;
+  stats.warmup.state = "ready";
   assert.equal(attached.history[0].frames, 10, "改副本不影響實際紀錄");
+  assert.equal(attached.warm.state, "idle");
 });
 
 test("gift-fx.js 不碰主播送出的影像（filter-canvas／captureStream）", async () => {

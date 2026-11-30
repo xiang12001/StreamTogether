@@ -4,7 +4,9 @@
  *
  * watch.js／broadcast.js 用 globalThis.StreamTogetherGiftFx?.attach(...) 取得物件，用法和 GiftAlerts 相同
  * （show／clear／setEnabled）；這個檔案沒載入時，兩個頁面照舊只用 GiftAlerts。
- * 這裡不 import Three.js：第一次需要 3D 演出時才 dynamic import，載入失敗就改用平面特效，頁面不會壞。
+ * 暖機：頁面 load 之後閒置時（requestIdleCallback；沒有就等 1.5 秒）才 dynamic import Three.js、建立 renderer、
+ * 編譯四級的著色器。偏好是簡易／關、減少動態或沒有 WebGL 時不暖機。暖機完成前收到的禮物直接用平面特效，不等；
+ * 載入失敗就一直用平面特效，頁面不會壞。
  * 寄件人名稱與 ×N 一律用 textContent；動畫只在頁面上的 canvas，不畫進主播送出的影像。
  */
 import { GIFT_ALERT_RUSH_MS, MAX_GIFT_COMBO, MAX_QUEUED_GIFT_ALERTS } from "./gifts.js";
@@ -26,6 +28,13 @@ export const MAX_FRAME_GAP_MS = 250;
 // 排隊超過這個時間就算過期（約等於 10 則排隊、每則 1.5 秒加上第一則的長度）；分頁隱藏或回到前景時清掉。
 export const GIFT_QUEUE_TTL_MS = 20_000;
 export const ENGINE_LOAD_TIMEOUT_MS = 10_000;
+// 暖機排在頁面 load 之後的閒置時間；瀏覽器沒有 requestIdleCallback 時改等這麼久。
+export const WARMUP_FALLBACK_DELAY_MS = 1500;
+// 頁面一直很忙、等不到閒置時，最多等這麼久就暖機（requestIdleCallback 的 timeout）。
+export const WARMUP_IDLE_TIMEOUT_MS = 5000;
+// 暖機最後讓文字層與畫布「出現」兩幀再停這麼久（幾乎透明）；分頁隱藏、畫面不更新時最多等 PRESHOW_MAX_MS。
+export const PRESHOW_HOLD_MS = 100;
+export const PRESHOW_MAX_MS = 400;
 // 每頁一個 WebGLRenderer：觀看頁 pixelRatio 最多 1.5；主播頁正在編碼送出影像，固定 1。
 export const PIXEL_RATIO_CAP = Object.freeze({ watch: 1.5, studio: 1 });
 export const DEFAULT_GIFT_FX_MODE = Object.freeze({ watch: "3d", studio: "simple" });
@@ -174,15 +183,26 @@ function giftEvent(data) {
   };
 }
 
-// 預設的 3D 元件載入：第一次需要時才下載 Three.js 與 gift-3d.js（瀏覽器會快取，同一頁只載一次）。
+// 預設的 3D 元件載入：暖機時才下載 Three.js 與 gift-3d.js（瀏覽器會快取，同一頁只載一次）。
 async function loadDefaultEngine() {
-  const [THREE, { RoomEnvironment }, { Gift3DEngine }] = await Promise.all([
+  const [THREE, { Gift3DEngine }] = await Promise.all([
     import("./vendor/three/three.module.min.js"),
-    import("./vendor/three/RoomEnvironment.js"),
     import("./gift-3d.js"),
   ]);
-  return (options) => new Gift3DEngine({ THREE, RoomEnvironment, ...options });
+  return (options) => new Gift3DEngine({ THREE, ...options });
 }
+
+// DevTools Performance 看得到的時間點（gift-fx:warmup-start 等），量測暖機各段用；不支援時略過。
+function mark(name) {
+  try {
+    globalThis.performance?.mark?.(`gift-fx:${name}`);
+  } catch {
+    // 量測用，失敗不影響特效。
+  }
+}
+
+const roundMs = (value) => Math.round(value * 10) / 10;
+const initialWarm = () => ({ state: "idle", reason: null, startedMs: null, readyMs: null, phases: null });
 
 function withTimeout(promise, ms, setTimer, clearTimer) {
   let timer;
@@ -220,7 +240,11 @@ export class GiftFx {
     this.queue = [];
     this.current = null;
     this.engine = null;
-    this.engineLoad = null;
+    // 暖機（載入 Three.js、建立 renderer、編譯著色器）：狀態 idle／scheduled／loading／ready／skipped／failed。
+    this.warm = initialWarm();
+    this.warmLoad = null;
+    // 每次釋放 WebGL 就加一：釋放前開始、釋放後才完成的暖機結果不再使用。
+    this.generation = 0;
     this.stage = null;
     this.endTimer = null;
     this.paused = false;
@@ -231,6 +255,9 @@ export class GiftFx {
     this.alerts.setEnabled(this.mode !== "off");
     this.bind();
     this.renderToggle();
+    // 頁面 load 之後才排暖機，不和頁面本身的載入搶時間。
+    if (this.doc?.readyState === "complete") this.scheduleWarmUp();
+    else this.win?.addEventListener?.("load", () => this.scheduleWarmUp(), { once: true });
   }
 
   bind() {
@@ -242,8 +269,11 @@ export class GiftFx {
       if (name) this.preview(name);
     });
     this.doc?.addEventListener?.("visibilitychange", () => this.visibilityChanged());
-    // 關閉或離開頁面：釋放 WebGL；從往返快取回來時再重新建立。
+    // 關閉或離開頁面：釋放 WebGL；從往返快取回來時再暖機。
     this.win?.addEventListener?.("pagehide", () => this.dispose());
+    this.win?.addEventListener?.("pageshow", (event) => {
+      if (event?.persisted) this.scheduleWarmUp();
+    });
   }
 
   readDegraded() {
@@ -270,6 +300,8 @@ export class GiftFx {
     this.clear();
     this.alerts.setEnabled(mode !== "off");
     this.renderToggle();
+    // 切到 3D 才暖機（閒置時），切換當下不會卡。
+    if (mode === "3d") this.scheduleWarmUp();
   }
 
   // 與 GiftAlerts 相同的開關介面（watch.js／broadcast.js 在 gift-fx.js 接手時不會呼叫，留著相容）。
@@ -291,18 +323,19 @@ export class GiftFx {
   }
 
   // 回傳 "shown"、"queued"、"combo"、"dropped"、"off" 或 "flat"（交給平面特效），方便測試與除錯。
+  // 暖機還沒完成的禮物直接用平面特效，不等（送禮那一刻不卡）；之後的禮物才用 3D。
   show(data) {
     const event = giftEvent(data);
     if (!event) return "dropped";
     if (this.mode === "off") return "off";
-    if (this.mode !== "3d" || !this.can3D()) {
-      this.alerts.show(data);
-      return "flat";
-    }
-    return this.enqueue(event);
+    if (this.mode === "3d" && this.isReady() && this.can3D()) return this.enqueue(event);
+    if (this.mode === "3d" && !this.isReady()) this.scheduleWarmUp();
+    this.alerts.show(data);
+    return "flat";
   }
 
-  // 主播後台「預覽特效」：只在這一頁播放，不送任何 socket 事件、不扣點。不論目前模式，能用 3D 就用 3D。
+  // 主播後台「預覽特效」：只在這一頁播放，不送任何 socket 事件、不扣點。不論目前模式，能用 3D 就用 3D；
+  // 還沒暖機時先暖機（主播自己按的，等暖機完成再播，回傳 "pending"）。
   preview(name) {
     const tier = GIFT_3D_TIERS.find((item) => item.name === name);
     if (!tier) return "dropped";
@@ -315,7 +348,14 @@ export class GiftFx {
       this.alerts.show(data);
       return "flat";
     }
-    return this.enqueue(giftEvent(data));
+    if (this.isReady()) return this.enqueue(giftEvent(data));
+    const generation = this.generation;
+    this.warmUp({ force: true }).then((engine) => {
+      if (generation !== this.generation) return;
+      if (engine) this.enqueue(giftEvent(data));
+      else if (this.mode !== "off") this.alerts.show(data);
+    });
+    return "pending";
   }
 
   enqueue(event) {
@@ -336,60 +376,140 @@ export class GiftFx {
     return "queued";
   }
 
+  // 只在暖機完成後呼叫（show／preview／排隊都先確認過），所以這裡同步開演，不等任何載入。
   start(event) {
+    const engine = this.engine;
+    if (!engine || !this.isReady()) {
+      // 保險：3D 不能用時交給平面特效，連送次數照樣累加。
+      for (let index = 0; index < event.count; index += 1) this.alerts.show(event.data);
+      return;
+    }
     const tier = giftTier(event.price);
     const duration = giftFxDuration(tier, this.queue.length);
-    const current = { event, tier, duration, remaining: duration, startedAt: null, playing: false };
+    const current = {
+      event, tier, duration, remaining: duration, startedAt: null, playing: false,
+      frames: 0, frameTime: 0, maxFrame: 0, lastFrame: null,
+    };
     this.current = current;
-    this.ensureEngine().then((engine) => {
-      // 載入期間被清掉（換模式、停播）或已降級：不播。
-      if (this.current !== current || this.degradedReason) return;
-      this.renderCaption(current);
-      this.monitor.restart();
-      current.frames = 0;
-      current.frameTime = 0;
-      current.maxFrame = 0;
-      current.lastFrame = null;
-      engine.play({ tier: tier.name, duration, count: event.count });
-      current.playing = true;
-      if (this.paused) {
-        engine.pause();
-        return;
-      }
-      current.startedAt = this.now();
-      this.endTimer = this.setTimer(() => this.finish(), current.remaining);
-    }, (error) => this.degrade(error?.degradeReason || "load-failed"));
-  }
-
-  ensureEngine() {
-    if (this.engine) return Promise.resolve(this.engine);
-    if (!this.engineLoad) {
-      this.engineLoad = withTimeout(Promise.resolve().then(() => this.loadEngine()), ENGINE_LOAD_TIMEOUT_MS,
-        this.setTimer, this.clearTimer).then((create) => {
-        const stage = this.ensureStage();
-        try {
-          this.engine = create({
-            canvas: stage.canvas,
-            pixelRatio: Math.min(Number(this.win?.devicePixelRatio) || 1, PIXEL_RATIO_CAP[this.page]),
-            onFrame: (time) => this.frame(time),
-            onContextLost: () => this.degrade("context-lost"),
-            onError: () => this.degrade("error"),
-          });
-        } catch (error) {
-          // 建立 WebGLRenderer 失敗（例如顯示卡驅動不支援）：和沒有 WebGL 一樣處理。
-          throw Object.assign(error instanceof Error ? error : new Error(String(error)), { degradeReason: "no-webgl" });
-        }
-        // 第一次播放前先編譯四種演出的著色器，之後每段開場不再編譯；預熱失敗或逾時也照常播放。
-        const engine = this.engine;
-        return Promise.resolve(engine.prepare?.()).then(() => engine, () => engine);
-      });
-      // 失敗時清掉，之後不再重試（已改用平面特效）。
-      this.engineLoad.catch(() => { this.engineLoad = null; });
+    this.renderCaption(current);
+    this.monitor.restart();
+    engine.play({ tier: tier.name, duration, count: event.count });
+    current.playing = true;
+    if (this.paused) {
+      engine.pause();
+      return;
     }
-    return this.engineLoad;
+    current.startedAt = this.now();
+    this.endTimer = this.setTimer(() => this.finish(), current.remaining);
   }
 
-  // 3D 的畫布與文字層放在平面特效圖層（#gift-layer）後面、同一個播放器框內；第一次需要 3D 時才建立。
+  isReady() {
+    return this.warm.state === "ready" && this.engine !== null;
+  }
+
+  // 不暖機的原因（null 表示可以）：偏好不是 3D（預覽 force 例外）、已改用平面、減少動態。WebGL 在暖機時才試。
+  warmBlocker(force = false) {
+    if (!force && this.mode !== "3d") return this.mode === "off" ? "mode-off" : "mode-simple";
+    if (this.degradedReason) return this.degradedReason;
+    if (this.reducedMotion()) return "reduced-motion";
+    return null;
+  }
+
+  // 排一次暖機：requestIdleCallback（最多等 WARMUP_IDLE_TIMEOUT_MS），沒有就 setTimeout 1.5 秒。不能暖機時記下原因。
+  scheduleWarmUp() {
+    if (["scheduled", "loading", "ready", "failed"].includes(this.warm.state)) return;
+    const blocker = this.warmBlocker();
+    if (blocker) {
+      this.warm = { ...this.warm, state: "skipped", reason: blocker };
+      return;
+    }
+    this.warm = { ...this.warm, state: "scheduled", reason: null };
+    const generation = this.generation;
+    const run = () => {
+      if (generation === this.generation && this.warm.state === "scheduled") this.warmUp();
+    };
+    const idle = this.win?.requestIdleCallback;
+    if (typeof idle === "function") idle.call(this.win, run, { timeout: WARMUP_IDLE_TIMEOUT_MS });
+    else this.setTimer(run, WARMUP_FALLBACK_DELAY_MS);
+  }
+
+  /**
+   * 暖機：先用暫時的 canvas 試 WebGL → dynamic import Three.js 與 gift-3d.js → 建立 WebGLRenderer（含 matcap 貼圖）
+   * → 編譯四級的著色器並在隱藏的畫布上畫一次。回傳 Promise：完成時是 3D 元件，不能用或失敗時是 null（不會丟出例外）。
+   * 各段時間記在 this.warm.phases，也用 performance.mark（gift-fx:*）標在 DevTools Performance 上。
+   */
+  warmUp({ force = false } = {}) {
+    if (this.isReady()) return Promise.resolve(this.engine);
+    if (this.warmLoad) return this.warmLoad;
+    // 失敗過（載入失敗、逾時、建立 renderer 失敗）：這一頁不再重試。
+    if (this.warm.state === "failed") return Promise.resolve(null);
+    const blocker = this.warmBlocker(force) || (this.can3D() ? null : this.degradedReason || "reduced-motion");
+    if (blocker) {
+      this.warm = { ...this.warm, state: "skipped", reason: blocker };
+      return Promise.resolve(null);
+    }
+    const generation = this.generation;
+    const times = { start: this.now() };
+    this.warm = { ...initialWarm(), state: "loading", startedMs: roundMs(times.start) };
+    mark("warmup-start");
+    mark("import-start");
+    this.warmLoad = withTimeout(Promise.resolve().then(() => this.loadEngine()), ENGINE_LOAD_TIMEOUT_MS,
+      this.setTimer, this.clearTimer).then((create) => {
+      if (generation !== this.generation) return null;
+      times.imported = this.now();
+      mark("import-end");
+      mark("renderer-start");
+      const stage = this.ensureStage();
+      try {
+        this.engine = create({
+          canvas: stage.canvas,
+          pixelRatio: Math.min(Number(this.win?.devicePixelRatio) || 1, PIXEL_RATIO_CAP[this.page]),
+          onFrame: (time) => this.frame(time),
+          onContextLost: () => this.degrade("context-lost"),
+          onError: () => this.degrade("error"),
+        });
+      } catch (error) {
+        // 建立 WebGLRenderer 失敗（例如顯示卡驅動不支援）：和沒有 WebGL 一樣處理。
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { degradeReason: "no-webgl" });
+      }
+      times.created = this.now();
+      mark("renderer-end");
+      mark("compile-start");
+      const engine = this.engine;
+      // 編譯失敗或逾時也照常（第一次用到時才編譯）。
+      return Promise.resolve(engine.prepare?.()).then(() => engine, () => engine);
+    }).then((engine) => {
+      if (!engine || generation !== this.generation) return null;
+      times.compiled = this.now();
+      mark("compile-end");
+      mark("preshow-start");
+      return this.preShow().then(() => engine);
+    }).then((engine) => {
+      if (!engine || generation !== this.generation) return null;
+      times.ready = this.now();
+      mark("preshow-end");
+      mark("warmup-end");
+      this.warm = {
+        state: "ready", reason: null, startedMs: roundMs(times.start), readyMs: roundMs(times.ready),
+        phases: {
+          importMs: roundMs(times.imported - times.start), createMs: roundMs(times.created - times.imported),
+          compileMs: roundMs(times.compiled - times.created), preshowMs: roundMs(times.ready - times.compiled),
+          totalMs: roundMs(times.ready - times.start), engine: { ...(engine.timings ?? {}) },
+        },
+      };
+      return engine;
+    }, (error) => {
+      if (generation !== this.generation) return null;
+      // 載入失敗、逾時或建立 renderer 失敗：這一頁之後都用平面特效，不再重試。
+      const reason = error?.degradeReason || "load-failed";
+      this.degrade(reason);
+      this.warm = { ...this.warm, state: "failed", reason };
+      return null;
+    });
+    return this.warmLoad;
+  }
+
+  // 3D 的畫布與文字層放在平面特效圖層（#gift-layer）後面、同一個播放器框內；暖機時建立（沒演出時由 CSS 隱藏）。
   // 畫布對螢幕閱讀器隱藏；文字層是 aria-live，和平面特效一樣會念出「某某 送了 某禮物」。
   ensureStage() {
     if (this.stage) return this.stage;
@@ -416,6 +536,41 @@ export class GiftFx {
     else layer?.parentNode?.append?.(root);
     this.stage = { root, canvas, caption, sender, action, count };
     return this.stage;
+  }
+
+  /**
+   * 暖機最後讓文字層與畫布先「出現」一下（文字層 1% 不透明、畫布是透明的）：兩幀後再停 PRESHOW_HOLD_MS 就收起。
+   * 瀏覽器第一次畫文字層（字、圓角、陰影）與合成畫布圖層時要準備的東西，這時就做完，不留到第一個禮物。
+   * 沒有 requestAnimationFrame（測試、舊瀏覽器）就略過；分頁隱藏時畫面不更新，最多等 PRESHOW_MAX_MS。
+   */
+  preShow() {
+    const stage = this.stage;
+    const raf = this.win?.requestAnimationFrame;
+    if (!stage || typeof raf !== "function") return Promise.resolve();
+    return new Promise((resolve) => {
+      const timers = [];
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        for (const timer of timers) this.clearTimer(timer);
+        delete stage.root.dataset.warming;
+        if (!this.current) this.hideCaption();
+        stage.caption.setAttribute("aria-live", "polite");
+        stage.caption.removeAttribute?.("aria-hidden");
+        resolve();
+      };
+      // 這段示範文字不念給螢幕閱讀器、也不放進無障礙樹。
+      stage.caption.setAttribute("aria-live", "off");
+      stage.caption.setAttribute("aria-hidden", "true");
+      stage.sender.textContent = PREVIEW_SENDER;
+      stage.action.textContent = `送了 ${GIFT_3D_TIERS[0].label}`;
+      stage.count.textContent = "×2";
+      stage.count.hidden = false;
+      stage.root.dataset.warming = "";
+      timers.push(this.setTimer(finish, PRESHOW_MAX_MS));
+      raf.call(this.win, () => raf.call(this.win, () => { timers.push(this.setTimer(finish, PRESHOW_HOLD_MS)); }));
+    });
   }
 
   renderCaption(current) {
@@ -556,8 +711,9 @@ export class GiftFx {
       }
     }
     const pending = [this.current?.event, ...this.queue].filter(Boolean);
-    // 這一頁之後都不再用 3D：釋放 WebGLRenderer 與畫布。
+    // 這一頁之後都不再用 3D：釋放 WebGLRenderer 與畫布，也不再暖機。
     this.dispose();
+    this.warm = { ...this.warm, state: "skipped", reason };
     if (this.mode !== "off") {
       for (const event of pending) {
         for (let index = 0; index < event.count; index += 1) this.alerts.show(event.data);
@@ -583,12 +739,14 @@ export class GiftFx {
     this.alerts.clear();
   }
 
-  // 釋放 WebGL（關閉頁面或 context lost）；之後還需要 3D 時再重新建立。
+  // 釋放 WebGL（關閉頁面或 context lost）；從往返快取回來、還能用 3D 時再暖機。進行中的暖機結果不再使用。
   dispose() {
+    this.generation += 1;
     this.stop3D();
     this.engine?.dispose();
     this.engine = null;
-    this.engineLoad = null;
+    this.warmLoad = null;
+    this.warm = initialWarm();
     this.stage?.root?.remove?.();
     this.stage = null;
   }
@@ -604,11 +762,12 @@ export function attachGiftFx({ page, alerts, toggle = null, doc = globalThis.doc
   return attached;
 }
 
-// 量測與除錯用（唯讀）：目前模式、改用平面的原因，以及最近幾段 3D 演出的幀時間。
+// 量測與除錯用（唯讀）：目前模式、改用平面的原因、暖機狀態與各段時間，以及最近幾段 3D 演出的幀時間。
 export function giftFxStats() {
   if (!attached) return null;
   return {
     page: attached.page, mode: attached.mode, degraded: attached.degradedReason,
+    warmup: JSON.parse(JSON.stringify(attached.warm)),
     history: attached.history.map((item) => ({ ...item })),
   };
 }

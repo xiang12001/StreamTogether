@@ -20,6 +20,15 @@
   visibility: hidden;
 }
 
+/* 暖機最後先出現約 0.1 秒（畫布透明、文字層 1% 不透明，看不出來）：第一次畫字、陰影與合成畫布的準備不留到第一個禮物。 */
+.live-page .gift-3d-stage[data-warming] {
+  visibility: visible;
+}
+
+.live-page .gift-3d-stage[data-warming] .gift-3d-caption {
+  opacity: 0.01;
+}
+
 /* 文字層疊在影片上，固定白字深底，不跟著淺色主題變。長度由 gift-fx.js 設成這一段演出的時間。 */
 .live-page .gift-3d-caption {
   position: absolute;
