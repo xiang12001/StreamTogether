@@ -125,7 +125,7 @@ def register_gift_handlers(socketio):
         # 不需要直播中或已加入觀眾；只要有效登入。重複領取由資料庫唯一限制擋下。
         token_hash = session_token_hash()
         if token_hash is None:
-            return _failure("AUTH_REQUIRED", "請登入後領取點數。")
+            return _failure("AUTH_REQUIRED", "請登入後再領取。")
         now = time.time()
         try:
             record = store().claim_daily_points(token_hash, claim_date=taiwan_today(now),
@@ -134,9 +134,9 @@ def register_gift_handlers(socketio):
             return _failure(error.code, str(error), balance=error.balance, daily=daily_status(True, now))
         except StorageError:
             current_app.logger.error("無法完成每日領點交易。")
-            return _failure("STORAGE_ERROR", "點數未能領取，請重新整理後再試。")
+            return _failure("STORAGE_ERROR", "今日金額未能領取，請重新整理後再試。")
         if record is None:
-            return _failure("AUTH_REQUIRED", "登入已失效，請重新登入後領取點數。")
+            return _failure("AUTH_REQUIRED", "登入已失效，請重新登入後再領取。")
         return {"ok": True, "balance": record["balance"], "amount": record["amount"],
                 "daily": daily_status(True, now)}
 
@@ -156,7 +156,7 @@ def register_gift_handlers(socketio):
                 return _failure("NOT_LIVE", "目前沒有直播，無法送禮。")
             # 主播斷線寬限中（#22）：主播頁收不到斗內卡片與語音，先拒絕、不扣點。
             if live_room.reconnecting is not None:
-                return _failure("HOST_RECONNECTING", "主播連線恢復中，請稍後再送；這次沒有扣點。")
+                return _failure("HOST_RECONNECTING", "主播連線恢復中，請稍後再送；這次沒有扣款。")
             # 記下按下當時的場次；交易期間主播剛好停播，這筆仍算在原本那一場。
             stream_id = live_room.stream_id
             receiver_id = live_room.broadcaster_user_id
@@ -174,7 +174,7 @@ def register_gift_handlers(socketio):
                 return _failure(error.code, str(error), balance=error.balance)
             except StorageError:
                 current_app.logger.error("無法完成送禮交易。")
-                return _failure("STORAGE_ERROR", "禮物未能送出，請重新整理確認點數後再試。")
+                return _failure("STORAGE_ERROR", "禮物未能送出，請重新整理確認餘額後再試。")
             if record is None:
                 return _failure("AUTH_REQUIRED", "登入已失效，請重新登入後送禮。")
             # color：送禮者的名字顏色（與聊天室相同），禮物特效用來顯示名字；不含帳號 id。

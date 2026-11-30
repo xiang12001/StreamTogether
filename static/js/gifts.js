@@ -4,8 +4,15 @@
 // 與伺服器 database.LEADERBOARD_LIMIT 一致。
 export const LEADERBOARD_SIZE = 5;
 
+// 金額一律用新台幣顯示（固定 1 點 = NT$1，只改顯示、不改資料）：整數顯示「NT$1,000」，其他顯示「—」。
+// chat.js 是一般 script、不能 import，裡面有一份規則相同的 formatTWD（tests/test_gifts_client.mjs 比對兩者）。
+export function formatTWD(value) {
+  return Number.isInteger(value) ? `NT$${value.toLocaleString("zh-TW")}` : "—";
+}
+
+// 舊名稱：其他分支可能還在 import formatPoints；轉呼叫 formatTWD，新程式請直接用 formatTWD。
 export function formatPoints(value) {
-  return Number.isInteger(value) ? `${value.toLocaleString("zh-TW")} 點` : "—";
+  return formatTWD(value);
 }
 
 // ===== 禮物特效 =====
@@ -217,7 +224,7 @@ export class SuperchatQueue {
     sender.textContent = event.sender;
     const gift = doc.createElement("span");
     gift.className = "superchat-gift";
-    gift.textContent = `送了 ${event.name}・${formatPoints(event.price)}`;
+    gift.textContent = `送了 ${event.name}・${formatTWD(event.price)}`;
     body.append(sender, gift);
     if (event.message) {
       // 留言只作為文字節點顯示，絕不交給 HTML parser。
@@ -312,7 +319,7 @@ export class Leaderboard {
       name.textContent = entry.username;
       const total = doc.createElement("span");
       total.className = "gift-rank-total";
-      total.textContent = formatPoints(entry.total);
+      total.textContent = formatTWD(entry.total);
       item.append(name, total);
       return item;
     });

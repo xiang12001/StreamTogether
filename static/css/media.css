@@ -654,6 +654,13 @@
   gap: var(--space-2);
 }
 
+/* 餘額下方的小字：金額是 Demo 模擬的，不會真的付款（#98）。自己一行。 */
+.live-page .demo-money-note {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
 .live-page .daily-claim {
   min-height: 2rem;
   padding: var(--space-1) var(--space-3);
