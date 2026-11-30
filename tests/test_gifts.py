@@ -495,11 +495,11 @@ class GiftSocketTests(unittest.TestCase):
     def test_pages_render_gift_panel_and_leaderboard(self):
         guest_page = self.app.test_client().get("/watch").get_data(as_text=True)
         for marker in ('id="gift-bar"', 'id="gift-balance"', 'id="gift-layer"', 'id="gift-leaderboard"',
-                       "後即可用 Demo 點數送禮"):
+                       "後即可用 Demo 金額送禮"):
             self.assertIn(marker, guest_page)
         user_page = login_user(self.app, username="觀眾甲").get("/watch").get_data(as_text=True)
         self.assertIn('id="gift-bar"', user_page)
-        self.assertNotIn("後即可用 Demo 點數送禮", user_page)
+        self.assertNotIn("後即可用 Demo 金額送禮", user_page)
         broadcast_page = login_user(self.app, username="主播甲").get("/broadcast").get_data(as_text=True)
         for marker in ('id="gift-layer"', 'id="gift-leaderboard"'):
             self.assertIn(marker, broadcast_page)

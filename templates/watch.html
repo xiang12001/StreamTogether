@@ -179,9 +179,11 @@
           </div>
           {% include '_chat_panel.html' %}
           <div class="points-row chat-points{% if not current_user %} is-guest{% endif %}">
-            <p class="gift-balance">剩餘點數 <strong id="gift-balance">—</strong></p>
+            <p class="gift-balance">餘額 <strong id="gift-balance">—</strong></p>
             {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
-            <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 500 點">領取今日點數</button>
+            <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 NT$500">每日領 NT$500</button>
+            {# 金額用新台幣顯示（1 點 = NT$1，#98），但都是 Demo 模擬的。 #}
+            <small class="demo-money-note">Demo 模擬金額，不會真的付款</small>
           </div>
         </section>
 
@@ -244,15 +246,15 @@
               <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
               <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
               {% if not current_user %}
-              <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 點數送禮。</p>
+              <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 金額送禮。</p>
               {% endif %}
               <p id="gift-error" class="media-error" role="alert"></p>
-              <p class="stats-note">Demo 點數僅供展示，不能儲值、購買或兌現；每個帳號預設 1,000 點，登入後每天（台灣時間）可再領 500 點。</p>
+              <p class="stats-note">金額都是 Demo 模擬的，不會真的付款，也不能儲值或兌現；每個帳號預設 NT$1,000，登入後每天（台灣時間）可再領 NT$500。</p>
             </section>
           </div>
           {# 點歌（#57）：花點數點歌，顯示正在唱與接下來的歌；直播中才顯示。文字與按鈕由 songs.js 以 textContent 設定。 #}
           <section id="song-panel" class="song-panel card" aria-labelledby="song-heading" data-logged-in="{{ '1' if current_user else '0' }}" hidden>
-            <h2 id="song-heading" class="song-heading">{{ icon('music') }}點歌<span class="muted">每首 100 點，跳過會退點</span></h2>
+            <h2 id="song-heading" class="song-heading">{{ icon('music') }}點歌<span class="muted">每首 NT$100，跳過會退款</span></h2>
             <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-now">—</strong></p>
             <ol id="song-upcoming" class="song-list" aria-label="接下來的歌"></ol>
             <p id="song-upcoming-empty" class="stats-note">還沒有人點歌。</p>
@@ -260,7 +262,7 @@
               <label for="song-title">歌名</label>
               <div class="song-form-row">
                 <input id="song-title" type="text" maxlength="80" autocomplete="off" placeholder="想聽的歌名" aria-describedby="song-title-count" disabled>
-                <button id="song-submit" type="submit" disabled>點歌（100 點）</button>
+                <button id="song-submit" type="submit" disabled>點歌（NT$100）</button>
               </div>
               <span id="song-title-count" class="muted song-count">0 / 40 字</span>
             </form>

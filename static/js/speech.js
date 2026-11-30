@@ -1,4 +1,4 @@
-// 斗內語音：用瀏覽器內建的 speechSynthesis 以 zh-TW 念出「某某送了某禮物：留言」。
+// 斗內語音：用瀏覽器內建的 speechSynthesis 以 zh-TW 念出「某某送了某禮物，新台幣 N 元：留言」。
 // 不 import 其他模組（測試以 data URL 載入）；不支援語音的瀏覽器一律不動作。
 
 export const SPEECH_LANG = "zh-TW";
@@ -8,13 +8,17 @@ export const MAX_SPEECH_QUEUE = 10;
 // 時間到就取消這則、接著念下一則，避免整個佇列卡住。
 export const SPEECH_TIMEOUT_MS = 30000;
 
-// 只接受伺服器 gift:show 的形狀；留言不是字串或只有空白時只念「某某送了某禮物」。
+// 只接受伺服器 gift:show 的形狀；留言不是字串或只有空白時只念「某某送了某禮物，新台幣 500 元」。
+// 金額照畫面一樣用新台幣（1 點 = NT$1），語音念「新台幣 N 元」；價格不是正整數時不念金額。
+// 不加千分位：語音直接念數字比較自然。
 export function giftSpeechText(data) {
   const sender = typeof data?.sender === "string" ? data.sender.trim() : "";
   const name = typeof data?.gift?.name === "string" ? data.gift.name.trim() : "";
   if (!sender || !name) return "";
+  const price = data.gift.price;
+  const amount = Number.isInteger(price) && price > 0 ? `，新台幣 ${price} 元` : "";
   const message = typeof data.message === "string" ? data.message.trim() : "";
-  return message ? `${sender}送了${name}：${message}` : `${sender}送了${name}`;
+  return message ? `${sender}送了${name}${amount}：${message}` : `${sender}送了${name}${amount}`;
 }
 
 export class GiftSpeaker {

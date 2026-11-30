@@ -908,8 +908,8 @@ test("觀眾頁依伺服器目錄產生禮物按鈕；訪客與未開播停用�
   await withPage("watch", { handlers: { "gift:sync": giftSync({ balance: null }) } }, async ({ elements, socket }) => {
     const buttons = giftButtons(elements);
     assert.deepEqual(Object.keys(buttons), ["rose", "cake", "rocket", "crown"]);
-    assert.deepEqual(buttons.rocket.children.map((part) => part.textContent), ["🚀", "火箭・200 點"]);
-    assert.equal(buttons.rocket.attributes.get("aria-label"), "送出火箭（200 點）");
+    assert.deepEqual(buttons.rocket.children.map((part) => part.textContent), ["🚀", "火箭・NT$200"]);
+    assert.equal(buttons.rocket.attributes.get("aria-label"), "送出火箭（NT$200）");
     socket.server("stream:state", liveState());
     assert.ok(Object.values(buttons).every((button) => button.disabled), "訪客不能送禮");
     assert.equal(elements.get("gift-balance").textContent, "—");
@@ -920,7 +920,7 @@ test("觀眾頁依伺服器目錄產生禮物按鈕；訪客與未開播停用�
     assert.ok(Object.values(buttons).every((button) => button.disabled), "未開播停用");
     assert.match(elements.get("gift-hint").textContent, /直播開始後/);
     socket.server("stream:state", liveState());
-    assert.equal(elements.get("gift-balance").textContent, "300 點");
+    assert.equal(elements.get("gift-balance").textContent, "NT$300");
     assert.deepEqual(Object.values(buttons).map((button) => button.disabled), [false, false, false, true]);
     socket.disconnect();
     assert.ok(Object.values(buttons).every((button) => button.disabled), "斷線停用");
@@ -943,7 +943,7 @@ test("送禮只送禮物代號，送出中停用所有按鈕避免重複扣點�
     assert.match(elements.get("gift-hint").textContent, /正在送出/);
     acks[0](null, { ok: true, balance: 800, gift: giftShow("stream-one") });
     await settle();
-    assert.equal(elements.get("gift-balance").textContent, "800 點");
+    assert.equal(elements.get("gift-balance").textContent, "NT$800");
     assert.deepEqual(Object.values(buttons).map((button) => button.disabled), [false, false, false, false]);
     assert.equal(elements.get("gift-error").textContent, "");
   });
@@ -962,7 +962,7 @@ test("伺服器拒絕送禮時顯示原因並採用伺服器回報的餘額；�
     giftButtons(elements).crown.click();
     await settle();
     assert.equal(elements.get("gift-error").textContent, "點數不足，無法送出這個禮物。");
-    assert.equal(elements.get("gift-balance").textContent, "5 點");
+    assert.equal(elements.get("gift-balance").textContent, "NT$5");
     assert.ok(Object.values(giftButtons(elements)).every((button) => button.disabled));
   });
   await withPage("watch", {
@@ -993,9 +993,9 @@ test("送禮 ACK 逾時提示可能已扣點，並重新向伺服器讀取餘額
     assert.equal(syncs.length, 1);
     giftButtons(elements).rocket.click();
     await settle();
-    assert.match(elements.get("gift-error").textContent, /點數可能已扣除/);
+    assert.match(elements.get("gift-error").textContent, /款項可能已扣除/);
     assert.equal(syncs.length, 2);
-    assert.equal(elements.get("gift-balance").textContent, "800 點");
+    assert.equal(elements.get("gift-balance").textContent, "NT$800");
   });
 });
 
@@ -1105,7 +1105,7 @@ test("每日領點：訪客隱藏；可領時只送事件，成功後採用伺�
     // 不需要直播中也能領。
     assert.equal(claim.hidden, false);
     assert.equal(claim.disabled, false);
-    assert.equal(claim.textContent, "領取今日點數");
+    assert.equal(claim.textContent, "每日領 NT$500");
     claim.click();
     claim.click();
     const sent = outgoing.filter((item) => item.event === "points:claim");
@@ -1117,7 +1117,7 @@ test("每日領點：訪客隱藏；可領時只送事件，成功後採用伺�
     daily = dailyState(true, { reset_in: 120 });
     acks[0](null, { ok: true, balance: 1500, amount: 500, daily });
     await settle();
-    assert.equal(elements.get("gift-balance").textContent, "1,500 點");
+    assert.equal(elements.get("gift-balance").textContent, "NT$1,500");
     assert.equal(claim.textContent, "明天再來");
     assert.equal(claim.disabled, true);
     const reset = [...timers].find(([, timer]) => timer.delay === 121000);
@@ -1128,7 +1128,7 @@ test("每日領點：訪客隱藏；可領時只送事件，成功後採用伺�
     reset[1].callback();
     await settle();
     assert.equal(syncs.length, 2);
-    assert.equal(claim.textContent, "領取今日點數");
+    assert.equal(claim.textContent, "每日領 NT$500");
     assert.equal(claim.disabled, false);
   });
 });
@@ -1152,7 +1152,7 @@ test("每日領點：伺服器回報已領時直接停用；另一分頁先領�
     claim.click();
     await settle();
     assert.equal(elements.get("gift-error").textContent, "今天已經領過點數，明天再來。");
-    assert.equal(elements.get("gift-balance").textContent, "1,500 點");
+    assert.equal(elements.get("gift-balance").textContent, "NT$1,500");
     assert.equal(claim.textContent, "明天再來");
     assert.equal(claim.disabled, true);
   });
@@ -1221,14 +1221,14 @@ test("觀眾頁以 zh-TW 語音念出本場禮物與留言；被瀏覽器擋下�
     socket.server("gift:show", { ...giftShow("stream-two"), message: "別場" });
     assert.equal(synth.spoken.length, 0, "其他場次不念");
     socket.server("gift:show", { ...giftShow("stream-one", "<b>乙</b>"), message: "加油" });
-    assert.equal(synth.spoken[0].text, "<b>乙</b>送了火箭：加油");
+    assert.equal(synth.spoken[0].text, "<b>乙</b>送了火箭，新台幣 200 元：加油");
     assert.equal(synth.spoken[0].lang, "zh-TW");
     synth.fail("not-allowed");
     assert.equal(unlock.hidden, false, "顯示「點一下啟用語音」");
     windowListeners.get("click")({ type: "click" });
     assert.equal(unlock.hidden, true);
     assert.equal(synth.spoken.length, 2);
-    assert.equal(synth.spoken[1].text, "<b>乙</b>送了火箭：加油");
+    assert.equal(synth.spoken[1].text, "<b>乙</b>送了火箭，新台幣 200 元：加油");
     synth.finish();
     const cancels = synth.cancelCount;
     toggle.click();
@@ -1269,17 +1269,17 @@ test("主播頁把本場禮物放大成卡片並念出；越貴停留越久，�
     socket.server("gift:show", { ...giftShow("stream-one", "觀眾甲"), gift: giftCatalog[0], message: "<b>第一則</b>" });
     socket.server("gift:show", { ...giftShow("stream-one", "觀眾乙"), gift: giftCatalog[3], message: null });
     socket.server("gift:show", { ...giftShow("stream-other"), message: "別場" });
-    assert.deepEqual(cardParts(stage), ["🌹", "觀眾甲", "送了 玫瑰・10 點", "<b>第一則</b>"]);
+    assert.deepEqual(cardParts(stage), ["🌹", "觀眾甲", "送了 玫瑰・NT$10", "<b>第一則</b>"]);
     assert.equal(empty.hidden, true);
     assert.equal(queueNote.hidden, false);
     assert.equal(queueNote.textContent, "還有 1 則排隊");
-    assert.equal(synth.spoken[0].text, "觀眾甲送了玫瑰：<b>第一則</b>");
+    assert.equal(synth.spoken[0].text, "觀眾甲送了玫瑰，新台幣 10 元：<b>第一則</b>");
     synth.finish();
-    assert.equal(synth.spoken[1].text, "觀眾乙送了皇冠");
+    assert.equal(synth.spoken[1].text, "觀眾乙送了皇冠，新台幣 500 元");
     const [[roseId, rose]] = [...timers].filter(([, timer]) => timer.delay === 5000);
     timers.delete(roseId);
     rose.callback();
-    assert.deepEqual(cardParts(stage), ["👑", "觀眾乙", "送了 皇冠・500 點"]);
+    assert.deepEqual(cardParts(stage), ["👑", "觀眾乙", "送了 皇冠・NT$500"]);
     assert.equal([...timers].filter(([, timer]) => timer.delay === 20000).length, 1, "皇冠停留 20 秒");
     assert.equal(queueNote.hidden, true);
     // 主播頁語音偏好與觀眾頁分開記住。
@@ -1325,7 +1325,7 @@ test("觀眾頁禮物特效一次播一則；關閉後立即清除、之後只�
     // 語音一次念一則：念完甲、乙之後輪到丙，不受特效開關影響。
     synth.finish();
     synth.finish();
-    assert.equal(synth.spoken.at(-1).text, "丙送了火箭", "語音照常");
+    assert.equal(synth.spoken.at(-1).text, "丙送了火箭，新台幣 200 元", "語音照常");
     socket.server("gift:leaderboard", { stream_id: "stream-one", version: 9, entries: [{ rank: 1, username: "丙", total: 200 }] });
     assert.equal(elements.get("gift-leaderboard").children.length, 1, "排行榜照常");
     toggle.click();

@@ -1,10 +1,11 @@
 /** 禮物畫面元件測試：使用假的 DOM 與計時器，不開啟瀏覽器。 */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
   GIFT_ALERT_LEVELS, GIFT_ALERT_RUSH_MS, LEADERBOARD_SIZE, MAX_GIFT_COMBO, MAX_QUEUED_GIFT_ALERTS,
-  GiftAlerts, Leaderboard, formatPoints, giftAlertDuration,
+  GiftAlerts, Leaderboard, formatPoints, formatTWD, giftAlertDuration,
 } from "../static/js/gifts.js";
 
 function node(tag = "div") {
@@ -198,7 +199,7 @@ test("排行榜只接受本場且 version 不比目前舊的資料，最多 5 �
   assert.equal(board.apply({ stream_id: "stream-two", version: 9, entries: entries(1) }), false, "其他場次不套用");
   assert.equal(board.apply({ stream_id: "stream-one", version: 5, entries: entries(7) }), true);
   assert.equal(list.children.length, LEADERBOARD_SIZE);
-  assert.deepEqual(list.children[0].children.map((part) => part.textContent), ["<b>觀眾0</b>", "1,000 點"]);
+  assert.deepEqual(list.children[0].children.map((part) => part.textContent), ["<b>觀眾0</b>", "NT$1,000"]);
   assert.equal(empty.hidden, true);
   assert.equal(board.apply({ stream_id: "stream-one", version: 4, entries: [] }), false, "較舊的 version 不覆蓋");
   assert.equal(list.children.length, LEADERBOARD_SIZE);
@@ -212,8 +213,27 @@ test("排行榜只接受本場且 version 不比目前舊的資料，最多 5 �
   assert.equal(empty.textContent, "開播後顯示本場排行榜。");
 }));
 
-test("點數以千分位顯示，非整數顯示佔位符號", () => {
-  assert.equal(formatPoints(1000), "1,000 點");
-  assert.equal(formatPoints(0), "0 點");
-  for (const value of [null, undefined, "1000", 1.5, NaN]) assert.equal(formatPoints(value), "—");
+test("formatTWD：金額用新台幣顯示（1 點 = NT$1），整數加千分位、0 也顯示，非整數顯示佔位符號", () => {
+  assert.equal(formatTWD(10), "NT$10");
+  assert.equal(formatTWD(500), "NT$500");
+  assert.equal(formatTWD(1000), "NT$1,000", "千分位");
+  assert.equal(formatTWD(1234567), "NT$1,234,567");
+  assert.equal(formatTWD(0), "NT$0");
+  for (const value of [null, undefined, "1000", 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(formatTWD(value), "—", String(value));
+  }
+});
+
+test("舊名稱 formatPoints 留著轉呼叫 formatTWD，其他分支不會壞", () => {
+  for (const value of [0, 10, 1000, 1.5, null]) assert.equal(formatPoints(value), formatTWD(value), String(value));
+});
+
+test("chat.js 裡的 formatTWD 和 gifts.js 的結果相同（chat.js 是一般 script，不能 import）", async () => {
+  const source = await readFile(new URL("../static/js/chat.js", import.meta.url), "utf8");
+  const match = source.match(/function formatTWD\(value\) \{\s*return ([^;]+);\s*\}/);
+  assert.ok(match, "chat.js 有 formatTWD");
+  const chatFormat = new Function("value", `return ${match[1]};`);
+  for (const value of [0, 10, 200, 1000, 1234567, 1.5, null, undefined, "1000", Number.NaN]) {
+    assert.equal(chatFormat(value), formatTWD(value), String(value));
+  }
 });

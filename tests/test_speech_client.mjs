@@ -44,11 +44,14 @@ function makeSpeaker({ active = true, ...options } = {}) {
 
 const gift = (sender, name = "火箭", message = null) => ({ sender, gift: { name, emoji: "🚀", price: 200 }, message });
 
-test("念出「某某送了某禮物：留言」；沒有留言時只念送禮", () => {
-  assert.equal(giftSpeechText(gift("小明", "火箭", "加油加油")), "小明送了火箭：加油加油");
-  assert.equal(giftSpeechText(gift("小明", "玫瑰")), "小明送了玫瑰");
-  assert.equal(giftSpeechText(gift("小明", "玫瑰", "   ")), "小明送了玫瑰");
-  assert.equal(giftSpeechText(gift("小明", "玫瑰", 123)), "小明送了玫瑰");
+test("念出「某某送了某禮物，新台幣 N 元：留言」；沒有留言時只念送禮與金額；價格不是正整數時不念金額", () => {
+  assert.equal(giftSpeechText(gift("小明", "火箭", "加油加油")), "小明送了火箭，新台幣 200 元：加油加油");
+  assert.equal(giftSpeechText(gift("小明", "玫瑰")), "小明送了玫瑰，新台幣 200 元");
+  assert.equal(giftSpeechText(gift("小明", "玫瑰", "   ")), "小明送了玫瑰，新台幣 200 元");
+  assert.equal(giftSpeechText(gift("小明", "玫瑰", 123)), "小明送了玫瑰，新台幣 200 元");
+  const priced = (price) => ({ sender: "小明", gift: { name: "皇冠", emoji: "👑", price } });
+  assert.equal(giftSpeechText(priced(1000)), "小明送了皇冠，新台幣 1000 元", "語音不加千分位");
+  for (const price of [undefined, null, 0, -5, 1.5, "500"]) assert.equal(giftSpeechText(priced(price)), "小明送了皇冠", String(price));
   for (const data of [null, {}, { sender: "甲" }, { sender: 1, gift: { name: "火箭" } }, gift(" ", "火箭")]) {
     assert.equal(giftSpeechText(data), "");
   }
@@ -61,17 +64,17 @@ test("使用 zh-TW 並優先選 zh-TW 語音，一次念一則，念完才念下
   assert.equal(speaker.say(gift("甲", "火箭", "第一則")), true);
   assert.equal(speaker.say(gift("乙", "玫瑰")), true);
   assert.equal(synth.spoken.length, 1);
-  assert.equal(synth.spoken[0].text, "甲送了火箭：第一則");
+  assert.equal(synth.spoken[0].text, "甲送了火箭，新台幣 200 元：第一則");
   assert.equal(synth.spoken[0].lang, SPEECH_LANG);
   assert.equal(synth.spoken[0].voice.name, "臺灣");
   synth.finish();
-  assert.deepEqual(synth.spoken.map((item) => item.text), ["甲送了火箭：第一則", "乙送了玫瑰"]);
+  assert.deepEqual(synth.spoken.map((item) => item.text), ["甲送了火箭，新台幣 200 元：第一則", "乙送了玫瑰，新台幣 200 元"]);
   // 一般錯誤（例如乙被其他語音中斷）略過這則，接著念下一則，不顯示啟用提示。
   speaker.say(gift("丙"));
   assert.equal(synth.spoken.length, 2);
   synth.fail("interrupted");
   assert.equal(synth.spoken.length, 3);
-  assert.equal(synth.spoken.at(-1).text, "丙送了火箭");
+  assert.equal(synth.spoken.at(-1).text, "丙送了火箭，新台幣 200 元");
   assert.equal(speaker.blocked, false);
 });
 
@@ -104,9 +107,9 @@ test("頁面還沒被點過時先顯示提示並保留佇列，點一下後依�
   speaker.unlock();
   assert.equal(speaker.blocked, false);
   assert.deepEqual(blocked, [true, false]);
-  assert.equal(synth.spoken[0].text, "甲送了火箭：先到");
+  assert.equal(synth.spoken[0].text, "甲送了火箭，新台幣 200 元：先到");
   synth.finish();
-  assert.equal(synth.spoken[1].text, "乙送了玫瑰");
+  assert.equal(synth.spoken[1].text, "乙送了玫瑰，新台幣 200 元");
   // 沒被擋時 unlock 不動作。
   speaker.unlock();
   assert.deepEqual(blocked, [true, false]);
@@ -120,9 +123,9 @@ test("瀏覽器回報 not-allowed 時改為被擋狀態，這則放回佇列最�
   synth.fail("not-allowed");
   assert.equal(speaker.blocked, true);
   assert.deepEqual(blocked, [true]);
-  assert.deepEqual(speaker.queue, ["甲送了火箭：被擋", "乙送了火箭"]);
+  assert.deepEqual(speaker.queue, ["甲送了火箭，新台幣 200 元：被擋", "乙送了火箭，新台幣 200 元"]);
   speaker.unlock();
-  assert.equal(synth.spoken.at(-1).text, "甲送了火箭：被擋");
+  assert.equal(synth.spoken.at(-1).text, "甲送了火箭，新台幣 200 元：被擋");
 });
 
 test("佇列最多 10 則，太多時丟掉最舊的；clear 取消語音並解除提示", () => {
@@ -130,7 +133,7 @@ test("佇列最多 10 則，太多時丟掉最舊的；clear 取消語音並解�
   const { speaker, synth, blocked } = makeSpeaker({ active: false });
   for (let index = 0; index < MAX_SPEECH_QUEUE + 3; index += 1) speaker.say(gift(`觀眾${index}`));
   assert.equal(speaker.queue.length, MAX_SPEECH_QUEUE);
-  assert.equal(speaker.queue[0], "觀眾3送了火箭");
+  assert.equal(speaker.queue[0], "觀眾3送了火箭，新台幣 200 元");
   speaker.clear();
   assert.equal(speaker.queue.length, 0);
   assert.equal(synth.cancelCount, 1);
@@ -149,7 +152,7 @@ test("瀏覽器沒有回報念完時，30 秒後取消這則並接著念下一�
   timers.delete(id);
   watchdog.callback();
   assert.equal(synth.cancelCount, 1);
-  assert.equal(synth.spoken.at(-1).text, "乙送了火箭");
+  assert.equal(synth.spoken.at(-1).text, "乙送了火箭，新台幣 200 元");
   // 被取消的那則之後才回報 canceled，不影響目前這則。
   synth.spoken[0].onerror?.({ error: "canceled" });
   assert.equal(speaker.current, synth.spoken[1]);
@@ -170,5 +173,5 @@ test("speak 丟出例外時不卡住，下一則仍可念", () => {
   assert.equal(speaker.current, null);
   throwing = false;
   speaker.say(gift("乙"));
-  assert.equal(synth.spoken.at(-1).text, "乙送了火箭");
+  assert.equal(synth.spoken.at(-1).text, "乙送了火箭，新台幣 200 元");
 });

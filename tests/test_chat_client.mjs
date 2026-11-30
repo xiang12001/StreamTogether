@@ -476,7 +476,7 @@ test("禮物行只以文字呈現，固定在收到當下最新訊息之後，�
   const row = elements.get("messages").children[3];
   assert.equal(row.className, "chat-message chat-gift");
   assert.equal(row.children[0].children[0].textContent, "<b>帳號</b>");
-  assert.equal(row.children[1].textContent, "🎁 送了 🚀 火箭（200 點）");
+  assert.equal(row.children[1].textContent, "🎁 送了 🚀 火箭（NT$200）");
 });
 
 test("禮物行另起一行以 textContent 顯示斗內留言；沒有留言或格式錯誤時不加留言行", () => {
@@ -490,7 +490,7 @@ test("禮物行另起一行以 textContent 顯示斗內留言；沒有留言或�
   assert.deepEqual(rowKeys(elements), ["1", "gift-7", "gift-8", "gift-9", "gift-10"]);
   const [, withMessage, ...withoutMessage] = elements.get("messages").children;
   assert.equal(withMessage.children.length, 3);
-  assert.equal(withMessage.children[1].textContent, "🎁 送了 🚀 火箭（200 點）");
+  assert.equal(withMessage.children[1].textContent, "🎁 送了 🚀 火箭（NT$200）");
   assert.equal(withMessage.children[2].className, "message-content gift-message");
   assert.equal(withMessage.children[2].textContent, xss);
   for (const row of withoutMessage) assert.equal(row.children.length, 2);
