@@ -348,6 +348,8 @@ sudo systemctl enable --now caddy
 
 `validate_caddy` 以已安裝的 Caddy 原生驗證，不啟動網站或申請實際憑證；Windows 未裝 Caddy 的靜態測試不能冒稱原生檢查通過。不執行 `caddy environ`、`caddy run --environ` 或全量環境列印。官方 systemd 操作見 [Keep Caddy Running](https://caddyserver.com/docs/running)。
 
+正式 MySQL 環境檔一律明確設定 `MULTIROOM_ENABLED=0`。缺值、空值、非法值與 `1` 都會讓部署預檢失敗。此規則不影響本機 SQLite 多房間。
+
 正式入口為 `deploy/wsgi.py`；由 systemd 載入外部設定，只信任 loopback Caddy 的代理資訊，Cookie 設 Secure。不用 `flask run`、本機 `allow_unsafe_werkzeug` 或公開 `python app.py` 來提供正式網站。
 
 ## 10. 部署後檢查與人工驗收（尚未執行）
