@@ -2,9 +2,13 @@
 
 import hashlib
 from pathlib import Path
+import re
+import tempfile
 import unittest
 
+from app import create_app
 from deploy import package_release
+from tests.helpers import login_user
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -61,7 +65,53 @@ class ThreeVendorTests(unittest.TestCase):
                 self.assertIn(digest, guide)
 
 
-GIFT_FX_ASSETS = ("static/js/gift-fx.js", "static/js/gift-3d.js")
+GIFT_FX_ASSETS = ("static/js/gift-fx.js", "static/js/gift-3d.js", "static/css/gift-fx.css")
+PAGES = {"watch": ("templates/watch.html", "js/watch.js", "static/js/watch.js"),
+         "studio": ("templates/broadcast.html", "js/broadcast.js", "static/js/broadcast.js")}
+
+
+def config(path):
+    return {"TESTING": True, "SECRET_KEY": "gift-3d-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
+            "SQLITE_PATH": str(path), "MULTIROOM_ENABLED": False, "WEBRTC_STUN_URLS": "",
+            "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
+
+
+class TemplateHookTests(unittest.TestCase):
+    """範本只加最小的掛勾：載入 gift-fx.js／gift-fx.css，主播後台多一個「預覽特效」選單。"""
+
+    def test_gift_fx_loads_before_the_page_script_and_styles_before_polish(self):
+        for page, (template, page_script, _) in PAGES.items():
+            head = (BASE_DIR / template).read_text(encoding="utf-8").split("</head>", 1)[0]
+            with self.subTest(page=page):
+                self.assertLess(head.index("js/gift-fx.js"), head.index(page_script),
+                                "gift-fx.js 要先建立 globalThis.StreamTogetherGiftFx")
+                self.assertLess(head.index("css/gift-fx.css"), head.index("css/polish.css"))
+                self.assertNotIn("vendor/three", head, "Three.js 第一次需要 3D 時才 dynamic import")
+
+    def test_rendered_pages_carry_the_hooks_and_the_studio_preview_menu(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        app = create_app(config(Path(directory.name) / "gift3d.sqlite3"))
+        watch = app.test_client().get("/watch").get_data(as_text=True)
+        studio = login_user(app, username="特效主播").get("/broadcast").get_data(as_text=True)
+        for page, html in (("watch", watch), ("studio", studio)):
+            with self.subTest(page=page):
+                self.assertIn("js/gift-fx.js", html)
+                self.assertIn("css/gift-fx.css", html)
+                self.assertEqual(html.count('id="gift-fx-toggle"'), 1)
+                self.assertEqual(html.count('id="gift-layer"'), 1)
+        self.assertEqual(studio.count('id="gift-preview"'), 1)
+        menu = studio.split('id="gift-preview"', 1)[1].split("</select>", 1)[0]
+        self.assertEqual(re.findall(r'<option value="(\w*)"', menu), ["", "crown", "rocket", "cake", "rose"])
+        self.assertNotIn('id="gift-preview"', watch, "預覽特效只在主播後台")
+
+    def test_page_scripts_only_use_the_global_hook(self):
+        for page, (_, _, script) in PAGES.items():
+            source = (BASE_DIR / script).read_text(encoding="utf-8")
+            imports = "\n".join(line for line in source.splitlines() if line.startswith("import ") or " from \"" in line)
+            with self.subTest(page=page):
+                self.assertIn(f'globalThis.StreamTogetherGiftFx?.attach({{ page: "{page}"', source)
+                self.assertNotRegex(imports, r"gift-fx|gift-3d|three", "Codex 的頁面測試只認既有的 import")
 
 
 class GiftEffectsReleaseTests(unittest.TestCase):

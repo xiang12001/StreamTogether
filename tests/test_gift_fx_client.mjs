@@ -548,13 +548,23 @@ test("頁面掛勾：只接受觀看頁與主播頁，回傳和 GiftAlerts 用�
   assert.equal(fx.mode, "3d");
 });
 
-test("每段 3D 演出記下幀時間（量測用）", async () => {
+test("每段 3D 演出記下幀時間（量測用）；全域掛勾的 stats() 只回傳副本", async () => {
   const { fx, clock, engine } = makeFx();
   fx.show(gift("甲", "rose", 10));
   await settle();
   for (let time = 0; time <= 1000; time += 20) engine().options.onFrame(time);
   clock.advance(2500);
   assert.deepEqual(fx.history.at(-1), { tier: "rose", frames: 50, averageMs: 20, maxMs: 20 });
+  const doc = makeDocument();
+  const attached = globalThis.StreamTogetherGiftFx.attach({
+    page: "watch", alerts: makeAlerts(doc), doc, win: makeWindow(), storage: makeStorage(), session: makeStorage(),
+  });
+  attached.history.push({ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 });
+  const stats = globalThis.StreamTogetherGiftFx.stats();
+  assert.deepEqual(stats, { page: "watch", mode: "3d", degraded: null,
+    history: [{ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 }] });
+  stats.history[0].frames = 0;
+  assert.equal(attached.history[0].frames, 10, "改副本不影響實際紀錄");
 });
 
 test("gift-fx.js 不碰主播送出的影像（filter-canvas／captureStream）", async () => {

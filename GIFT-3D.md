@@ -9,7 +9,7 @@
 | 1 | Three.js vendor 檔、雜湊測試、打包清單 | 完成 |
 | 2 | `gift-fx.js`：決定 3D 或平面、排隊、連送、三段偏好、退路判斷 | 完成（還沒接到頁面） |
 | 3 | `gift-3d.js`：四種等級的 3D 演出、資源釋放 | 完成（還沒接到頁面） |
-| 4 | 範本與頁面掛勾、「禮物特效」三段按鈕、主播後台「預覽特效」 | 未開始 |
+| 4 | 範本與頁面掛勾、「禮物特效」三段按鈕、主播後台「預覽特效」 | 完成 |
 | 5 | 完整回歸、5006 埠實機量測（幀時間、webrtc 統計）、人工驗收步驟 | 未開始 |
 
 ## 第三方函式庫：Three.js
@@ -108,6 +108,67 @@
   - `webglcontextlost` 會阻止預設處理、停止演出並通知 gift-fx.js。
   - 演出中發生錯誤時也停下來並通知，改用平面特效。
   - `dispose()` 釋放 renderer、共用貼圖與環境圖，並立即釋放 WebGL context。
+
+## 頁面掛勾
+
+| 檔案 | 改了什麼 |
+|---|---|
+| `templates/watch.html`、`templates/broadcast.html` | 只新增：`gift-fx.js` 放在 `watch.js`／`broadcast.js` 正前面；`gift-fx.css` 放在 `chat-compact.css` 前面。兩處都避開 #93 改過的行 |
+| `templates/broadcast.html` | 多一個「預覽特效」選單（`#gift-preview`），放在「禮物特效」按鈕旁 |
+| `static/js/watch.js`、`static/js/broadcast.js` | `const gifts = 掛勾 ?? GiftAlerts`；按鈕的兩個函式各加一行「交給 gift-fx.js」。沒有新的 import 或元素查詢 |
+| `static/css/gift-fx.css` | 畫布、文字層、×N 跳動、預覽選單 |
+| `deploy/package_release.py` | 新檔案加進正式封裝清單 |
+
+- **Three.js 的載入**：範本不載入，第一次需要 3D 時才由 `gift-fx.js` dynamic import。
+- **3D 畫布的位置**：由 `gift-fx.js` 插在 `#gift-layer` 後面，和主播送出影像用的 `#filter-canvas` 是不同的元素。
+- **gift-fx.js 沒載入時**：`watch.js`／`broadcast.js` 照舊是「禮物特效：開／關」兩段，Codex 的 `tests/test_media_pages.mjs` 測的就是這個情況。
+- **量測用的唯讀資訊**：`globalThis.StreamTogetherGiftFx.stats()` 回傳目前模式、改用平面的原因，以及最近幾段 3D 演出的幀時間（rAF 間隔）。
+
+## 人工驗收（本機 5006 埠）
+
+準備：
+1. 在 `feature/gift-3d` 的 worktree 用全新的暫存 SQLite 開網站：
+
+   ```powershell
+   $env:DATABASE_BACKEND = 'sqlite'
+   $env:SQLITE_PATH = "$env:TEMP\st-gift3d-$(Get-Date -Format yyyyMMddHHmmss).sqlite3"
+   $env:MULTIROOM_ENABLED = '0'
+   $env:PORT = '5006'
+   $env:SECRET_KEY = [guid]::NewGuid().ToString('N') * 2
+   & <repo 根目錄>\.venv\Scripts\python.exe app.py
+   ```
+
+2. **主播**：Chrome 一般視窗開 `http://127.0.0.1:5006/register`，註冊新帳號，到 `/broadcast` 按「開始直播」。
+3. **觀眾**：另一個 Chrome 個人資料開 `/register`，註冊新帳號（1000 點），到 `/watch`，按「領取今日點數」（＋500，共 1500 點）。
+
+步驟：
+1. 觀看頁的「禮物特效」按鈕寫「禮物特效：3D」。
+2. 依序送禮，確認演出。四種共 760 點，1500 點夠用：
+   - 玫瑰（10 點）：約 2.5 秒，從右上方旋轉飛入，花瓣炸開飄落。
+   - 蛋糕（50 點）：約 3.5 秒，彈跳落下，蠟燭火焰閃爍，兩側噴彩帶。
+   - 火箭（200 點）：約 4 秒，從左下飛過，有火焰與煙霧，在空中炸成紫金色煙火。
+   - 皇冠（500 點）：約 5 秒，畫面變暗、光束、金屬皇冠旋轉降落、寶石光暈、金幣雨、落地時輕微震動。
+   - 每段下方都有「名字 送了 禮物」。
+3. **連送**：快速連按 3 次玫瑰。玫瑰不重播，多一圈亮點，×2、×3 會跳動。
+4. **按鈕三段**：
+   - 按一下變「簡易」，送禮時是原本的平面橫幅。
+   - 再按變「關」，送禮時不顯示特效（聊天室與排行榜照常）。
+   - 再按回「3D」。重新整理後記得最後的選擇。
+5. **主播後台**：
+   - 預覽上的禮物特效預設「簡易」（平面）。
+   - 「預覽特效」選單選每一級，只在主播預覽上播 3D；觀眾頁沒有任何變化，點數不變。
+6. **退路**：
+   - 減少動態：觀眾頁 F12 → 右上角 ⋮ → More tools → Rendering → 「Emulate CSS media feature prefers-reduced-motion」選 reduce，送禮應改成平面。
+   - WebGL 遺失：播放 3D 時在觀眾頁 Console 執行
+     `document.querySelector('.gift-3d-canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`。
+     應立刻改用平面，按鈕的滑鼠提示寫出原因，之後都用平面。
+   - 太慢：F12 → Performance → CPU 選「20× slowdown」，連送幾個大禮物。連續約 3 秒變慢後，自動改用平面，重新整理後這個分頁仍是平面；關掉分頁重開才恢復。
+7. **分頁隱藏**：連送幾個禮物後切到別的分頁 30 秒再回來。正在播的接著播完，排隊太久的不會補播。
+8. **劇場模式**：演出中切換劇場模式，畫面跟著放大，不會變形太久。
+
+量測（結果寫回 PR）：
+- **幀時間**：觀眾頁 F12 → Performance 錄製，送一個禮物，演出結束後停止。看 Frames 的平均幀時間；`globalThis.StreamTogetherGiftFx.stats()` 也會列出每段的平均與最大幀時間。
+- **WebRTC**：觀眾的 Chrome 先開 `chrome://webrtc-internals`，送皇冠，看 inbound-rtp（video）的 framesDropped 與 jitterBufferDelay／jitterBufferEmittedCount 有沒有明顯變化。
 
 ## 接手說明
 

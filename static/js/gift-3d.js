@@ -830,6 +830,8 @@ export class Gift3DEngine {
     this.elapsed += dt * 1000;
     const t = Math.min(1, this.elapsed / this.duration);
     try {
+      // 演出中切換劇場模式或縮放視窗：畫布大小變了就重設（沒變時直接略過）。
+      this.resize();
       show.update(t, dt);
       const shake = show.shake(t);
       const offset = () => (shake > 0 ? (this.random() - 0.5) * 2 * shake : 0);

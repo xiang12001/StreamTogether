@@ -592,11 +592,23 @@ export class GiftFx {
   }
 }
 
+let attached = null;
+
 /** watch.js（page: "watch"）／broadcast.js（page: "studio"）的掛勾：回傳和 GiftAlerts 用法相同的物件。 */
 export function attachGiftFx({ page, alerts, toggle = null, doc = globalThis.document, ...options } = {}) {
   if (!Object.hasOwn(DEFAULT_GIFT_FX_MODE, page) || !alerts) return null;
   const preview = page === "studio" ? doc?.getElementById?.("gift-preview") ?? null : null;
-  return new GiftFx({ page, alerts, toggle, preview, doc, ...options });
+  attached = new GiftFx({ page, alerts, toggle, preview, doc, ...options });
+  return attached;
 }
 
-globalThis.StreamTogetherGiftFx = Object.freeze({ attach: (options) => attachGiftFx(options) });
+// 量測與除錯用（唯讀）：目前模式、改用平面的原因，以及最近幾段 3D 演出的幀時間。
+export function giftFxStats() {
+  if (!attached) return null;
+  return {
+    page: attached.page, mode: attached.mode, degraded: attached.degradedReason,
+    history: attached.history.map((item) => ({ ...item })),
+  };
+}
+
+globalThis.StreamTogetherGiftFx = Object.freeze({ attach: (options) => attachGiftFx(options), stats: giftFxStats });
