@@ -114,6 +114,8 @@ def validate_settings(settings):
     errors += validate_turn(settings)
     if str(settings.get("COHOST_ENABLED") or "1") not in ("0", "1"):
         errors.append("COHOST_ENABLED：只能是 0 或 1（連麥功能開關，預設 1）。")
+    if str(settings.get("DEMO_SAFE_MODE") or "0") not in ("0", "1"):
+        errors.append("DEMO_SAFE_MODE：只能是 0 或 1（Demo 安全模式，預設 0）。")
     limit = str(settings.get("VIEWER_LIMIT") or "0").strip()
     if not limit.isdigit() or not 0 <= int(limit) <= 1000:
         errors.append("VIEWER_LIMIT：必須是 0 至 1000 的整數（0 代表不限制，建議 12）。")

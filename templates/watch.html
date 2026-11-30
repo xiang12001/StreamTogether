@@ -23,8 +23,10 @@
     <script type="module" src="{{ url_for('static', filename='js/stats-report.js') }}"></script>
     {# 點歌（songs.js，#57）須在 watch.js 之前：它建立 globalThis.StreamTogetherSongs。 #}
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
-    {# 熱度列車（hype.js，#59）須在 watch.js 之前：它建立 globalThis.StreamTogetherHype。 #}
+    {# 熱度列車（hype.js，#59）須在 watch.js 之前：它建立 globalThis.StreamTogetherHype。Demo 安全模式（DEMO_SAFE_MODE=1）不載入。 #}
+    {% if config.HYPE_ENABLED %}
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
+    {% endif %}
     {# 直播分類標籤（stream-category.js，#72）須在 watch.js 之前：它建立 globalThis.StreamTogetherCategoryTag。 #}
     <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
     {# 延遲測試的聲音（latency-audio.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLatencyAudio。 #}

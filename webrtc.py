@@ -111,6 +111,8 @@ class LiveRoom:
     stream_chat: int = 0
     # 上一場的摘要（停播時留下，只給同一次登入的主播讀取；下一次開播時清除）。
     last_summary: dict | None = None
+    # 最近 20 次停播的原因（第 2 段 C3）：{ reason, stream（場次前 8 碼）, seconds, at }；只在記憶體，給測試與維運查看。
+    stop_reasons: deque = field(default_factory=lambda: deque(maxlen=20))
     # 主播斷線寬限（#22）：None，或 {generation, deadline（monotonic）, deadline_ms（Unix 毫秒）, event}。
     # 寬限期間 broadcaster_id 仍是已斷線的舊 SID，stream_id、配對、標題、縮圖等都保留。
     reconnecting: dict | None = None
@@ -352,10 +354,17 @@ def register_webrtc_handlers(socketio):
                 "connection_id": connection_id,
             }, live_room.broadcaster_id)
 
-    def stop(live_room):
+    def stop(live_room, reason="unknown"):
         # 本場摘要（#25）：停播、主播斷線或登出都留下，只有同一次登入的主播能讀取（audience.py）。
         if live_room.stream_id is not None:
             ended = live_room.now_ms()
+            # 停播原因（第 2 段 C3）：追查「主播自己停播」用。只記原因、場次編號前 8 碼與時長，不記帳號、連線或位址。
+            # 主播自己按停止是 info；斷線、寬限到期、登出等其他原因是 warning（正式環境的日誌預設只留 warning 以上）。
+            seconds = round(max(0, ended - live_room.started_at) / 1000) if live_room.started_at is not None else None
+            live_room.stop_reasons.append({"reason": reason, "stream": live_room.stream_id[:8], "seconds": seconds,
+                                           "at": ended})
+            log = current_app.logger.info if reason == "host_stop" else current_app.logger.warning
+            log("停播：原因=%s 場次=%s 時長=%s 秒", reason, live_room.stream_id[:8], seconds)
             live_room.last_summary = {
                 "token": live_room.broadcaster_session_id, "stream_id": live_room.stream_id,
                 "title": live_room.title, "started_at": live_room.started_at, "ended_at": ended,
@@ -431,7 +440,7 @@ def register_webrtc_handlers(socketio):
         with live_room.lock:
             grace = live_room.reconnecting
             if grace is not None and grace["generation"] == generation:
-                stop(live_room)
+                stop(live_room, "grace_expired")
 
     def expire_grace(live_room):
         """測試與維運用：寬限期限已過就停播；回傳是否停播。呼叫端不必持有 lock。"""
@@ -439,7 +448,7 @@ def register_webrtc_handlers(socketio):
             grace = live_room.reconnecting
             if grace is None or live_room.clock() < grace["deadline"]:
                 return False
-            stop(live_room)
+            stop(live_room, "grace_expired")
             return True
 
     def publisher_authorization(live_room, require_owner=False):
@@ -454,7 +463,7 @@ def register_webrtc_handlers(socketio):
         token_hash = session_token_hash()
         if user is None or (require_owner and token_hash != live_room.broadcaster_session_id):
             if live_room.broadcaster_id == request.sid:
-                stop(live_room)
+                stop(live_room, "auth_lost")
             return {"ok": False, "code": "AUTH_REQUIRED", "error": "請登入後開始直播。"}, None
         context = active_room()
         if context is not None and user["id"] != context.owner_user_id:
@@ -491,7 +500,7 @@ def register_webrtc_handlers(socketio):
                     return {"ok": True, "state": live_room.state(), **resume_fields(live_room)}
                 # 寬限期間同一位主播重新開播（例如重新整理主播頁，新頁面沒有 resume_token）：結束舊場、開新場。
                 if live_room.reconnecting is not None and user["id"] == live_room.broadcaster_user_id:
-                    stop(live_room)
+                    stop(live_room, "restarted_during_grace")
                 else:
                     return _failure("目前已有主播正在直播。")
             live_room.viewers.discard(request.sid)
@@ -538,7 +547,7 @@ def register_webrtc_handlers(socketio):
                 return failure
             if not broadcaster_matches(live_room, data) and not token_matches(live_room, data):
                 return _failure("直播已結束，或此連線不是目前主播。")
-            stop(live_room)
+            stop(live_room, "host_stop")
             return {"ok": True}
 
     def broadcast_media(data=None):
@@ -688,7 +697,8 @@ def register_webrtc_handlers(socketio):
                 if reason in GRACE_REASONS and live_room.stream_id is not None and live_room.reconnecting is None:
                     begin_grace(live_room)
                 else:
-                    stop(live_room)
+                    # 斷線原因（例如 client namespace disconnect＝關頁或主播頁主動斷線；寬限中又斷線＝transport close）。
+                    stop(live_room, f"disconnect:{reason or 'unknown'}" + (":during_grace" if live_room.reconnecting is not None else ""))
             elif request.sid in live_room.viewers:
                 live_room.viewers.discard(request.sid)
                 live_room.viewer_accounts.pop(request.sid, None)
@@ -705,7 +715,7 @@ def register_webrtc_handlers(socketio):
         live_room = room()
         with live_room.lock:
             if live_room.broadcaster_session_id == token_hash:
-                stop(live_room)
+                stop(live_room, "logout")
             # 登出的觀看分頁改算訪客（#25）：連線還在，但不再代表那個帳號。
             changed = False
             for sid, account in live_room.viewer_accounts.items():
@@ -767,7 +777,7 @@ def register_webrtc_handlers(socketio):
                 return {"ok": False, "code": "RESUME_REJECTED", "error": "無法恢復這一場直播。"}
             grace = live_room.reconnecting
             if grace is not None and live_room.clock() >= grace["deadline"]:
-                stop(live_room)
+                stop(live_room, "grace_expired")
                 return {"ok": False, "code": "RESUME_EXPIRED", "error": "恢復逾時，直播已結束，請重新開播。"}
             cancel_grace(live_room)
             live_room.broadcaster_id = request.sid

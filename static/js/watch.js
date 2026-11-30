@@ -721,8 +721,20 @@ socket.on("viewers:count", (data) => { renderViewerCount(data?.count); });
 // 即時字幕（captions.js，由 watch.html 在這個檔案之前載入）：這裡只轉交事件，圖層、場次與開關由它處理；沒載入時不動作。
 socket.on("caption:show", (data) => { if (roomState.live) globalThis.StreamTogetherCaptions?.show(data); });
 
+// 自動重新連線（第 2 段 C2）：不再兩次後就放棄；第一次照呼叫端的等待時間，之後 2、4、8、15、30 秒（最多 30 秒）一直試，
+// 網路斷 30 秒以上恢復後也會自己接回。觀眾隨時可以按「重新連線」立刻再試。
+const RETRY_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000];
+
+function retryWait(delay) {
+  return automaticRetries === 0 ? delay : RETRY_BACKOFF_MS[Math.min(automaticRetries - 1, RETRY_BACKOFF_MS.length - 1)];
+}
+
 function scheduleRetry(value, delay) {
   clearTimeout(retryTimer);
+  const wait = retryWait(delay);
+  if (automaticRetries >= 2) {
+    status.textContent = `影音連線中斷，${Math.max(1, Math.round(wait / 1000))} 秒後自動再試（第 ${automaticRetries + 1} 次）；也可以按「重新連線」。`;
+  }
   retryTimer = setTimeout(() => {
     if (!isCurrent(value) || !socket.connected) return;
     // 主播恢復中（#22）：現在重新配對主播也收不到，等恢復後再做。
@@ -730,14 +742,18 @@ function scheduleRetry(value, delay) {
       needsRepair = true;
       return;
     }
-    if (automaticRetries >= 2) {
-      error.textContent = "影音連線未成功，請按重新連線；不同網路可能需要後續 TURN 中繼。";
-      return;
-    }
     automaticRetries += 1;
     void reconnect();
-  }, delay);
+  }, wait);
 }
+
+// 網路恢復（瀏覽器的 online 事件）：影音沒有連著就立刻重新連線，不等退避時間。
+window.addEventListener("online", () => {
+  if (!socket.connected || !roomState.live || retrying || hostRecovering !== null) return;
+  if (peer && peer.session.pc.connectionState === "connected") return;
+  automaticRetries = 0;
+  void reconnect();
+});
 
 function signal(event, value, payload) {
   if (!isCurrent(value)) return Promise.resolve();
@@ -833,7 +849,7 @@ socket.on("peer:prepare", (info) => {
         automaticRetries = 0;
         error.textContent = "";
       } else if (state === "disconnected") {
-        status.textContent = "影音暫時中斷，正在等待恢復…";
+        status.textContent = "影音暫時中斷（網路不穩），正在等待恢復…";
         scheduleRetry(value, 5000);
       } else if (state === "failed") {
         status.textContent = "影音連線失敗，正在嘗試重新連線…";
@@ -946,7 +962,8 @@ socket.on("disconnect", () => {
   renderHeading();
   updateControls();
 });
-socket.on("connect_error", () => { error.textContent = "無法連到影音服務，請確認伺服器後重新整理。"; });
+// 連不到網站時 Socket.IO 會自己一直重試（第 2 段 C2）：說明會自動接回，不要叫觀眾重新整理；連上後 connect 會清掉這行。
+socket.on("connect_error", () => { error.textContent = "暫時連不到網站，正在自動重試；網路恢復後會自己接回，不用重新整理。"; });
 window.addEventListener("pagehide", () => {
   pageActive = false;
   lifecycle += 1;

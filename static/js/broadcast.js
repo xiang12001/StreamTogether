@@ -1856,6 +1856,8 @@ async function resumeBroadcast(recovery) {
 }
 
 socket.on("connect", () => {
+  // 連上了：清掉「暫時連不到網站」的提示（其他錯誤訊息保留）。
+  if (error.textContent.startsWith("暫時連不到網站")) error.textContent = "";
   const recovery = globalThis.StreamTogetherResume;
   // 本機寬限逾時或寬限中按了停止：重新連上後通知伺服器結束那一場，不必等伺服器自己的期限。
   const pending = recovery?.takePendingStop();
@@ -1894,7 +1896,8 @@ socket.on("disconnect", (reason) => {
   updateControls();
 });
 socket.on("connect_error", () => {
-  error.textContent = "暫時無法連到影音服務，請確認伺服器後重新整理。";
+  // Socket.IO 會自己一直重試（第 2 段 C2）；直播中斷線時由恢復流程（#22）接回同一場，不要叫主播重新整理。
+  error.textContent = "暫時連不到網站，正在自動重試；網路恢復後會自己接回，請不要重新整理或關閉這一頁。";
   updateControls();
 });
 window.addEventListener("pagehide", () => {
