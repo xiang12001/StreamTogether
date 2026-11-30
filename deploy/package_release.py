@@ -81,7 +81,7 @@ PRODUCTION_ASSET_FILES = (
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
     # 3D 禮物特效（GIFT-3D.md）：gift-fx.js 調度；Three.js r185（npm three@0.185.1，MIT）第一次播 3D 時才載入。
-    "static/js/gift-fx.js",
+    "static/js/gift-fx.js", "static/js/gift-3d.js",
     "static/js/vendor/three/three.module.min.js", "static/js/vendor/three/three.core.min.js",
     "static/js/vendor/three/RoomEnvironment.js", "static/js/vendor/three/LICENSE.txt",
 )

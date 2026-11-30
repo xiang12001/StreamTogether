@@ -61,7 +61,7 @@ class ThreeVendorTests(unittest.TestCase):
                 self.assertIn(digest, guide)
 
 
-GIFT_FX_ASSETS = ("static/js/gift-fx.js",)
+GIFT_FX_ASSETS = ("static/js/gift-fx.js", "static/js/gift-3d.js")
 
 
 class GiftEffectsReleaseTests(unittest.TestCase):

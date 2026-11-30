@@ -43,6 +43,7 @@ export const DEGRADE_REASONS = Object.freeze({
   "context-lost": "顯示卡的 WebGL 暫時無法使用",
   slow: "畫面更新太慢（連續幾秒每幀超過 33 毫秒）",
   "load-failed": "3D 元件載入失敗",
+  error: "3D 特效發生錯誤",
 });
 const PREVIEW_SENDER = "預覽";
 // 與 gifts.js 的 GiftAlerts 相同：伺服器算出的名字顏色，格式不符就不套用。
@@ -372,6 +373,7 @@ export class GiftFx {
             pixelRatio: Math.min(Number(this.win?.devicePixelRatio) || 1, PIXEL_RATIO_CAP[this.page]),
             onFrame: (time) => this.frame(time),
             onContextLost: () => this.degrade("context-lost"),
+            onError: () => this.degrade("error"),
           });
         } catch (error) {
           // 建立 WebGLRenderer 失敗（例如顯示卡驅動不支援）：和沒有 WebGL 一樣處理。
