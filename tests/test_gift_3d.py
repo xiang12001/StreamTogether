@@ -113,6 +113,15 @@ class TemplateHookTests(unittest.TestCase):
                 self.assertIn(f'globalThis.StreamTogetherGiftFx?.attach({{ page: "{page}"', source)
                 self.assertNotRegex(imports, r"gift-fx|gift-3d|three", "Codex 的頁面測試只認既有的 import")
 
+    def test_only_the_studio_passes_viewer_sessions_for_the_outbound_safeguard(self):
+        def attach_call(script):
+            source = (BASE_DIR / script).read_text(encoding="utf-8")
+            return source.split("globalThis.StreamTogetherGiftFx?.attach(", 1)[1].split("?? null", 1)[0]
+
+        self.assertIn("sessions: () => [...peers.values()].map((peer) => peer.session)",
+                      attach_call(PAGES["studio"][2]), "主播頁的保險要讀每位觀眾連線的 getStats")
+        self.assertNotIn("sessions", attach_call(PAGES["watch"][2]), "觀看頁不送影像，沒有保險")
+
 
 class GiftEffectsReleaseTests(unittest.TestCase):
     def test_release_lists_include_vendor_files_and_guide(self):

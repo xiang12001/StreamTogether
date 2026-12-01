@@ -54,7 +54,9 @@ let giftFxEnabled = loadDanmakuPreference(GIFT_FX_PREFERENCE_KEY);
 const flatGifts = new GiftAlerts(document.getElementById("gift-layer"), { enabled: giftFxEnabled });
 // 3D 禮物特效（gift-fx.js，由 broadcast.html 在這個檔案之前載入）：有載入時由它接手預覽上的特效、「禮物特效」按鈕
 // （3D／簡易／關，主播頁也預設 3D）與「預覽特效」選單；動畫只疊在預覽上，不畫進送出的 canvas。沒載入時照舊。
-const giftFx = globalThis.StreamTogetherGiftFx?.attach({ page: "studio", alerts: flatGifts, toggle: giftFxToggle }) ?? null;
+// sessions：播 3D 時 gift-fx.js 每秒看一次送給觀眾的影像，明顯變慢或受 CPU 限制就改用平面（只讀 getStats）。
+const giftFx = globalThis.StreamTogetherGiftFx?.attach({ page: "studio", alerts: flatGifts, toggle: giftFxToggle,
+  sessions: () => [...peers.values()].map((peer) => peer.session) }) ?? null;
 const gifts = giftFx ?? flatGifts;
 const leaderboard = new Leaderboard(
   document.getElementById("gift-leaderboard"), document.getElementById("gift-leaderboard-empty"),

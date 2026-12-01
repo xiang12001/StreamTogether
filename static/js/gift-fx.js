@@ -8,6 +8,8 @@
  * 編譯四級的著色器。偏好是簡易／關、減少動態或沒有 WebGL 時不暖機。暖機完成前收到的禮物直接用平面特效，不等；
  * 載入失敗就一直用平面特效，頁面不會壞。
  * 寄件人名稱與 ×N 一律用 textContent；動畫只在頁面上的 canvas，不畫進主播送出的影像。
+ * 主播頁的保險：broadcast.js 傳入 sessions 時，播 3D 期間每秒用 getStats 看送出的影像；每秒影格連續 2 秒少於開演時的
+ * 60%，或 qualityLimitationReason 連續 2 次變成 cpu，就改用平面特效並記在 sessionStorage（這次瀏覽，不寫 localStorage）。
  */
 import { GIFT_ALERT_RUSH_MS, MAX_GIFT_COMBO, MAX_QUEUED_GIFT_ALERTS } from "./gifts.js";
 
@@ -45,16 +47,29 @@ export const GIFT_FX_MODE_KEYS = Object.freeze({
 // 原本的兩段開關（loadDanmakuPreference 的 "on"／"off"）；換成三段後仍尊重「關」，也同步寫回，
 // 這樣 gift-fx.js 沒載入時，watch.js／broadcast.js 自己的開關也記得。
 export const LEGACY_GIFT_FX_KEYS = Object.freeze({ watch: "streamtogether.giftfx", studio: "streamtogether.giftfx.studio" });
-// 自動降級（幀時間過長）記在 sessionStorage：這次瀏覽（含重新整理）都用平面特效，關掉分頁後重來。
+// 自動降級（幀時間過長、主播送出的影像變慢）記在 sessionStorage：這次瀏覽（含重新整理）都用平面特效，
+// 關掉分頁後重來；不寫進 localStorage。
 export const GIFT_FX_DEGRADED_KEY = "streamtogether.giftfx.degraded";
 export const DEGRADE_REASONS = Object.freeze({
   "no-webgl": "這個瀏覽器不支援 WebGL",
   "reduced-motion": "系統設定了減少動態效果",
   "context-lost": "顯示卡的 WebGL 暫時無法使用",
   slow: "畫面更新太慢（連續幾秒每幀超過 33 毫秒）",
+  outbound: "播 3D 特效時送給觀眾的影像變慢（每秒影格明顯變少，或編碼受 CPU 限制）",
   "load-failed": "3D 元件載入失敗",
   error: "3D 特效發生錯誤",
 });
+// 主播頁的保險：播 3D 特效時每秒看一次送出的影像（getStats 的 outbound-rtp，video）。門檻與依據見 GIFT-3D.md
+// 「主播端量測」：量測中，頁面第一個禮物（3D、簡易、關都有）會有一秒明顯變少，但沒有連續兩秒；也從沒受 CPU 限制。
+export const OUTBOUND_SAMPLE_MS = 1000;
+// 每秒送出的影格少於開演時的 60%（例如 30 → 18 以下）……
+export const OUTBOUND_FPS_RATIO = 0.6;
+// ……連續 2 秒才算。
+export const OUTBOUND_SLOW_SAMPLES = 2;
+// 或 qualityLimitationReason 連續 2 次是 cpu（開演時不是 cpu）。
+export const OUTBOUND_CPU_SAMPLES = 2;
+// 開演時每秒影格低於這個值（例如畫面不動的螢幕分享）不比影格數，只看 CPU 限制。
+export const OUTBOUND_MIN_BASELINE_FPS = 15;
 const PREVIEW_SENDER = "預覽";
 // 與 gifts.js 的 GiftAlerts 相同：伺服器算出的名字顏色，格式不符就不套用。
 const NAME_COLOR_PATTERN = /^#[0-9a-f]{6}$/;
@@ -168,6 +183,88 @@ export class FrameMonitor {
   }
 }
 
+/** 從 getStats() 的結果取出送出的影像（outbound-rtp、video）；有多路時取編碼最多的那一路。沒有就回傳 null。 */
+export function outboundVideo(report) {
+  let best = null;
+  try {
+    for (const item of report?.values?.() ?? []) {
+      if (item?.type !== "outbound-rtp" || item.kind !== "video" || !Number.isFinite(item.framesEncoded)) continue;
+      if (!best || item.framesEncoded > best.framesEncoded) best = item;
+    }
+  } catch {
+    return null;
+  }
+  if (!best || !Number.isFinite(best.timestamp)) return null;
+  return {
+    timestamp: best.timestamp, framesEncoded: best.framesEncoded,
+    fps: Number.isFinite(best.framesPerSecond) ? best.framesPerSecond : null,
+    reason: typeof best.qualityLimitationReason === "string" ? best.qualityLimitationReason : null,
+  };
+}
+
+/**
+ * 主播頁的保險：開演時記下每個連線送出影像的基準（Chrome 算的每秒影格 framesPerSecond、限制原因），
+ * 之後每次取樣和基準比。回傳 null、"fps"（連續 slowSamples 次、所有比得到的連線每秒送出的影格都低於基準的 ratio）
+ * 或 "cpu"（連續 cpuSamples 次有連線受 CPU 限制，而它開演時不是）。
+ * 頻寬受限（網路的問題）與開演時影格太少（畫面不動的螢幕分享）的連線不比影格數；新加入的連線這次只記基準。
+ */
+export class OutboundMonitor {
+  constructor({
+    ratio = OUTBOUND_FPS_RATIO, slowSamples = OUTBOUND_SLOW_SAMPLES, cpuSamples = OUTBOUND_CPU_SAMPLES,
+    minBaseline = OUTBOUND_MIN_BASELINE_FPS,
+  } = {}) {
+    this.ratio = ratio;
+    this.slowSamples = slowSamples;
+    this.cpuSamples = cpuSamples;
+    this.minBaseline = minBaseline;
+    this.reset();
+  }
+
+  reset() {
+    this.baseline = new Map();
+    this.previous = new Map();
+    this.slow = 0;
+    this.cpu = 0;
+    this.lastRatio = null;
+  }
+
+  // samples：Map（連線 → outboundVideo() 的結果）。
+  update(samples) {
+    let compared = 0;
+    let slow = 0;
+    let cpu = false;
+    let worst = null;
+    for (const [key, sample] of samples) {
+      const base = this.baseline.get(key);
+      const previous = this.previous.get(key);
+      this.previous.set(key, sample);
+      if (!base) {
+        this.baseline.set(key, { fps: sample.fps, reason: sample.reason });
+        continue;
+      }
+      if (sample.reason === "cpu" && base.reason !== "cpu") cpu = true;
+      const seconds = (sample.timestamp - previous.timestamp) / 1000;
+      if (!(seconds > 0) || sample.reason === "bandwidth" || !(base.fps >= this.minBaseline)) continue;
+      const ratio = (sample.framesEncoded - previous.framesEncoded) / seconds / base.fps;
+      compared += 1;
+      worst = worst === null ? ratio : Math.min(worst, ratio);
+      if (ratio < this.ratio) slow += 1;
+    }
+    // 這次沒取到的連線（離開、關閉、getStats 失敗）不再追蹤；之後再出現就重新記基準。
+    for (const key of [...this.baseline.keys()]) {
+      if (samples.has(key)) continue;
+      this.baseline.delete(key);
+      this.previous.delete(key);
+    }
+    this.lastRatio = worst;
+    this.slow = compared > 0 && slow === compared ? this.slow + 1 : 0;
+    this.cpu = cpu ? this.cpu + 1 : 0;
+    if (this.cpu >= this.cpuSamples) return "cpu";
+    if (this.slow >= this.slowSamples) return "fps";
+    return null;
+  }
+}
+
 // 只接受形狀正確的事件（規則與 GiftAlerts 相同）；保留原始資料，退回平面特效時原樣交給 GiftAlerts。
 function giftEvent(data) {
   const gift = data?.gift;
@@ -222,6 +319,7 @@ export class GiftFx {
     setTimeout = (callback, delay) => globalThis.setTimeout(callback, delay),
     clearTimeout = (id) => globalThis.clearTimeout(id),
     webgl = () => webglAvailable(doc), reducedMotion = () => prefersReducedMotion(win),
+    sessions = null,
   }) {
     this.page = page;
     this.alerts = alerts;
@@ -249,6 +347,14 @@ export class GiftFx {
     this.stage = null;
     this.endTimer = null;
     this.paused = false;
+    // 主播頁的保險：broadcast.js 傳入 sessions（每位觀眾一條連線，各有 getStats）；觀看頁沒有，不取樣。
+    this.peerSessions = page === "studio" && typeof sessions === "function" ? sessions : null;
+    this.outboundMonitor = new OutboundMonitor();
+    this.outboundActive = false;
+    this.outboundToken = 0;
+    this.outboundTimer = null;
+    // 量測與除錯用：取樣次數、最低的比例、受 CPU 限制的次數、觸發的原因（stats().outbound）。
+    this.outbound = this.peerSessions ? { samples: 0, worstRatio: null, cpuSamples: 0, trigger: null } : null;
     this.degradedReason = this.readDegraded();
     // 最近幾段 3D 演出的幀時間（量測與除錯用）：{ tier, frames, averageMs, maxMs }。
     this.history = [];
@@ -277,9 +383,12 @@ export class GiftFx {
     });
   }
 
+  // 這次瀏覽已經改用平面的原因：幀時間過長（兩頁），或送出的影像變慢（只在主播頁）。
   readDegraded() {
     try {
-      return this.session?.getItem(GIFT_FX_DEGRADED_KEY) === "slow" ? "slow" : null;
+      const value = this.session?.getItem(GIFT_FX_DEGRADED_KEY);
+      if (value === "slow") return "slow";
+      return value === "outbound" && this.page === "studio" ? "outbound" : null;
     } catch {
       return null;
     }
@@ -402,6 +511,7 @@ export class GiftFx {
     }
     current.startedAt = this.now();
     this.endTimer = this.setTimer(() => this.finish(), current.remaining);
+    this.watchOutbound();
   }
 
   isReady() {
@@ -632,7 +742,68 @@ export class GiftFx {
     this.engine?.stop();
     this.hideCaption();
     const following = this.paused ? null : this.queue.shift();
+    // 接著播下一則時繼續取樣（基準仍是第一則開演時）；沒有下一則就停。
     if (following) this.start(following);
+    else this.unwatchOutbound();
+  }
+
+  // ===== 主播頁的保險：播 3D 時看送出的影像 =====
+  // 第一次取樣當基準，之後每 OUTBOUND_SAMPLE_MS 一次；明顯變慢或受 CPU 限制時改用平面（degrade("outbound")）。
+  watchOutbound() {
+    if (!this.peerSessions || this.outboundActive || this.degradedReason) return;
+    this.outboundActive = true;
+    this.outboundMonitor.reset();
+    const token = ++this.outboundToken;
+    const tick = () => {
+      this.outboundTimer = null;
+      void this.sampleOutbound().then((samples) => {
+        if (token !== this.outboundToken) return;
+        const verdict = this.outboundMonitor.update(samples);
+        this.noteOutbound(verdict);
+        if (verdict) {
+          this.degrade("outbound");
+          return;
+        }
+        this.outboundTimer = this.setTimer(tick, OUTBOUND_SAMPLE_MS);
+      });
+    };
+    tick();
+  }
+
+  unwatchOutbound() {
+    if (!this.outboundActive) return;
+    this.outboundActive = false;
+    this.outboundToken += 1;
+    this.clearTimer(this.outboundTimer);
+    this.outboundTimer = null;
+  }
+
+  // 每條連線送出的影像；取不到的（還沒連上、已關閉、getStats 失敗）略過，不影響特效。
+  async sampleOutbound() {
+    let sessions;
+    try {
+      sessions = [...(this.peerSessions() ?? [])];
+    } catch {
+      return new Map();
+    }
+    const entries = await Promise.all(sessions.map(async (session) => {
+      try {
+        const video = outboundVideo(await session?.getStats?.());
+        return video ? [session, video] : null;
+      } catch {
+        return null;
+      }
+    }));
+    return new Map(entries.filter(Boolean));
+  }
+
+  noteOutbound(verdict) {
+    const info = this.outbound;
+    const ratio = this.outboundMonitor.lastRatio;
+    info.samples += 1;
+    if (ratio !== null) info.worstRatio = info.worstRatio === null ? ratio : Math.min(info.worstRatio, ratio);
+    if (this.outboundMonitor.cpu > 0) info.cpuSamples += 1;
+    if (verdict) info.trigger = verdict;
   }
 
   record(current) {
@@ -668,6 +839,8 @@ export class GiftFx {
     this.dropExpired();
     if (this.paused) return;
     this.paused = true;
+    // 隱藏時不取樣；回到前景接著播時重新記基準。
+    this.unwatchOutbound();
     const current = this.current;
     if (current?.playing && current.startedAt !== null) {
       current.remaining = Math.max(0, current.remaining - (this.now() - current.startedAt));
@@ -689,6 +862,7 @@ export class GiftFx {
       this.engine?.resume();
       current.startedAt = this.now();
       this.endTimer = this.setTimer(() => this.finish(), current.remaining);
+      this.watchOutbound();
     } else if (!current) {
       const following = this.queue.shift();
       if (following) this.start(following);
@@ -704,9 +878,9 @@ export class GiftFx {
   degrade(reason) {
     if (this.degradedReason) return;
     this.degradedReason = reason;
-    if (reason === "slow") {
+    if (reason === "slow" || reason === "outbound") {
       try {
-        this.session?.setItem(GIFT_FX_DEGRADED_KEY, "slow");
+        this.session?.setItem(GIFT_FX_DEGRADED_KEY, reason);
       } catch {
         // 無法記住只影響重新整理後，這一頁照樣改用平面特效。
       }
@@ -725,6 +899,7 @@ export class GiftFx {
 
   // 停掉 3D 的演出、排隊與計時器（WebGLRenderer 留著重複使用）。
   stop3D() {
+    this.unwatchOutbound();
     this.clearTimer(this.endTimer);
     this.endTimer = null;
     if (this.current) this.record(this.current);
@@ -770,6 +945,8 @@ export function giftFxStats() {
     page: attached.page, mode: attached.mode, degraded: attached.degradedReason,
     warmup: JSON.parse(JSON.stringify(attached.warm)),
     history: attached.history.map((item) => ({ ...item })),
+    // 主播頁的保險看到的：取樣次數、最低比例、受 CPU 限制的次數、觸發原因；觀看頁是 null。
+    outbound: attached.outbound ? { ...attached.outbound } : null,
   };
 }
 

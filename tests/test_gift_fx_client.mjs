@@ -5,9 +5,11 @@ import test from "node:test";
 
 import { GIFT_ALERT_RUSH_MS, MAX_GIFT_COMBO, MAX_QUEUED_GIFT_ALERTS } from "../static/js/gifts.js";
 import {
-  DEFAULT_GIFT_FX_MODE, ENGINE_LOAD_TIMEOUT_MS, FRAME_BUDGET_MS, FrameMonitor, GIFT_3D_TIERS, GIFT_FX_DEGRADED_KEY,
-  GIFT_FX_MODE_KEYS, GIFT_QUEUE_TTL_MS, GiftFx, LEGACY_GIFT_FX_KEYS, PIXEL_RATIO_CAP, WARMUP_FALLBACK_DELAY_MS,
-  WARMUP_IDLE_TIMEOUT_MS, attachGiftFx, giftFxDuration, giftTier, loadGiftFxMode, nextGiftFxMode, storeGiftFxMode,
+  DEFAULT_GIFT_FX_MODE, DEGRADE_REASONS, ENGINE_LOAD_TIMEOUT_MS, FRAME_BUDGET_MS, FrameMonitor, GIFT_3D_TIERS,
+  GIFT_FX_DEGRADED_KEY, GIFT_FX_MODE_KEYS, GIFT_QUEUE_TTL_MS, GiftFx, LEGACY_GIFT_FX_KEYS, OUTBOUND_CPU_SAMPLES,
+  OUTBOUND_FPS_RATIO, OUTBOUND_MIN_BASELINE_FPS, OUTBOUND_SAMPLE_MS, OUTBOUND_SLOW_SAMPLES, OutboundMonitor,
+  PIXEL_RATIO_CAP, WARMUP_FALLBACK_DELAY_MS, WARMUP_IDLE_TIMEOUT_MS, attachGiftFx, giftFxDuration, giftTier,
+  loadGiftFxMode, nextGiftFxMode, outboundVideo, storeGiftFxMode,
 } from "../static/js/gift-fx.js";
 
 // 等目前排定的 Promise 都跑完（macrotask 之前會先清空 microtask）；不會推進假時鐘。
@@ -160,6 +162,7 @@ async function makeFx(options = {}) {
     page: options.page || "watch", alerts, toggle, preview: options.preview || null, doc, win, storage, session,
     loadEngine: loader, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     webgl: () => options.webgl ?? true, reducedMotion: () => options.reducedMotion?.() ?? false,
+    ...(options.sessions ? { sessions: options.sessions } : {}),
   });
   if (options.warm !== false) await fx.warmUp();
   return { fx, doc, win, clock, alerts, storage, session, loader, toggle, engine: () => loader.engines.at(-1) };
@@ -736,11 +739,239 @@ test("每段 3D 演出記下幀時間（量測用）；全域掛勾的 stats() �
     page: "watch", mode: "3d", degraded: null,
     warmup: { state: "idle", reason: null, startedMs: null, readyMs: null, phases: null },
     history: [{ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 }],
+    outbound: null,
   });
   stats.history[0].frames = 0;
   stats.warmup.state = "ready";
   assert.equal(attached.history[0].frames, 10, "改副本不影響實際紀錄");
   assert.equal(attached.warm.state, "idle");
+});
+
+// ===== 主播頁的保險：播 3D 時看送出的影像 =====
+// 假的 getStats 結果（和 RTCStatsReport 一樣可以 values()）：送出的影像、送出的聲音、收到的影像各一路。
+const statsReport = ({ t, frames, fps = 30, reason = "none", kind = "video" }) => new Map([
+  ["OT01V", { type: "outbound-rtp", kind, timestamp: t, framesEncoded: frames, framesPerSecond: fps, qualityLimitationReason: reason }],
+  ["OT01A", { type: "outbound-rtp", kind: "audio", timestamp: t, packetsSent: 10 }],
+  ["IT01V", { type: "inbound-rtp", kind: "video", timestamp: t, framesDecoded: 999 }],
+]);
+
+// 每秒一筆：第一筆是開演時（基準，Chrome 算的 framesPerSecond 是 baseline），之後每秒送出 perSecond[i] 個影格。
+function secondsOf(baseline, perSecond, { reason = "none", reasons = [] } = {}) {
+  let t = 50_000;
+  let frames = 9_000;
+  const entries = [{ t, frames, fps: baseline, reason }];
+  perSecond.forEach((count, index) => {
+    t += 1000;
+    frames += count;
+    entries.push({ t, frames, fps: count, reason: reasons[index] ?? reason });
+  });
+  return entries;
+}
+
+// 假的連線（PeerSession）：getStats() 依序回傳 script 的下一筆，用完就重複最後一筆；Error 會丟出。
+function makePeer(script) {
+  const peer = {
+    calls: 0,
+    async getStats() {
+      const entry = script[Math.min(peer.calls, script.length - 1)];
+      peer.calls += 1;
+      if (entry instanceof Error) throw entry;
+      return entry ? statsReport(entry) : null;
+    },
+  };
+  return peer;
+}
+
+// 推進一秒並等取樣（getStats 是非同步的）完成。
+async function nextSecond(clock, seconds = 1) {
+  for (let index = 0; index < seconds; index += 1) {
+    clock.advance(OUTBOUND_SAMPLE_MS);
+    await settle();
+  }
+}
+
+test("outboundVideo：只取送出的影像（outbound-rtp、video），有多路時取編碼最多的；取不到就是 null", () => {
+  assert.deepEqual(outboundVideo(statsReport({ t: 1000, frames: 300, fps: 29, reason: "cpu" })),
+    { timestamp: 1000, framesEncoded: 300, fps: 29, reason: "cpu" });
+  const twoLayers = new Map([
+    ["low", { type: "outbound-rtp", kind: "video", timestamp: 5, framesEncoded: 10, framesPerSecond: 15 }],
+    ["high", { type: "outbound-rtp", kind: "video", timestamp: 5, framesEncoded: 90, framesPerSecond: 30 }],
+  ]);
+  assert.equal(outboundVideo(twoLayers).framesEncoded, 90);
+  assert.equal(outboundVideo(statsReport({ t: 1, frames: 1, kind: "audio" })), null, "只有聲音");
+  for (const report of [null, undefined, new Map(), { values: () => { throw new Error("test-only: stats"); } }]) {
+    assert.equal(outboundVideo(report), null);
+  }
+  const noRate = new Map([["v", { type: "outbound-rtp", kind: "video", timestamp: 1, framesEncoded: 5 }]]);
+  assert.deepEqual(outboundVideo(noRate), { timestamp: 1, framesEncoded: 5, fps: null, reason: null });
+});
+
+test("OutboundMonitor：基準是開演時的每秒影格；連續 2 秒低於 60% 才算；一秒的停頓、剛好 60%、頻寬受限、開演時影格太少都不算", () => {
+  assert.deepEqual(
+    [OUTBOUND_SAMPLE_MS, OUTBOUND_FPS_RATIO, OUTBOUND_SLOW_SAMPLES, OUTBOUND_CPU_SAMPLES, OUTBOUND_MIN_BASELINE_FPS],
+    [1000, 0.6, 2, 2, 15],
+  );
+  const peer = {};
+  const feed = (entries) => {
+    const monitor = new OutboundMonitor();
+    return entries.map((entry) => monitor.update(new Map([[peer, outboundVideo(statsReport(entry))]])));
+  };
+  assert.deepEqual(feed(secondsOf(30, [15, 29, 15, 30])), [null, null, null, null, null],
+    "頁面第一個禮物那種一秒的停頓（量到最低 0.51）不算");
+  assert.deepEqual(feed(secondsOf(30, [29, 17, 17])), [null, null, null, "fps"], "連續 2 秒 17（低於 18）");
+  assert.deepEqual(feed(secondsOf(30, [18, 18, 18])), [null, null, null, null], "剛好 60% 不算");
+  assert.deepEqual(feed(secondsOf(30, [8, 8, 8], { reason: "bandwidth" })), [null, null, null, null],
+    "頻寬受限是網路的問題，不是特效");
+  assert.deepEqual(feed(secondsOf(5, [0, 0, 0])), [null, null, null, null], "開演時只有 5 fps（畫面不動的螢幕分享）");
+  const noBaseline = secondsOf(30, [5, 5, 5]);
+  noBaseline[0].fps = null;
+  assert.deepEqual(feed(noBaseline).at(-1), null, "沒有 framesPerSecond 就不比影格數");
+});
+
+test("OutboundMonitor：qualityLimitationReason 連續 2 次變成 cpu 才算，開演時就是 cpu 不算；多條連線要全部變慢才算", () => {
+  const peer = {};
+  const feed = (entries) => {
+    const monitor = new OutboundMonitor();
+    return entries.map((entry) => monitor.update(new Map([[peer, outboundVideo(statsReport(entry))]])));
+  };
+  assert.deepEqual(feed(secondsOf(30, [30, 30, 30], { reasons: ["cpu", "none", "cpu"] })), [null, null, null, null]);
+  assert.deepEqual(feed(secondsOf(30, [30, 30], { reasons: ["cpu", "cpu"] })), [null, null, "cpu"]);
+  assert.deepEqual(feed(secondsOf(30, [30, 30, 30], { reason: "cpu" })), [null, null, null, null], "開演時就受 CPU 限制");
+
+  const monitor = new OutboundMonitor();
+  const [slowViewer, fineViewer] = [{}, {}];
+  const slow = secondsOf(30, [10, 10, 10, 10]);
+  const fine = secondsOf(30, [30, 30]);
+  const verdicts = slow.map((entry, index) => {
+    const samples = new Map([[slowViewer, outboundVideo(statsReport(entry))]]);
+    if (index < fine.length) samples.set(fineViewer, outboundVideo(statsReport(fine[index])));
+    return monitor.update(samples);
+  });
+  assert.deepEqual(verdicts, [null, null, null, null, "fps"],
+    "兩條都在時只有一條變慢（例如那位觀眾的網路）不算；另一條離開後，剩下的連續 2 秒變慢才算");
+  assert.equal(monitor.baseline.has(fineViewer), false, "離開的連線不再追蹤");
+});
+
+test("主播頁的保險：播 3D 時送出的影格連續 2 秒少於 60%，改用平面、釋放 WebGL，記在這次瀏覽（不寫 localStorage）", async () => {
+  const peer = makePeer(secondsOf(30, [29, 12, 11, 30]));
+  const storage = makeStorage();
+  const session = makeStorage();
+  const { fx, clock, alerts, engine, toggle } = await makeFx({ page: "studio", storage, session, sessions: () => [peer] });
+  assert.equal(fx.show(gift("甲", "crown", 500)), "shown");
+  await settle();
+  assert.equal(peer.calls, 1, "開演就取一次當基準");
+  await nextSecond(clock, 2);
+  assert.equal(fx.degradedReason, null, "29、12：只有一秒變慢");
+  await nextSecond(clock);
+  assert.equal(fx.degradedReason, "outbound", "12、11：連續 2 秒");
+  assert.equal(engine().disposed, 1);
+  assert.equal(fx.stage, null, "畫布移除");
+  assert.deepEqual(alerts.shown.map((data) => data.sender), ["甲"], "正在播的皇冠改用平面特效");
+  assert.equal(session.data.get(GIFT_FX_DEGRADED_KEY), "outbound");
+  assert.deepEqual([...storage.data.keys()], [], "不寫 localStorage");
+  assert.ok(toggle.title.includes(DEGRADE_REASONS.outbound), toggle.title);
+  assert.equal(fx.mode, "3d", "偏好不變，只是這次改用平面");
+  assert.equal(fx.show(gift("乙", "rose", 10)), "flat");
+  assert.deepEqual(fx.outbound, { samples: 4, worstRatio: 11 / 30, cpuSamples: 0, trigger: "fps" });
+  assert.equal(clock.timers.size, 0, "不再取樣");
+  const calls = peer.calls;
+  await nextSecond(clock, 5);
+  assert.equal(peer.calls, calls);
+
+  const reloaded = await makeFx({ page: "studio", session, sessions: () => [peer] });
+  assert.equal(reloaded.loader.calls, 0, "重新整理後這次瀏覽仍用平面，也不暖機");
+  assert.equal(reloaded.fx.show(gift("丙", "rose", 10)), "flat");
+  const watch = await makeFx({ session });
+  assert.equal(watch.fx.degradedReason, null, "觀看頁不受主播頁的保險影響");
+});
+
+test("主播頁的保險：受 CPU 限制連續 2 次就改用平面；開演時就受 CPU 限制不算", async () => {
+  const cpu = makePeer(secondsOf(30, [30, 30, 30], { reasons: ["none", "cpu", "cpu"] }));
+  const { fx, clock } = await makeFx({ page: "studio", sessions: () => [cpu] });
+  fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(clock, 3);
+  assert.deepEqual([fx.degradedReason, fx.outbound.trigger, fx.outbound.cpuSamples], ["outbound", "cpu", 2]);
+
+  const already = makePeer(secondsOf(30, [30, 30, 30, 30], { reason: "cpu" }));
+  const other = await makeFx({ page: "studio", sessions: () => [already] });
+  other.fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(other.clock, 4);
+  assert.equal(other.fx.degradedReason, null);
+  assert.deepEqual([other.fx.outbound.samples, other.fx.outbound.cpuSamples, other.fx.outbound.trigger], [5, 0, null]);
+});
+
+test("主播頁的保險只在播 3D 時取樣：演出結束就停；連續播放時基準仍是第一則開演時；分頁隱藏時停、回來重記基準", async () => {
+  const steady = makePeer(secondsOf(30, Array(10).fill(30)));
+  const ended = await makeFx({ page: "studio", sessions: () => [steady] });
+  ended.fx.show(gift("甲", "rose", 10));
+  await settle();
+  await nextSecond(ended.clock, 4);
+  assert.equal(ended.fx.current, null, "玫瑰 2.5 秒演完");
+  assert.equal(steady.calls, 3, "開演、1 秒、2 秒；演完就停");
+  assert.equal(ended.clock.timers.size, 0);
+
+  // 皇冠（5 秒）接著玫瑰：第 5、6 秒變慢，跨過兩則之間也照樣累計（沒有在第二則重記基準）。
+  const across = makePeer(secondsOf(30, [30, 30, 30, 30, 12, 12, 30]));
+  const queued = await makeFx({ page: "studio", sessions: () => [across] });
+  queued.fx.show(gift("甲", "crown", 500));
+  queued.fx.show(gift("乙", "rose", 10));
+  await settle();
+  await nextSecond(queued.clock, 6);
+  assert.equal(queued.fx.degradedReason, "outbound");
+
+  const hidden = makePeer(secondsOf(30, Array(10).fill(30)));
+  const paused = await makeFx({ page: "studio", sessions: () => [hidden] });
+  paused.fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(paused.clock);
+  paused.doc.hidden = true;
+  paused.doc.dispatch("visibilitychange");
+  const before = hidden.calls;
+  await nextSecond(paused.clock, 3);
+  assert.equal(hidden.calls, before, "隱藏時不取樣");
+  paused.doc.hidden = false;
+  paused.doc.dispatch("visibilitychange");
+  await settle();
+  assert.equal(hidden.calls, before + 1, "回到前景立刻取一次，當新的基準");
+  assert.equal(paused.fx.outboundMonitor.baseline.size, 1);
+});
+
+test("主播頁的保險不取樣的情況：觀看頁、平面特效、還沒有觀眾；getStats 或 sessions 出錯也不影響特效", async () => {
+  const peer = makePeer(secondsOf(30, Array(10).fill(5)));
+  const watch = await makeFx({ sessions: () => [peer] });
+  watch.fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(watch.clock, 3);
+  assert.equal(peer.calls, 0, "觀看頁沒有保險");
+  assert.equal(watch.fx.outbound, null);
+
+  const simple = await makeFx({ page: "studio", storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "simple" }),
+    sessions: () => [peer] });
+  assert.equal(simple.fx.show(gift("甲", "crown", 500)), "flat");
+  await nextSecond(simple.clock, 3);
+  assert.equal(peer.calls, 0, "平面特效不取樣");
+
+  const empty = await makeFx({ page: "studio", sessions: () => [] });
+  empty.fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(empty.clock, 3);
+  assert.equal(empty.fx.degradedReason, null, "還沒開播（沒有觀眾）時沒有東西可比");
+
+  const broken = makePeer([new Error("test-only: getStats failed")]);
+  const failing = await makeFx({ page: "studio", sessions: () => [broken, null, {}] });
+  failing.fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(failing.clock, 3);
+  assert.equal(failing.fx.degradedReason, null);
+  assert.ok(failing.fx.current, "特效照常播");
+
+  const throwing = await makeFx({ page: "studio", sessions: () => { throw new Error("test-only: sessions"); } });
+  throwing.fx.show(gift("甲", "crown", 500));
+  await settle();
+  await nextSecond(throwing.clock, 3);
+  assert.equal(throwing.fx.degradedReason, null);
 });
 
 test("gift-fx.js 不碰主播送出的影像（filter-canvas／captureStream）", async () => {
