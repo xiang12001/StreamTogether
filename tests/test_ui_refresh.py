@@ -114,7 +114,7 @@ class WatchPageStructureTests(unittest.TestCase):
         for role, page in self.pages.items():
             bar = page.split('class="player-bar"', 1)[1].split("</section>", 1)[0]
             controls = re.findall(r"<(?:button|summary)\b[^>]*>", bar)
-            self.assertEqual(len(controls), 6)
+            self.assertEqual(len(controls), 7)  # 第 7 個是播放器全螢幕（#106）
             for control in controls:
                 with self.subTest(role=role, control=control):
                     self.assertRegex(control, r'\saria-label="[^"]+"')
