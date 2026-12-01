@@ -273,8 +273,10 @@ class TwitchUiPageTests(unittest.TestCase):
 
     def test_gift_effects_stay_out_of_the_outgoing_video(self):
         # 主播送出的影像只來自鏡頭／螢幕與 studio-effects.js 的 canvas；禮物特效是頁面上的 DOM 圖層。
+        # AR 禮物特效（#108，AR-GIFTS.md）是例外：主播開啟後才由 ar-studio.js 經 FilterPipeline 的通用 augment 掛勾
+        # 畫進影像。studio-effects.js 本身仍不載入、不呼叫一般的禮物特效（GiftAlerts、gift-fx.js、gift-3d.js）。
         effects = (BASE_DIR / "static/js/studio-effects.js").read_text(encoding="utf-8")
-        self.assertNotRegex(effects, r"(?i)gift")
+        self.assertNotRegex(effects, r"(?i)\b(import|from)\b[^\n]*gift|GiftAlerts|GiftFx|Gift3D|gift-fx|gift-3d")
         for page in ("watch", "broadcast"):
             with self.subTest(page=page):
                 template = (BASE_DIR / f"templates/{page}.html").read_text(encoding="utf-8")

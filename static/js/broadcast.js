@@ -249,6 +249,8 @@ function renderEffects() {
   filterNote.hidden = !sharing && !cameraless;
   // 進階濾鏡（filters-plus.js）：啟用條件與選取狀態和上面的按鈕相同；沒載入時不動作。
   globalThis.StreamTogetherFilters?.sync();
+  // AR 禮物（ar-studio.js）：畫面來源或直播狀態改變時重新判斷要不要畫進送出的畫面；沒載入時不動作。
+  globalThis.StreamTogetherArGifts?.sync?.();
   filterCanvas.hidden = !canvasActive();
   screenVideo.hidden = !sharing;
   const supported = screenSupported();
@@ -594,9 +596,11 @@ async function syncVideo() {
   const guest = globalThis.StreamTogetherCohost?.layer() ?? null;
   // 音樂頻譜（music-extras.js，#63）：開著時畫進送出畫面的底部，所以也要經 canvas。
   const visualizer = globalThis.StreamTogetherMusic?.visualizer() ?? null;
+  // AR 禮物特效（ar-studio.js，AR-GIFTS.md）：開著時禮物畫進送出的畫面，所以也要經 canvas；只在畫面來源是鏡頭時。
+  const ar = sharing || cameraless ? null : (globalThis.StreamTogetherArGifts?.layer?.() ?? null);
   // 延遲測試與連麥期間一律經 canvas，才能把標記或來賓畫進送出的畫面；結束後換回原本的軌道。
   const useCanvas = !waiting && ((sharing ? !!screenPip.checked : (filterCode !== ORIGINAL_FILTER && !cameraless))
-    || latencyMarking() || !!guest || !!visualizer);
+    || latencyMarking() || !!guest || !!visualizer || !!ar);
 
   if (!useCanvas) {
     const target = sharing ? sharing.track : (waiting || cameraTrack);
@@ -643,6 +647,7 @@ async function syncVideo() {
       pipeline.setMarker(latencyMarker());
       if (guest) pipeline.setGuest(guest.element, guest.pip);
       if (visualizer) pipeline.setVisualizer(visualizer);
+      if (ar) pipeline.setAugment(ar);
       pipelineReady = pipeline.start(filter);
     } else {
       // 已在送出 canvas 軌：只改繪製參數，同一條軌道繼續送，不再 replaceTrack。
@@ -652,6 +657,7 @@ async function syncVideo() {
       pipeline.setMarker(latencyMarker());
       if (guest || pipeline.guest) pipeline.setGuest(guest?.element ?? null, guest?.pip);
       if (visualizer || pipeline.visualizer) pipeline.setVisualizer(visualizer);
+      if (ar || pipeline.augment) pipeline.setAugment(ar);
     }
     const current = pipeline;
     const track = await pipelineReady;
@@ -677,6 +683,8 @@ async function syncVideo() {
     if (latency) endLatency(latency, latencyFailureMessage(failure), "cancelled");
     // 連麥同樣需要 canvas：結束連麥（同步移除來賓圖層）後再退回，不會反覆重試。
     if (guest) globalThis.StreamTogetherCohost?.canvasFailed(failure);
+    // AR 禮物也需要 canvas：自動關閉並顯示原因，不會反覆重試。
+    if (ar) globalThis.StreamTogetherArGifts?.canvasFailed?.(failure);
     if (sharing) {
       // 小視窗合成不了就只送螢幕；仍不行時由上面的螢幕軌流程切回鏡頭。
       if (screenPip.checked) {
@@ -1934,6 +1942,16 @@ globalThis.StreamTogetherMusic?.attach({
   syncVideo: () => syncVideo(),
   live: () => (canUseEffects() ? streamId : null),
   mixingSupported: () => mixingSupported,
+});
+// AR 禮物特效（ar-studio.js，AR-GIFTS.md）：開啟時經同一套 canvas 切換流程送出；臉部偵測與繪製都在這一頁，
+// 伺服器只收到 arfx:state（觀眾端改成精簡演出）。只在畫面來源是鏡頭時畫；沒載入時不動作。
+globalThis.StreamTogetherArGifts?.attach?.({
+  socket,
+  live: () => (canUseEffects() ? streamId : null),
+  usable: () => !screen && !screenPending && !globalThis.StreamTogetherSource?.cameraless?.(),
+  sync: () => { void syncVideo(); },
+  track: () => localStream?.getVideoTracks?.()[0] ?? null,
+  sessions: () => [...peers.values()].map((peer) => peer.session),
 });
 
 updateControls();

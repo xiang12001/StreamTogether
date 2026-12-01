@@ -740,6 +740,8 @@ test("每段 3D 演出記下幀時間（量測用）；全域掛勾的 stats() �
     warmup: { state: "idle", reason: null, startedMs: null, readyMs: null, phases: null },
     history: [{ tier: "crown", frames: 10, averageMs: 16, maxMs: 17 }],
     outbound: null,
+    // AR 禮物特效（AR-GIFTS.md）：主播是否開著 AR（開著時禮物用精簡演出）。
+    ar: false,
   });
   stats.history[0].frames = 0;
   stats.warmup.state = "ready";
