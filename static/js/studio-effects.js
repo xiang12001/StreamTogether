@@ -286,6 +286,10 @@ export class FilterPipeline {
     // 連麥來賓的畫面（#24）；null 代表不畫。
     this.guest = null;
     this.guestPip = null;
+    // AR 禮物特效（ar-studio.js，AR-GIFTS.md）：{ draw(context, width, height, info), measured(ms) }；null 代表不畫。
+    this.augment = null;
+    // 最近一格的處理時間（ms，從開始畫到送出）；AR 開著時交給 augment.measured 判斷要不要自動關閉。
+    this.lastDrawMs = null;
     this.intervalMs = frameIntervalMs(frameRate);
     this.frameRate = Math.round(1000 / this.intervalMs);
     this.createWorker = createWorker;
@@ -456,6 +460,12 @@ export class FilterPipeline {
     this.marker = typeof callback === "function" ? callback : null;
   }
 
+  // AR 禮物特效：畫在主畫面（含濾鏡）之上、鏡頭小視窗與連麥來賓之下，只疊在主播自己的畫面上。
+  // 同一條輸出軌持續送出，開關 AR 不換軌道。
+  setAugment(augment) {
+    this.augment = augment && typeof augment.draw === "function" ? augment : null;
+  }
+
   get width() { return this.canvas?.width || 0; }
   get height() { return this.canvas?.height || 0; }
   // 瀏覽器沒有 ctx.filter，濾鏡以混合模式近似（主播「連線數據」會標示）。
@@ -525,6 +535,7 @@ export class FilterPipeline {
   draw() {
     const { canvas, context, current } = this;
     if (this.stopped || !context || !current) return false;
+    const drawStartedAt = this.now();
     this.resumePaused(this.source);
     this.resumePaused(this.overlay);
     this.resumePaused(this.guest);
@@ -561,6 +572,20 @@ export class FilterPipeline {
       // 來源暫時無法繪製（例如裝置切換中）時略過這一格，下一次再畫。
       return false;
     }
+    if (this.augment) {
+      try {
+        if (this.contextFilter) context.filter = "none";
+        context.globalCompositeOperation = "source-over";
+        context.globalAlpha = 1;
+        // source 是來源 <video>（偵測用的縮圖從這裡取，畫完這一格後仍然有效）；frame 是直接讀到的影格。
+        this.augment.draw(context, width, height, { source: this.source, frame: this.frameInput, sourceWidth, sourceHeight });
+      } catch {
+        // AR 畫失敗只略過 AR，主畫面這一格照常送出。
+      } finally {
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = "source-over";
+      }
+    }
     // 小視窗畫失敗只略過小視窗，主畫面這一格照常送出。
     try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
     try { this.drawGuest(width, height); } catch { /* 下一格再試 */ }
@@ -589,6 +614,10 @@ export class FilterPipeline {
       }
     }
     this.emit();
+    this.lastDrawMs = this.now() - drawStartedAt;
+    if (this.augment?.measured) {
+      try { this.augment.measured(this.lastDrawMs); } catch { /* 只是量測 */ }
+    }
     return true;
   }
 

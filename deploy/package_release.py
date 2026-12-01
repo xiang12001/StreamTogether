@@ -96,7 +96,7 @@ PRODUCTION_ASSET_FILES = (
     # AR 禮物特效（AR-GIFTS.md）：ar-gifts.js 純邏輯、ar-worker.js 偵測（module worker）；
     # MediaPipe tasks-vision 1.2.3（npm，Apache-2.0）的模組版 bundle 與 wasm、
     # FaceDetector 的 blaze_face_short_range 模型（Apache-2.0）；主播開 AR 時才在工作執行緒載入。
-    "static/js/ar-gifts.js", "static/js/ar-worker.js",
+    "static/js/ar-gifts.js", "static/js/ar-worker.js", "static/js/ar-render.js", "static/js/ar-studio.js",
     "static/js/vendor/mediapipe/vision_bundle.mjs",
     "static/js/vendor/mediapipe/wasm/vision_wasm_module_internal.js",
     "static/js/vendor/mediapipe/wasm/vision_wasm_module_internal.wasm",

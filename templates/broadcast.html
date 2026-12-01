@@ -55,6 +55,8 @@
     <script type="module" src="{{ url_for('static', filename='js/camera-adjust.js') }}"></script>
     {# 3D 禮物特效（gift-fx.js，GIFT-3D.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherGiftFx；Three.js 第一次需要時才載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
+    {# AR 禮物特效（ar-studio.js，AR-GIFTS.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherArGifts；MediaPipe 開啟 AR 時才載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/ar-studio.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -129,7 +131,16 @@
                   <option value="rocket">火箭級</option>
                   <option value="cake">蛋糕級</option>
                   <option value="rose">玫瑰級</option>
+                  {# AR 預覽（ar-studio.js）：畫在送出的畫面上，只在本機；AR 禮物開啟並開播後才能選。 #}
+                  <optgroup id="ar-preview-options" label="AR（開啟 AR 禮物後）" disabled>
+                    <option value="ar-crown">AR 皇冠</option>
+                    <option value="ar-rocket">AR 火箭</option>
+                    <option value="ar-cake">AR 派對帽</option>
+                    <option value="ar-rose">AR 玫瑰</option>
+                  </optgroup>
                 </select>
+                {# AR 禮物（ar-studio.js）：觀眾送禮時把禮物畫在送出的畫面上（大家看到同一個畫面）；預設關，偏好存在這台電腦。 #}
+                <button id="ar-toggle" class="secondary-button ar-toggle" type="button" aria-pressed="false" title="觀眾送禮時把禮物戴在你頭上，畫進送給觀眾的畫面（只在畫面來源是鏡頭時）">AR 禮物：關</button>
               </div>
             </div>
             <div class="video-stage">
@@ -246,6 +257,8 @@
         <section class="studio-tools effects-panel" aria-labelledby="effects-heading">
           <h2 id="effects-heading" class="studio-tools-title">直播功能<span class="muted">直播中可隨時切換，觀眾不會斷線</span></h2>
           {# 放在分區外面：收合時也看得到錯誤。 #}
+          {# AR 禮物的狀態（自動關閉的原因、分享螢幕時暫停）；沒有訊息時隱藏。 #}
+          <p id="ar-status" class="stats-note ar-status" role="status" aria-live="polite" hidden></p>
           <p id="effects-error" class="media-error" role="alert"></p>
 
           {# 分區順序（#78）：唱歌最常用的在上面。全部預設收合；展開與收合記在這個瀏覽器（studio-layout.js），
