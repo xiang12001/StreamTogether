@@ -15,6 +15,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
               "PERFORMANCE-MODE.md",
+              "GIFT-3D.md",
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
               "PIP-CAMERA.md",
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
@@ -24,6 +25,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "cohost.py", "COHOST.md",
               "connection_stats.py", "CONNECTION-DASHBOARD.md",
               "audience.py", "AUDIENCE.md", "STRESS-TEST.md", "songs.py", "SONGS.md", "hype.py", "HYPE-TRAIN.md", "FILTERS-PLUS.md", "MUSIC-EXTRAS.md", "CAMERA-SWITCH.md", "LOW-LATENCY.md", "stream_categories.py", "latency_modes.py", "STREAM-CATEGORIES.md", "SCREEN-ONLY.md", "CAMERA-ADJUST.md",
+              "SHARE-QR.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -53,6 +55,7 @@ PRODUCTION_ASSET_FILES = (
     "templates/directory.html", "templates/channel_settings.html", "templates/channel_error.html",
     "templates/_channel_card.html", "templates/_channel_profile.html", "templates/_channel_form.html",
     "templates/_platform_head.html", "templates/_sidebar.html", "templates/_category_browser.html", "templates/_icons.html", "templates/_auth_brand.html",
+    "templates/_share.html",
     "static/css/platform.css", "static/css/shell.css", "static/css/watch.css", "static/css/home.css", "static/css/studio.css", "static/css/polish.css", "static/css/categories.css",
     "static/css/chat-compact.css",
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
@@ -75,12 +78,20 @@ PRODUCTION_ASSET_FILES = (
     "static/js/thumbnail.js",
     "static/js/performance.js", "static/js/audio-stats.js",
     "static/js/captions.js", "static/css/captions.css",
+    # 即時通知：右上角的通知堆疊（上台申請、邀請、點歌）。
+    "static/js/notify.js", "static/css/notify.css",
     "static/js/lyrics.js",
     "static/js/cohost-host.js", "static/js/cohost-guest.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
     "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js", "static/js/studio-layout.js", "static/js/auth-ui.js", "static/js/latency-mode.js", "static/js/quality-badge.js", "static/js/stream-source.js", "static/js/camera-adjust.js",
+    # 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4 原檔（MIT，開頭保留授權聲明）。
+    "static/js/share-qr.js", "static/css/share-qr.css", "static/js/vendor/qrcode.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
+    # 3D 禮物特效（GIFT-3D.md）：gift-fx.js 調度；Three.js r185（npm three@0.185.1，MIT）頁面載入後閒置時才載入。
+    "static/js/gift-fx.js", "static/js/gift-3d.js", "static/css/gift-fx.css",
+    "static/js/vendor/three/three.module.min.js", "static/js/vendor/three/three.core.min.js",
+    "static/js/vendor/three/LICENSE.txt",
 )
 
 

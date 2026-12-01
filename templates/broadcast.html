@@ -9,6 +9,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
+    {# 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4（MIT，原檔未修改）以一般 script 提供全域 qrcode，須在 share-qr.js 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/share-qr.css') }}">
+    <script src="{{ url_for('static', filename='js/vendor/qrcode.js') }}" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/share-qr.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     {# 鏡頭小視窗（pip.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPip。 #}
     <script type="module" src="{{ url_for('static', filename='js/pip.js') }}"></script>
@@ -16,6 +20,9 @@
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
     {# 演出模式（performance.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPerformance。 #}
     <script type="module" src="{{ url_for('static', filename='js/performance.js') }}"></script>
+    {# 即時通知（notify.js）：右上角的通知堆疊；cohost-host.js、songs.js 經 globalThis.StreamTogetherNotify 跳通知。 #}
+    <script type="module" src="{{ url_for('static', filename='js/notify.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notify.css') }}">
     {% if config.COHOST_ENABLED %}
     {# 連麥（cohost-host.js，#24）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCohost。COHOST_ENABLED=0 時不載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/cohost-host.js') }}"></script>
@@ -46,6 +53,8 @@
 <script type="module" src="{{ url_for('static', filename='js/stream-source.js') }}"></script>
     {# 鏡頭調整（#86 的 B2）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCameraAdjust。 #}
     <script type="module" src="{{ url_for('static', filename='js/camera-adjust.js') }}"></script>
+    {# 3D 禮物特效（gift-fx.js，GIFT-3D.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherGiftFx；Three.js 第一次需要時才載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -57,6 +66,7 @@
     <script type="module" src="{{ url_for('static', filename='js/studio-layout.js') }}"></script>
     {% include '_platform_head.html' %}
     <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/gift-fx.css') }}">
     {# 主播後台版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}">
@@ -73,6 +83,8 @@
         <div class="studio-title">
           <h1>主播後台</h1>
           <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
+          {# 分享直播（share-qr.js）：觀看網址與 QR code，方便投影給觀眾掃描；視窗本身在頁面最後。 #}
+          {% with share_part = 'button' %}{% include '_share.html' %}{% endwith %}
         </div>
         {# 觀看人數由伺服器推送（含等待開播的訪客）；影音連線是本頁實際建立的 WebRTC 連線數。 #}
         <dl class="studio-stats" aria-label="直播概況">
@@ -85,6 +97,11 @@
         </dl>
         {# 另開分頁：離開這一頁會結束直播。 #}
         <a class="button secondary" href="{{ url_for('channel_page', slug=socket_channel) if config.get('CHANNEL_PAGES_ENABLED') else url_for('watch', channel=socket_channel or none) }}" target="_blank" rel="noopener">開啟觀眾頁 ↗</a>
+        {# 即時通知的設定：桌面通知（按了才請求權限，只在分頁在背景時發）與提示音（預設關）。文字由 notify.js 設定。 #}
+        <div class="notify-controls" role="group" aria-label="通知設定">
+          <button id="notify-desktop" class="secondary-button notify-control" type="button" aria-pressed="false">開啟桌面通知</button>
+          <button id="notify-sound" class="secondary-button notify-control" type="button" aria-pressed="false">提示音：關</button>
+        </div>
       </header>
 
       <div class="studio-layout">
@@ -105,6 +122,14 @@
                 <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
                 {# 只關預覽上的禮物動畫；斗內大卡片、語音與排行榜照常。偏好與觀眾頁分開記住。 #}
                 <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關本機預覽上的禮物特效">禮物特效：開</button>
+                {# 預覽特效（gift-fx.js，GIFT-3D.md）：選一級就在這個預覽上播放，不送任何事件、不扣點。 #}
+                <select id="gift-preview" class="gift-preview" aria-label="預覽禮物特效" title="在本機預覽上播放一段禮物特效（不送出、不扣款）">
+                  <option value="">預覽特效</option>
+                  <option value="crown">皇冠級</option>
+                  <option value="rocket">火箭級</option>
+                  <option value="cake">蛋糕級</option>
+                  <option value="rose">玫瑰級</option>
+                </select>
               </div>
             </div>
             <div class="video-stage">
@@ -594,5 +619,6 @@
       </div>
       <noscript>請啟用 JavaScript，才能使用直播功能。</noscript>
     </main>
+    {% with share_part = 'dialog' %}{% include '_share.html' %}{% endwith %}
   </body>
 </html>

@@ -9,12 +9,19 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
+    {# 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4（MIT，原檔未修改）以一般 script 提供全域 qrcode，須在 share-qr.js 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/share-qr.css') }}">
+    <script src="{{ url_for('static', filename='js/vendor/qrcode.js') }}" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/share-qr.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     {# 即時字幕（captions.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherCaptions，watch.js 只經這個掛勾轉交字幕。 #}
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
+    {# 即時通知（notify.js）：右上角的通知堆疊；cohost-guest.js、songs.js 經 globalThis.StreamTogetherNotify 跳通知。 #}
+    <script type="module" src="{{ url_for('static', filename='js/notify.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notify.css') }}">
     {% if config.COHOST_ENABLED %}
     {# 連麥（cohost-guest.js，#24）須在 watch.js 之前：它建立 globalThis.StreamTogetherCohostGuest。COHOST_ENABLED=0 時不載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/cohost-guest.js') }}"></script>
@@ -33,6 +40,8 @@
     <script type="module" src="{{ url_for('static', filename='js/low-latency.js') }}"></script>
     {# 直播延遲模式（latency-mode.js，#80）須在 watch.js 之前：它建立 globalThis.StreamTogetherLatencyMode（觀眾端播放緩衝）。 #}
     <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
+    {# 3D 禮物特效（gift-fx.js，GIFT-3D.md）須在 watch.js 之前：它建立 globalThis.StreamTogetherGiftFx；Three.js 第一次需要時才載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     {# 畫質徽章（#80）：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/quality-badge.js') }}"></script>
@@ -48,6 +57,7 @@
     {# 聲音位元率：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/audio-stats.js') }}"></script>
     {% include '_platform_head.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/gift-fx.css') }}">
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
@@ -109,6 +119,8 @@
             <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-label="字幕" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
             {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
             <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-label="語音" aria-pressed="true" title="開關斗內語音">語音：開</button>
+            {# 即時通知的提示音：預設關，偏好只存在這個瀏覽器；文字與 aria-pressed 由 notify.js 設定。 #}
+            <button id="notify-sound" class="secondary-button notify-sound-toggle" type="button" aria-label="提示音" aria-pressed="false" title="通知的提示音">提示音：關</button>
             {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
             <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-label="禮物特效" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
             {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。
@@ -167,6 +179,8 @@
               <li class="viewer-count" title="目前在直播間的觀看分頁數">{{ icon('eye', 16) }} <strong id="viewer-count">—</strong> 人觀看</li>
             </ul>
             <a class="button gift-jump" href="#gift-panel">🎁 送禮</a>
+            {# 分享直播（share-qr.js）：觀看網址與 QR code；視窗本身在頁面最後。頻道頁 /channels/<slug> 也用這一頁。 #}
+            {% with share_part = 'button' %}{% include '_share.html' %}{% endwith %}
             {% if config.COHOST_ENABLED %}
             {# 連麥（#24、#78）：直播中才顯示；狀態與邀請在下方的連麥卡片。文字與按鈕由 cohost-guest.js 設定。 #}
             <button id="cohost-request" class="secondary-button cohost-request" type="button" aria-pressed="false" aria-controls="cohost-guest" disabled hidden>申請上台</button>
@@ -340,5 +354,6 @@
       <noscript>請啟用 JavaScript，才能觀看直播。</noscript>
     </main>
     </div>
+    {% with share_part = 'dialog' %}{% include '_share.html' %}{% endwith %}
   </body>
 </html>

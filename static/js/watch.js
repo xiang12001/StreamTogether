@@ -82,7 +82,11 @@ const dailyClaim = document.getElementById("daily-claim");
 const giftFxToggle = document.getElementById("gift-fx-toggle");
 const GIFT_FX_PREFERENCE_KEY = "streamtogether.giftfx";
 let giftFxEnabled = loadDanmakuPreference(GIFT_FX_PREFERENCE_KEY);
-const gifts = new GiftAlerts(document.getElementById("gift-layer"), { enabled: giftFxEnabled });
+const flatGifts = new GiftAlerts(document.getElementById("gift-layer"), { enabled: giftFxEnabled });
+// 3D 禮物特效（gift-fx.js，由 watch.html 在這個檔案之前載入）：有載入時由它接手播放與「禮物特效」按鈕（3D／簡易／關），
+// 平面的 GiftAlerts 當退路，show／clear／setEnabled 用法相同；沒載入時照舊只用 GiftAlerts。
+const giftFx = globalThis.StreamTogetherGiftFx?.attach({ page: "watch", alerts: flatGifts, toggle: giftFxToggle }) ?? null;
+const gifts = giftFx ?? flatGifts;
 // 劇場模式：只切換版面，不影響影音連線；偏好只存在這個瀏覽器（預設關閉）。
 const theater = new TheaterMode({
   root: document.getElementById("watch-page"), button: document.getElementById("theater-toggle"),
@@ -171,11 +175,13 @@ window.addEventListener("keydown", (event) => {
 renderTtsToggle();
 
 function renderGiftFxToggle() {
+  if (giftFx) return; // gift-fx.js 自己顯示三段文字
   giftFxToggle.textContent = giftFxEnabled ? "禮物特效：開" : "禮物特效：關";
   giftFxToggle.setAttribute("aria-pressed", String(giftFxEnabled));
 }
 
 giftFxToggle.addEventListener("click", () => {
+  if (giftFx) return; // gift-fx.js 已處理三段切換
   giftFxEnabled = !giftFxEnabled;
   // 關閉時立即清掉正在播與排隊的特效；聊天室禮物行、排行榜與語音不受影響。
   gifts.setEnabled(giftFxEnabled);
