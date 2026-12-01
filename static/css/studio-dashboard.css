@@ -1,0 +1,554 @@
+/* 主播後台三欄儀表板（STUDIO-DASHBOARD.md，#112）：載入順序在 studio.css 之後、polish.css 之前。
+   - 所有寬度：唯一的主按鈕（開始／停止直播）、麥克風與鏡頭的圖示按鈕、搬進左欄的控制項、活動紀錄。
+   - 1280px 以上：整頁一個視窗高；上方一列狀態與主按鈕，左欄快速操作｜中間預覽｜右欄活動紀錄與聊天室，各欄自己捲動。
+   - 1280px 以下：沿用 studio.css 原本的排法（預覽 → 功能 → 聊天室）。
+   元素 id 與 JavaScript 用到的 class 都沒有改；按鈕文字與狀態照舊由各功能檔設定。 */
+
+/* ===== 上方一列：唯一的主按鈕 ===== */
+/* 「開始直播」與「停止直播」同時只顯示可以按的那一個：開播中（含開播流程中）是紅色的「停止直播」，其餘是紫色的「開始直播」。
+   瀏覽器不支援 :has() 時兩個都顯示，和原本相同。 */
+.studio-page .studio-golive {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  margin: 0 0 0 auto;
+}
+
+.studio-page .studio-golive button {
+  flex: 0 0 auto;
+  min-width: 10rem;
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-base);
+  font-weight: 700;
+}
+
+.studio-page .studio-golive #start-broadcast:not(:disabled) {
+  box-shadow: 0 6px 18px rgba(124, 58, 237, 0.35);
+}
+
+.studio-page #stop-broadcast:disabled {
+  display: none;
+}
+
+.studio-page .studio-golive:has(#stop-broadcast:not(:disabled)) #start-broadcast {
+  display: none;
+}
+
+/* 狀態文字與錯誤：上方一列的下一行，橫跨整個寬度。 */
+.studio-page .studio-status-line {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-4);
+  min-width: 0;
+}
+
+.studio-page .studio-status-line .media-status,
+.studio-page .studio-status-line .media-error {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.studio-page .studio-status-line .media-status {
+  color: var(--text-muted);
+}
+
+.studio-page .studio-status-line .media-error:empty {
+  display: none;
+}
+
+/* ===== 按鈕分主次：主按鈕以外都是次要外觀 ===== */
+/* 頁面上原本是實心紫色的按鈕（例如歌詞「下一行」、投票、點歌「開始唱」、連麥「同意」、聊天「送出」）改成次要外觀；
+   狀態用 aria-pressed 的按鈕（濾鏡、開關）照舊由各自的樣式顯示。:where() 不增加權重，停用時仍是停用的樣式。 */
+.studio-page :where(button:not(.secondary-button, #start-broadcast, #stop-broadcast)),
+.studio-page :where(.button:not(.secondary)) {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.studio-page :where(button:not(.secondary-button, #start-broadcast, #stop-broadcast)):hover:not(:disabled),
+.studio-page :where(.button:not(.secondary)):hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+/* 開著的開關一律是紫色外框＋淡紫底（和彈幕、語音等開關相同），不再是實心紫色，才不會和主按鈕搶目光。 */
+.studio-page .performance-panel .performance-toggle[aria-pressed="true"]:not(:disabled),
+.studio-page .pip-row .secondary-button[aria-pressed="true"]:not(:disabled) {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ===== 麥克風與鏡頭：圖示按鈕 ===== */
+/* 按鈕文字（「麥克風靜音」「取消靜音」等）由 broadcast.js 設定，也是無障礙名稱；畫面上只顯示圖示（字級 0），
+   名稱另外放在按鈕下方。靜音或關閉時 aria-pressed="true"：圖示變紅並劃斜線。 */
+.studio-page .av-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.studio-page .av-item {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 3.5rem;
+}
+
+.studio-page .av-item:has(> .av-button[hidden]) {
+  display: none;
+}
+
+.studio-page .av-label {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.studio-page .av-button {
+  position: relative;
+  width: 3rem;
+  min-width: 0;
+  height: 3rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 0;
+}
+
+.studio-page .av-button::before {
+  content: "";
+  width: 1.375rem;
+  height: 1.375rem;
+  background: currentColor;
+  -webkit-mask: var(--av-icon) center / contain no-repeat;
+  mask: var(--av-icon) center / contain no-repeat;
+}
+
+#toggle-mic { --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a3.500 3.500 0 0 0-3.500 3.500v6a3.500 3.500 0 0 0 7 0v-6A3.500 3.500 0 0 0 12 2Zm-7 9.500h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.930V21h3v2H8v-2h3v-2.570a7 7 0 0 1-6-6.930Z'/%3E%3C/svg%3E"); }
+#toggle-camera { --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 6h10a2 2 0 0 1 2 2v1.800l5-3.300v11l-5-3.300V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z'/%3E%3C/svg%3E"); }
+#notify-desktop { --notify-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v9h16V6H4Zm8 1a2.500 2.500 0 0 0-2.500 2.500V11L8.500 12.500V13h7v-.5L14.500 11V9.500A2.500 2.500 0 0 0 12 7Zm-1 6.500a1 1 0 0 0 2 0h-2Z'/%3E%3C/svg%3E"); }
+#notify-sound { --notify-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 9h4l5-4v14l-5-4H4V9Zm12-1.5a6 6 0 0 1 0 9V14a3.5 3.5 0 0 0 0-4V7.500Z'/%3E%3C/svg%3E"); }
+#switch-camera { --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 4h6l1.500 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.500L9 4Zm3 4.500a4.500 4.500 0 0 0-4.300 3.200l-1.200-.6v3.400l3-1.700-1.100-.6A3 3 0 0 1 15 13h1.500A4.500 4.500 0 0 0 12 8.500Zm5.500 2.900-3 1.700 1.100.6A3 3 0 0 1 9 13H7.500a4.500 4.500 0 0 0 8.800 1.300l1.200.6v-3.500Z'/%3E%3C/svg%3E"); }
+
+.studio-page .av-button[aria-pressed="true"]:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.studio-page .av-button[aria-pressed="true"]:not(:disabled):hover {
+  color: #fff;
+  background: var(--danger-strong);
+}
+
+/* 斜線：和圖示同色，外圈用按鈕底色隔開，在圖示上也看得清楚。 */
+.studio-page .av-button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1.75rem;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--surface-2);
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+/* ===== 搬進左欄的控制項 ===== */
+/* 分區標題已經寫了名稱，分區裡的 legend 只留給螢幕閱讀器。 */
+.studio-tools .studio-group .stream-source-field > legend,
+.studio-tools .studio-group #latency-mode > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.studio-tools .studio-group .latency-mode-field {
+  margin-top: 0;
+}
+
+.studio-tools .studio-group .title-field:first-child {
+  margin-top: 0;
+}
+
+.studio-tools .screen-share-row {
+  margin-top: var(--space-3);
+}
+
+.studio-tools .effects-group-body {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.studio-tools .effects-group-body > button {
+  justify-self: start;
+}
+
+.studio-tools .effects-group-body > .stats-note {
+  margin: 0;
+}
+
+/* 點歌清單在分區裡：不再是一張卡片；等待數量是標題旁的小標。 */
+.studio-tools .song-queue {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-tools .song-queue-count:empty {
+  display: none;
+}
+
+.studio-tools .song-queue-count {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+/* 欄寬約 300px：三個選項改成上下排。 */
+@media (min-width: 75rem) {
+  .studio-tools .latency-mode-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 新分區的狀態小標（studio-dashboard.js）：靜音、關鏡頭是紅色。 */
+.studio-state.is-off {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* ===== 聊天室管理：說明收成一行 ===== */
+.host-chat .host-chat-help {
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+
+.host-chat .host-chat-help > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  color: var(--accent-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.host-chat .host-chat-help > .stats-note {
+  margin: 0 0 var(--space-2);
+}
+
+/* ===== 預覽控制：預覽下方 ===== */
+.studio-page .video-panel > .preview-tools {
+  margin-top: var(--space-3);
+}
+
+/* ===== 右欄：活動紀錄 ===== */
+.studio-activity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.studio-activity > .card-title {
+  margin: 0;
+}
+
+.activity-list {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-list:empty {
+  display: none;
+}
+
+.activity-empty {
+  margin: 0;
+}
+
+.activity-empty[hidden] {
+  display: none;
+}
+
+.activity-item {
+  display: grid;
+  gap: 4px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+/* 需要處理的（上台申請、點歌）用紫色左邊框；送禮用金色；連麥進出用綠色。 */
+.activity-item.activity-request,
+.activity-item.activity-song {
+  border-left-color: var(--accent);
+}
+
+.activity-item.activity-gift {
+  border-left-color: #f59e0b;
+}
+
+.activity-item.activity-cohost {
+  border-left-color: #22c55e;
+}
+
+.activity-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.activity-type {
+  font-weight: 700;
+}
+
+.activity-meta time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-body {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.activity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+.activity-actions button {
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--fs-sm);
+}
+
+/* 1280px 以下：活動紀錄最多約 18rem 高，內部捲動；聊天室在它下面。 */
+.activity-list {
+  max-height: 18rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ===== 1280px 以上：三欄儀表板 ===== */
+@media (min-width: 80rem) {
+  /* 整頁一個視窗高（扣掉頂部導覽列），頁面本身不捲動；各欄自己捲動。 */
+  .studio-page {
+    --dash-gap: var(--space-3);
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - var(--topbar-h));
+    height: calc(100dvh - var(--topbar-h));
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
+    overflow: hidden;
+  }
+
+  .studio-page > .studio-header {
+    flex: 0 0 auto;
+    gap: var(--space-2) var(--space-3);
+    margin-bottom: var(--dash-gap);
+  }
+
+  /* 上方一列放得下：通知的兩個設定只顯示圖示（文字仍是按鈕的無障礙名稱，說明在 title，由 notify.js 設定）。
+     開著是紫色；關著是灰色加斜線。 */
+  .studio-page .studio-header .notify-control {
+    position: relative;
+    width: 2.75rem;
+    min-width: 0;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .studio-page .studio-header .notify-control::before {
+    content: "";
+    width: 1.25rem;
+    height: 1.25rem;
+    background: currentColor;
+    -webkit-mask: var(--notify-icon) center / contain no-repeat;
+    mask: var(--notify-icon) center / contain no-repeat;
+  }
+
+  .studio-page .studio-header .notify-control:not([aria-pressed="true"])::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 1.5rem;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    box-shadow: 0 0 0 2px var(--surface-2);
+    transform: translate(-50%, -50%) rotate(-45deg);
+  }
+
+  .studio-page .studio-header .notify-control:not([aria-pressed="true"]):not(:disabled) {
+    color: var(--text-muted);
+  }
+
+  .studio-page .studio-header .notify-control[aria-pressed="true"]:not(:disabled) {
+    background: var(--accent-soft);
+  }
+
+  .studio-page .studio-status-line .media-status {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+
+  /* 開播後徽章與數字變寬也放得進一列：「分享」只顯示圖示（文字仍是無障礙名稱），統計小標縮小內距。 */
+  .studio-page .studio-header .share-open {
+    width: 2.75rem;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .studio-page .studio-stats {
+    gap: 6px;
+  }
+
+  .studio-page .studio-stat {
+    gap: 6px;
+    padding: 3px 10px;
+  }
+
+  .studio-page .studio-header > a.button {
+    padding-inline: var(--space-3);
+  }
+
+  .studio-page .studio-golive button {
+    min-width: 8.5rem;
+    padding-inline: var(--space-4);
+  }
+
+  .studio-page > .studio-layout {
+    flex: 1 1 auto;
+    grid-template-columns: 18.75rem minmax(0, 1fr) 21.25rem;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "tools main side"
+      "tools cards side";
+    gap: var(--dash-gap);
+    align-items: stretch;
+    min-height: 0;
+  }
+
+  /* 左欄：快速操作，欄內捲動。可捲動的格子在 grid 裡會被壓到 0 高：每一列都用內容的高度。 */
+  .studio-page .studio-layout > .studio-tools {
+    grid-auto-rows: max-content;
+    min-height: 0;
+    padding-right: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+
+  /* 中間：預覽（16:9、置中、大小適中），下方的分頁卡片在自己的區域捲動。 */
+  .studio-page .studio-layout > .studio-main {
+    min-height: 0;
+  }
+
+  .studio-page .studio-main .video-panel {
+    padding: var(--space-3);
+  }
+
+  /* 預覽高度約為中間欄可用高度的六成（寬度跟著 16:9），其餘留給下方的斗內留言與分頁。 */
+  .studio-page .studio-main .video-stage {
+    width: min(100%, (100vh - var(--topbar-h) - 16rem) * 0.62 * 16 / 9);
+    width: min(100%, (100dvh - var(--topbar-h) - 16rem) * 0.62 * 16 / 9);
+    margin-inline: auto;
+  }
+
+  .studio-page .studio-main .video-stage video {
+    max-height: none;
+  }
+
+  .studio-page .studio-main .video-panel > .preview-tools {
+    justify-content: center;
+  }
+
+  /* 分頁列本身可以左右捲動（studio.css），不設列高時會在 grid 裡被壓扁。 */
+  .studio-page .studio-layout > .studio-cards {
+    grid-auto-rows: max-content;
+    min-height: 0;
+    padding-right: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+
+  /* 右欄：上面活動紀錄、下面聊天室，各自捲動。 */
+  .studio-page .studio-layout > .studio-side {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dash-gap);
+    min-height: 0;
+  }
+
+  /* 活動紀錄依內容長高，最多約右欄的三分之一；其餘留給聊天室。 */
+  .studio-page .studio-side .studio-activity {
+    flex: 0 1 auto;
+    max-height: 34%;
+    min-height: 6.5rem;
+    padding: var(--space-3);
+  }
+
+  .studio-page .studio-side .activity-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    scrollbar-width: thin;
+  }
+
+  .studio-page .studio-side .host-chat {
+    flex: 1 1 62%;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+/* 1280px 以上、視窗不高（例如 1280×800 的筆電）：聊天室的輸入區精簡，留空間給聊天內容。
+   「發言帳號」與按鍵說明只是不顯示；按鍵說明仍是輸入框的 aria-describedby，螢幕閱讀器照常念。 */
+@media (min-width: 80rem) and (max-height: 56.25rem) {
+  .studio-side .host-chat #chat-form .chat-account,
+  .studio-side .host-chat #chat-form #message-help {
+    display: none;
+  }
+
+  .studio-side .host-chat #chat-form textarea {
+    height: 3.25rem;
+    min-height: 3.25rem;
+  }
+}
