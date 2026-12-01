@@ -26,6 +26,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "connection_stats.py", "CONNECTION-DASHBOARD.md",
               "audience.py", "AUDIENCE.md", "STRESS-TEST.md", "songs.py", "SONGS.md", "hype.py", "HYPE-TRAIN.md", "FILTERS-PLUS.md", "MUSIC-EXTRAS.md", "CAMERA-SWITCH.md", "LOW-LATENCY.md", "stream_categories.py", "latency_modes.py", "STREAM-CATEGORIES.md", "SCREEN-ONLY.md", "CAMERA-ADJUST.md",
               "SHARE-QR.md",
+              "AR-GIFTS.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -92,6 +93,13 @@ PRODUCTION_ASSET_FILES = (
     "static/js/gift-fx.js", "static/js/gift-3d.js", "static/css/gift-fx.css",
     "static/js/vendor/three/three.module.min.js", "static/js/vendor/three/three.core.min.js",
     "static/js/vendor/three/LICENSE.txt",
+    # AR 禮物特效（AR-GIFTS.md）：MediaPipe tasks-vision 1.2.3（npm，Apache-2.0）的模組版 bundle 與 wasm、
+    # FaceDetector 的 blaze_face_short_range 模型（Apache-2.0）；主播開 AR 時才在工作執行緒載入。
+    "static/js/vendor/mediapipe/vision_bundle.mjs",
+    "static/js/vendor/mediapipe/wasm/vision_wasm_module_internal.js",
+    "static/js/vendor/mediapipe/wasm/vision_wasm_module_internal.wasm",
+    "static/js/vendor/mediapipe/blaze_face_short_range.tflite",
+    "static/js/vendor/mediapipe/LICENSE.txt",
 )
 
 
@@ -102,7 +110,9 @@ def release_files(root, *, production=False):
     if production:
         paths += [root / name for name in PRODUCTION_ASSET_FILES]
     else:
-        for directory, suffixes in (("templates", {".html"}), ("static", {".css", ".js", ".md", ".txt"}),
+        # .mjs／.wasm／.tflite：AR 禮物特效的 MediaPipe 模組、wasm 與模型（static/js/vendor/mediapipe）。
+        for directory, suffixes in (("templates", {".html"}),
+                                    ("static", {".css", ".js", ".md", ".txt", ".mjs", ".wasm", ".tflite"}),
                                     ("tests", {".py", ".mjs"})):
             paths += [path for path in (root / directory).rglob("*") if path.is_file() and path.suffix in suffixes]
     for path in sorted(paths):

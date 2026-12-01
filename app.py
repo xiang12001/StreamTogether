@@ -1,5 +1,6 @@
 """StreamTogether 本機網站、即時聊天室與 WebRTC signaling。"""
 
+import mimetypes
 import os
 import sqlite3
 from threading import RLock
@@ -35,10 +36,20 @@ from rooms import RoomSocketIO, RoomUnavailable, using_room
 BASE_DIR = Path(__file__).resolve().parent
 # 固定 threading，避免本機額外安裝的非同步套件改變執行模式。
 socketio = SocketIO(async_mode="threading")
+# 靜態檔的 MIME 類型（AR 禮物特效，AR-GIFTS.md）：Windows 的 mimetypes 會讀登錄檔，其他程式可能把 .wasm、.mjs
+# 改成別的類型或根本沒有。類型不對時瀏覽器拒絕把 .mjs 當模組執行（Caddy 另外送 nosniff），.wasm 也不能串流編譯。
+STATIC_MIME_TYPES = {".wasm": "application/wasm", ".mjs": "text/javascript"}
+
+
+def register_static_mime_types():
+    """每次建立應用程式時重新登記；add_type 會先讀完系統設定，之後的查詢都用這裡的類型。"""
+    for extension, mimetype in STATIC_MIME_TYPES.items():
+        mimetypes.add_type(mimetype, extension)
 
 
 def create_app(test_config=None):
     """建立 Flask 與 Socket.IO；系統環境變數優先於專案的 .env。"""
+    register_static_mime_types()
     settings = {**dotenv_values(BASE_DIR / ".env"), **os.environ}
     app = Flask(__name__)
     app.config.from_mapping(
