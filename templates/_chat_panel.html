@@ -18,6 +18,8 @@
     <div id="emoji-picker" class="emoji-picker" role="group" aria-label="表情符號，點一下插入訊息" hidden></div>
     <textarea id="content" name="content" rows="3" required placeholder="想說些什麼？輸入 @ 可以提及最近發言的人" aria-describedby="message-help character-count"></textarea>
     <button id="emoji-toggle" class="secondary-button emoji-toggle" type="button" aria-controls="emoji-picker" aria-expanded="false" aria-label="插入表情符號" title="插入表情符號"><span aria-hidden="true">😊</span></button>
+    {% if gift_button %}{# 送禮彈出選單（觀看頁，watch-layout.js）：圖示由 watch-layout.css 畫，名稱在 aria-label。 #}
+    <button id="gift-toggle" class="secondary-button gift-toggle" type="button" aria-controls="gift-panel" aria-expanded="false" aria-haspopup="dialog" aria-label="送禮物" title="送禮物"><span class="gift-toggle-text">送禮</span></button>{% endif %}
   </div>
   <div class="composer-footer">
     <p id="message-help">Enter 送出，Shift + Enter 換行；@ 選名稱時按 Enter 或 Tab 確認</p>
@@ -32,7 +34,9 @@
 {% else %}
 <div class="chat-guest-prompt">
   <p>訪客可以閱讀聊天，登入後即可用帳號名稱發言。</p>
-  <p class="chat-guest-actions"><a class="button" href="{{ url_for('auth.login', next=request.path) }}">登入發言</a> <a class="button secondary" href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a></p>
+  <p class="chat-guest-actions"><a class="button" href="{{ url_for('auth.login', next=request.path) }}">登入發言</a> <a class="button secondary" href="{{ url_for('auth.register', next=request.path) }}">建立帳號</a>{% if gift_button %}
+    {# 訪客也能打開送禮選單：看到禮物與價格，以及「登入後即可送禮」。 #}
+    <button id="gift-toggle" class="secondary-button gift-toggle" type="button" aria-controls="gift-panel" aria-expanded="false" aria-haspopup="dialog" aria-label="送禮物" title="送禮物"><span class="gift-toggle-text">送禮</span></button>{% endif %}</p>
 </div>
 {% endif %}
 <noscript>請啟用 JavaScript，才能使用即時聊天室。</noscript>

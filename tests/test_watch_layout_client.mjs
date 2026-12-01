@@ -2,7 +2,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CHAT_LABELS, COLLAPSE_KEYS, ChatDock, chatMode } from "../static/js/watch-layout.js";
+import {
+  CHAT_LABELS, COLLAPSE_KEYS, ChatDock, GIFT_TOAST_MS, GiftPopover, chatMode,
+} from "../static/js/watch-layout.js";
 
 class FakeClassList {
   constructor(owner) {
@@ -70,6 +72,28 @@ class FakeElement {
 
   focus() {
     this.owner.activeElement = this;
+  }
+
+  // 只支援 ".class"、"#id" 與逗號分隔，夠這些測試用。
+  matches(selector) {
+    return selector.split(",").map((part) => part.trim()).some((part) => (part.startsWith("#")
+      ? this.id === part.slice(1) : part.startsWith(".") && this.classList.contains(part.slice(1))));
+  }
+
+  querySelectorAll(selector) {
+    const found = [];
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (child.matches(selector)) found.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return found;
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 }
 
@@ -185,6 +209,149 @@ test("C 鍵切換收合；在輸入框打字、按著 Ctrl／Alt／Meta、輸入
     key(extra);
     assert.equal(page.dataset.chatCollapsed, "false", JSON.stringify(extra));
   }
+});
+
+// ===== 送禮彈出選單 =====
+
+function makeGifts({ balance = 300, collapsed = false } = {}) {
+  const dom = makeDom({ storage: new Map(collapsed ? [[COLLAPSE_KEYS.docked, "collapsed"]] : []) });
+  const { doc, chat, dock, page } = dom;
+  const make = (id, tag) => Object.assign(new FakeElement(id, tag), { owner: doc });
+  const form = make("chat-form", "form");
+  form.getBoundingClientRect = () => ({ top: 820, bottom: 900 });
+  chat.getBoundingClientRect = () => ({ top: 64, bottom: 900 });
+  chat.append(form);
+  const toggle = make("gift-toggle", "button");
+  form.append(toggle);
+  const popover = make("gift-panel", "section");
+  popover.hidden = true;
+  const styles = {};
+  popover.style = { setProperty: (name, value) => { styles[name] = value; } };
+  popover.scrolled = 0;
+  popover.scrollIntoView = () => { popover.scrolled += 1; };
+  chat.append(popover);
+  const bar = make("gift-bar", "div");
+  popover.append(bar);
+  // 和 watch.js 的 renderGiftButtons 相同：每個按鈕自己綁 click，餘額不足的 disabled。
+  const sentCodes = [];
+  const catalog = [["rose", "玫瑰", 10], ["cake", "蛋糕", 50], ["rocket", "火箭", 200], ["crown", "皇冠", 500]];
+  const buttons = catalog.map(([code, name, price]) => {
+    const button = make(`gift-${code}`, "button");
+    button.classList.toggle("gift-button", true);
+    button.dataset.gift = code;
+    const label = make("", "span");
+    label.classList.toggle("gift-button-label", true);
+    label.textContent = `${name}・NT$${price}`;
+    button.append(label);
+    button.disabled = balance < price;
+    button.addEventListener("click", () => sentCodes.push(code));
+    bar.append(button);
+    return button;
+  });
+  const message = make("gift-message", "input");
+  popover.append(message);
+  const closeButton = make("gift-close", "button");
+  popover.append(closeButton);
+  const toast = make("gift-toast", "p");
+  toast.hidden = true;
+  toast.style = { setProperty() {} };
+  chat.append(toast);
+  const infoButton = make("gift-open", "button");
+  page.append(infoButton);
+  doc.getElementById = (id) => (id === "gift-message" ? message : null);
+  const timers = [];
+  const gifts = new GiftPopover({
+    doc, popover, chat, dock, toast, closeButton, openers: [toggle, infoButton],
+    setTimeout: (callback, ms) => timers.push({ callback, ms }), clearTimeout() {},
+  });
+  const keydown = (key) => {
+    const event = { key, target: doc.activeElement ?? page, defaultPrevented: false, prevented: 0, stopped: 0 };
+    event.preventDefault = () => { event.prevented += 1; event.defaultPrevented = true; };
+    event.stopPropagation = () => { event.stopped += 1; };
+    for (const listener of doc.listeners.keydown ?? []) listener(event);
+    return event;
+  };
+  const pointer = (target) => (doc.listeners.pointerdown ?? []).forEach((listener) => listener({ target }));
+  return { ...dom, gifts, popover, toggle, infoButton, closeButton, toast, buttons, sentCodes, styles, timers, keydown, pointer, message };
+}
+
+test("送禮選單：🎁 打開在輸入框上方、焦點到第一個能送的禮物；資訊列的「送禮」打開同一個選單", () => {
+  const { gifts, popover, toggle, infoButton, buttons, styles, doc } = makeGifts({ balance: 30 });
+  toggle.dispatch("click");
+  assert.equal(popover.hidden, false);
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  assert.equal(infoButton.attributes["aria-expanded"], "true", "兩個開關的狀態一致");
+  assert.equal(styles["--gift-popover-bottom"], `${900 - 820 + 8}px`, "在輸入框上方");
+  assert.equal(doc.activeElement, buttons[0], "第一個能送的禮物");
+  toggle.dispatch("click");
+  assert.equal(popover.hidden, true, "再按一次關閉");
+  infoButton.dispatch("click");
+  assert.equal(popover.hidden, false);
+  assert.equal(gifts.isOpen, true);
+});
+
+test("送禮選單：餘額不足的禮物維持停用（由 watch.js 決定），按禮物呼叫原本的送禮處理", () => {
+  const { toggle, buttons, sentCodes, doc } = makeGifts({ balance: 60 });
+  toggle.dispatch("click");
+  assert.deepEqual(buttons.map((button) => button.disabled), [false, false, true, true], "火箭、皇冠餘額不足");
+  toggle.dispatch("click");
+  toggle.dispatch("click");
+  assert.deepEqual(buttons.map((button) => button.disabled), [false, false, true, true], "開關選單不改 disabled");
+  buttons[1].dispatch("click");
+  assert.deepEqual(sentCodes, ["cake"], "還是 watch.js 綁在同一個按鈕上的送禮");
+  const poor = makeGifts({ balance: 5 });
+  poor.toggle.dispatch("click");
+  assert.equal(poor.doc.activeElement, poor.message, "都不能送時焦點到留言欄");
+  assert.equal(doc.activeElement, buttons[0]);
+});
+
+test("送禮選單：按 Esc 關閉並把焦點還給開關，Esc 標成已處理（劇場模式不跟著關）；沒開時不攔 Esc", () => {
+  const { popover, toggle, keydown, doc } = makeGifts();
+  const idle = keydown("Escape");
+  assert.equal(idle.prevented, 0, "選單沒開：Esc 照常給劇場模式");
+  toggle.dispatch("click");
+  const event = keydown("Escape");
+  assert.equal(popover.hidden, true);
+  assert.equal(event.prevented, 1);
+  assert.equal(event.stopped, 1);
+  assert.equal(doc.activeElement, toggle);
+});
+
+test("送禮選單：點外面關閉（焦點不搶）；點選單裡面或開關本身不算外面；「關閉」按鈕", () => {
+  const { popover, toggle, buttons, pointer, page, closeButton } = makeGifts();
+  toggle.dispatch("click");
+  pointer(buttons[0]);
+  assert.equal(popover.hidden, false);
+  pointer(toggle);
+  assert.equal(popover.hidden, false);
+  pointer(page);
+  assert.equal(popover.hidden, true);
+  toggle.dispatch("click");
+  closeButton.dispatch("click");
+  assert.equal(popover.hidden, true);
+});
+
+test("送禮成功：選單關閉、顯示「已送出某某」，幾秒後消失", () => {
+  const { gifts, toggle, popover, toast, timers } = makeGifts();
+  toggle.dispatch("click");
+  gifts.sent("crown");
+  assert.equal(popover.hidden, true);
+  assert.equal(toast.hidden, false);
+  assert.equal(toast.textContent, "已送出皇冠！");
+  assert.equal(timers.at(-1).ms, GIFT_TOAST_MS);
+  timers.at(-1).callback();
+  assert.equal(toast.hidden, true);
+  gifts.sent("unknown");
+  assert.equal(toast.textContent, "已送出禮物！");
+});
+
+test("聊天室收起時從資訊列打開：先展開聊天室，選單捲到看得到的地方", () => {
+  const { infoButton, popover, page } = makeGifts({ collapsed: true });
+  assert.equal(page.dataset.chatCollapsed, "true");
+  infoButton.dispatch("click");
+  assert.equal(page.dataset.chatCollapsed, "false");
+  assert.equal(popover.hidden, false);
+  assert.equal(popover.scrolled, 1);
 });
 
 test("收起時焦點不留在看不到的聊天室：移到「展開」；按「展開」後回到「收起」", () => {

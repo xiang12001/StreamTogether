@@ -62,9 +62,59 @@ class WatchLayoutTemplateTests(unittest.TestCase):
                 bar = page.split('class="player-bar"', 1)[1].split("</section>", 1)[0]
                 self.assertNotIn("chat-expand", bar, "不算播放器控制列的按鈕")
 
+    def test_gift_popover_holds_the_original_gift_controls_in_the_chat(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                chat = page.split('id="watch-chat"', 1)[1].split('<div class="watch-details">', 1)[0]
+                self.assertEqual(page.count('id="gift-panel"'), 1)
+                self.assertIn('<section id="gift-panel" class="gift-panel gift-popover" role="dialog" aria-modal="false" '
+                              'aria-labelledby="gift-heading" hidden>', chat)
+                popover = chat.split('id="gift-panel"', 1)[1].split("</section>", 1)[0]
+                # 原本的送禮區與餘額列整段搬進來（id 不變），順序：禮物 → 餘額與每日領 → 留言。
+                order = [popover.index(marker) for marker in
+                         ('id="gift-close"', 'id="gift-bar"', 'id="gift-balance"', 'id="daily-claim"', 'id="gift-message"',
+                          'id="gift-message-count"', 'id="gift-hint"', 'id="gift-error"')]
+                self.assertEqual(order, sorted(order))
+                self.assertIn('class="points-row chat-points', popover)
+                self.assertIn('<p id="gift-toast" class="gift-toast" role="status" aria-live="polite" hidden></p>', chat)
+                details = page.split('<div class="watch-details">', 1)[1]
+                for marker in ('id="gift-bar"', 'id="gift-balance"', 'id="gift-message"'):
+                    self.assertNotIn(marker, details, "下方不再有另一份送禮區")
+        self.assertIn('class="gift-login"', self.pages["guest"].split('id="gift-panel"', 1)[1].split("</section>", 1)[0],
+                      "未登入時選單裡是登入提示")
+        self.assertNotIn('class="gift-login"', self.pages["user"])
+
+    def test_gift_buttons_open_the_popover(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                toggles = re.findall(r'<button id="gift-toggle"[^>]*>', page)
+                self.assertEqual(len(toggles), 1)
+                for attribute in ('type="button"', 'aria-controls="gift-panel"', 'aria-expanded="false"',
+                                  'aria-haspopup="dialog"', 'aria-label="送禮物"'):
+                    self.assertIn(attribute, toggles[0])
+                where, until = (('<div class="composer-input">', '<div class="composer-footer">') if role == "user"
+                                else ('<p class="chat-guest-actions">', "</p>"))
+                self.assertIn('id="gift-toggle"', page.split(where, 1)[1].split(until, 1)[0], "在輸入框旁（訪客在登入提示旁）")
+                actions = page.split('<div class="stream-actions">', 1)[1].split("</section>", 1)[0]
+                self.assertIn('<button id="gift-open" class="button gift-jump" type="button" aria-controls="gift-panel" '
+                              'aria-expanded="false" aria-haspopup="dialog">', actions)
+                self.assertNotIn('href="#gift-panel"', page)
+
+    def test_other_pages_do_not_get_the_gift_button(self):
+        studio = login_user(self.app, username="主播甲").get("/broadcast").get_data(as_text=True)
+        chat = login_user(self.app, username="聊天甲").get("/chat").get_data(as_text=True)
+        for name, page in (("broadcast", studio), ("chat", chat)):
+            with self.subTest(page=name):
+                self.assertIn('id="chat-form"', page)
+                self.assertNotIn('id="gift-toggle"', page, "共用的聊天室範本只有觀看頁才加 🎁")
+
     def test_page_script_is_only_hooked_through_the_global(self):
+        # watch.js 不載入 watch-layout.js；只在送禮成功後呼叫一次全域掛勾（沒載入時不動作），送禮事件本身不變。
         source = (BASE_DIR / "static/js/watch.js").read_text(encoding="utf-8")
-        self.assertNotIn("watch-layout", source)
+        self.assertNotRegex(source, r"import[^;]*watch-layout")
+        self.assertEqual(source.count("StreamTogetherWatchLayout"), 1)
+        self.assertIn("globalThis.StreamTogetherWatchLayout?.giftSent?.(code);", source)
+        self.assertEqual(source.count('request(socket, "gift:send"'), 1, "仍是原本的送禮事件")
 
 
 class WatchLayoutCssTests(unittest.TestCase):

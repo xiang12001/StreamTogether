@@ -149,7 +149,119 @@ export class ChatDock {
   }
 }
 
-/** 頁面掛勾：需要 #watch-page 與 #watch-chat；回傳 { dock }，沒有時回傳 null。 */
+export const GIFT_TOAST_MS = 3000;
+// 選單和輸入框之間留的距離（px）。
+export const GIFT_POPOVER_GAP = 8;
+
+/**
+ * 送禮彈出選單：原本的送禮區（#gift-panel：禮物、餘額與每日領、留言、提示）整段放在聊天室裡，這裡只負責開關與位置。
+ * 禮物按鈕由 watch.js 產生、送出、在餘額不足或還不能送時停用；這裡不重建、不改 disabled，也不另外送事件。
+ * - 聊天輸入框旁的 🎁 與資訊列的「送禮」都打開它；在輸入框上方原地彈出（聊天室收起時先展開）。
+ * - 點外面、按 Esc、按「關閉」關閉；Esc 標成已處理，劇場模式不會跟著關掉。
+ * - watch.js 送禮成功後呼叫 sent(code)：關閉選單並顯示「已送出某某」。
+ */
+export class GiftPopover {
+  constructor({
+    doc = globalThis.document, popover, openers = [], closeButton = null, toast = null, chat = null, dock = null,
+    setTimeout: startTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
+    clearTimeout: stopTimer = (id) => globalThis.clearTimeout(id),
+  } = {}) {
+    Object.assign(this, { doc, popover, openers: openers.filter(Boolean), closeButton, toast, chat, dock, startTimer, stopTimer });
+    this.opener = null;
+    this.toastTimer = null;
+    for (const opener of this.openers) opener.addEventListener?.("click", () => this.toggle(opener));
+    closeButton?.addEventListener?.("click", () => this.close());
+    // capture：比劇場模式（Esc 離開）與聊天室的其他按鍵處理先執行。
+    doc?.addEventListener?.("keydown", (event) => this.keydown(event), true);
+    doc?.addEventListener?.("pointerdown", (event) => this.pointerdown(event), true);
+    this.render();
+  }
+
+  get isOpen() {
+    return !!this.popover && !this.popover.hidden;
+  }
+
+  toggle(opener) {
+    if (this.isOpen) this.close();
+    else this.open(opener);
+  }
+
+  open(opener = null) {
+    if (!this.popover) return;
+    if (this.dock?.isCollapsed) this.dock.setCollapsed(false);
+    this.opener = opener;
+    this.popover.hidden = false;
+    this.place();
+    this.render();
+    // 從聊天室外面（資訊列）打開：窄版時聊天室可能在畫面外，捲過去。
+    if (opener && this.chat && !this.chat.contains?.(opener)) this.popover.scrollIntoView?.({ block: "nearest" });
+    const first = [...(this.popover.querySelectorAll?.(".gift-button") ?? [])].find((button) => !button.disabled);
+    (first ?? this.doc?.getElementById?.("gift-message") ?? this.closeButton)?.focus?.({ preventScroll: true });
+  }
+
+  close({ restoreFocus = true } = {}) {
+    if (!this.isOpen) return;
+    const active = this.doc?.activeElement;
+    const focusInside = !!active && !!this.popover.contains?.(active);
+    this.popover.hidden = true;
+    this.render();
+    if (restoreFocus && focusInside) (this.opener ?? this.openers[0])?.focus?.({ preventScroll: true });
+    this.opener = null;
+  }
+
+  /** 選單的位置：聊天室底部往上，剛好在輸入框（訪客是登入提示）上方。 */
+  place() {
+    if (!this.chat?.getBoundingClientRect || !this.popover?.style) return;
+    const anchor = this.chat.querySelector?.("#chat-form, .chat-guest-prompt");
+    if (!anchor?.getBoundingClientRect) return;
+    const bottom = this.chat.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top + GIFT_POPOVER_GAP;
+    this.popover.style.setProperty("--gift-popover-bottom", `${Math.max(0, Math.round(bottom))}px`);
+    this.toast?.style?.setProperty?.("--gift-popover-bottom", `${Math.max(0, Math.round(bottom))}px`);
+  }
+
+  keydown(event) {
+    if (!this.isOpen || event?.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    this.close();
+  }
+
+  pointerdown(event) {
+    if (!this.isOpen) return;
+    const target = event?.target;
+    if (this.popover.contains?.(target)) return;
+    if (this.openers.some((opener) => opener.contains?.(target))) return;
+    this.close({ restoreFocus: false });
+  }
+
+  /** watch.js 送禮成功：關閉選單，顯示「已送出某某」幾秒（文字一律 textContent）。 */
+  sent(code) {
+    const button = [...(this.popover?.querySelectorAll?.(".gift-button") ?? [])].find((item) => item.dataset?.gift === code);
+    const label = button?.querySelector?.(".gift-button-label")?.textContent ?? "";
+    const name = label.split("・")[0].trim() || "禮物";
+    this.close();
+    this.showToast(`已送出${name}！`);
+  }
+
+  showToast(text) {
+    if (!this.toast) return;
+    this.place();
+    this.toast.textContent = text;
+    this.toast.hidden = false;
+    if (this.toastTimer !== null) this.stopTimer(this.toastTimer);
+    this.toastTimer = this.startTimer(() => {
+      this.toastTimer = null;
+      this.toast.hidden = true;
+    }, GIFT_TOAST_MS);
+  }
+
+  render() {
+    const open = String(this.isOpen);
+    for (const opener of this.openers) opener.setAttribute?.("aria-expanded", open);
+  }
+}
+
+/** 頁面掛勾：需要 #watch-page 與 #watch-chat；回傳 { dock, gifts }，沒有時回傳 null。 */
 export function initWatchLayout(doc = globalThis.document, options = {}) {
   const page = doc?.getElementById?.("watch-page");
   const chat = doc?.getElementById?.("watch-chat");
@@ -158,8 +270,17 @@ export function initWatchLayout(doc = globalThis.document, options = {}) {
     doc, page, chat, player: doc.getElementById("watch-player"),
     collapseButton: doc.getElementById("chat-collapse"), expandButton: doc.getElementById("chat-expand"), ...options,
   });
-  const layout = { dock };
-  globalThis.StreamTogetherWatchLayout = Object.freeze({ dock, toggleChat: () => dock.toggle() });
+  const popover = doc.getElementById("gift-panel");
+  const gifts = popover ? new GiftPopover({
+    doc, popover, chat, dock, toast: doc.getElementById("gift-toast"), closeButton: doc.getElementById("gift-close"),
+    openers: [doc.getElementById("gift-toggle"), doc.getElementById("gift-open")],
+  }) : null;
+  const layout = { dock, gifts };
+  globalThis.StreamTogetherWatchLayout = Object.freeze({
+    dock, gifts, toggleChat: () => dock.toggle(),
+    // watch.js 送禮成功後呼叫（#110）：關閉送禮選單並顯示成功提示。
+    giftSent: (code) => gifts?.sent(code),
+  });
   return layout;
 }
 

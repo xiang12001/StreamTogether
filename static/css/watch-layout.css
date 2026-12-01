@@ -79,3 +79,119 @@
 .watch-chat-header .chat-collapse[hidden] {
   display: none;
 }
+
+/* ===== 送禮彈出選單（GiftPopover）：在聊天室裡、輸入框正上方 ===== */
+/* 選單與提示以聊天室為定位基準：寬版的 sticky 本來就是；上下排列時原本是 static，改成 relative。 */
+@media (max-width: 74.99rem) {
+  #watch-page:not([data-chat="overlay"]) #watch-chat {
+    position: relative;
+  }
+}
+
+/* 輸入框旁的 🎁（和表情按鈕一樣大）；圖示用 CSS 畫，文字給沒有圖示時與訪客版。 */
+.watch-chat .gift-toggle::before {
+  content: "🎁";
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.watch-chat #chat-form .gift-toggle {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+}
+
+.watch-chat #chat-form .gift-toggle .gift-toggle-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.watch-chat .chat-guest-actions .gift-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.watch-chat .gift-toggle[aria-expanded="true"],
+.stream-info .gift-jump[aria-expanded="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.watch-chat .gift-popover {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--gift-popover-bottom, 6rem);
+  left: var(--space-3);
+  z-index: 20;
+  display: grid;
+  gap: var(--space-3);
+  max-height: min(34rem, calc(100% - var(--gift-popover-bottom, 6rem) - var(--space-3)));
+  margin: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.watch-chat .gift-popover[hidden] {
+  display: none;
+}
+
+.watch-chat .gift-popover .gift-panel-heading {
+  flex-wrap: nowrap;
+}
+
+.watch-chat .gift-popover .gift-close {
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-sm);
+}
+
+.watch-chat .gift-popover .gift-bar {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+/* 餘額不足或還不能送的禮物：watch.js 設 disabled，這裡讓它看得出來。 */
+.watch-chat .gift-popover .gift-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.watch-chat .gift-popover .chat-points {
+  margin: 0;
+}
+
+.watch-chat .gift-popover .stats-note {
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+
+/* 送出成功的提示：輸入框上方、置中。 */
+.watch-chat .gift-toast {
+  position: absolute;
+  bottom: var(--gift-popover-bottom, 6rem);
+  left: 50%;
+  z-index: 21;
+  max-width: calc(100% - var(--space-6));
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+.watch-chat .gift-toast[hidden] {
+  display: none;
+}
