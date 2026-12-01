@@ -1,0 +1,179 @@
+/* 分享直播（share-qr.js，SHARE-QR.md）：分享視窗、QR code 與全螢幕顯示。
+   視窗的顏色用 style.css 的設計變數（深色、淺色主題都適用）；QR 本身與全螢幕畫面固定白底黑格，手機才掃得到。 */
+
+/* 不支援 <dialog> 的舊瀏覽器：沒有 open 時不顯示（支援的瀏覽器本來就是如此）。 */
+.share-dialog:not([open]) {
+  display: none;
+}
+
+.share-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  width: min(26rem, calc(100vw - 2 * var(--space-4)));
+  height: fit-content;
+  max-height: calc(100vh - 2 * var(--space-4));
+  max-height: calc(100dvh - 2 * var(--space-4));
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.share-dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.share-panel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+}
+
+.share-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.share-header h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.share-channel {
+  margin: 0;
+  color: var(--text-muted);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.share-warning {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--gold-soft);
+  font-size: var(--fs-sm);
+}
+
+/* 容器也是白底：縮放或還沒畫好時，邊緣不會露出深色背景。 */
+.share-qr {
+  justify-self: center;
+  width: min(15rem, 100%);
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+
+.share-qr-code {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 保險：之後就算有全站的 svg 填色規則，也不會蓋掉 QR 的白底黑格。 */
+.share-qr-code rect {
+  fill: #ffffff;
+}
+
+.share-qr-code path {
+  fill: #000000;
+}
+
+.share-url-field {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.share-url {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.share-actions button {
+  flex: 1 1 auto;
+}
+
+.share-status {
+  min-height: 1.25em;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* 全螢幕顯示：蓋滿整個畫面（瀏覽器支援時再進入真正的全螢幕），白底深色字，QR 約為畫面短邊的 70%，
+   下方是網址與「用手機掃描加入直播」，方便投影。 */
+.share-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2vmin;
+  padding: 3vmin;
+  color: #111111;
+  background: #ffffff;
+}
+
+.share-fullscreen-qr {
+  flex: none;
+  width: 70vmin;
+  height: 70vmin;
+}
+
+.share-fullscreen-url {
+  max-width: 92vw;
+  margin: 0;
+  color: #111111;
+  font-family: var(--font-mono);
+  font-size: clamp(1rem, 3.2vmin, 2.25rem);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.share-fullscreen-hint {
+  margin: 0;
+  color: #111111;
+  font-size: clamp(1.125rem, 4vmin, 2.75rem);
+  font-weight: 700;
+}
+
+/* 投影畫面固定是白底，提醒也用淺色版本，深色主題下才看得清楚。 */
+.share-fullscreen-warning {
+  max-width: 92vw;
+  border-color: #b7791f;
+  color: #111111;
+  background: #fff4d6;
+  font-size: clamp(0.875rem, 2.4vmin, 1.5rem);
+  text-align: center;
+}
+
+.share-fullscreen-close {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+}

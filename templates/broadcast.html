@@ -9,6 +9,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/captions.css') }}">
+    {# 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4（MIT，原檔未修改）以一般 script 提供全域 qrcode，須在 share-qr.js 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/share-qr.css') }}">
+    <script src="{{ url_for('static', filename='js/vendor/qrcode.js') }}" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/share-qr.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
     {# 鏡頭小視窗（pip.js）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherPip。 #}
     <script type="module" src="{{ url_for('static', filename='js/pip.js') }}"></script>
@@ -73,6 +77,8 @@
         <div class="studio-title">
           <h1>主播後台</h1>
           <span class="badge badge-live"><span class="badge-on">LIVE 直播中</span><span class="badge-off">未開播</span></span>
+          {# 分享直播（share-qr.js）：觀看網址與 QR code，方便投影給觀眾掃描；視窗本身在頁面最後。 #}
+          {% with share_part = 'button' %}{% include '_share.html' %}{% endwith %}
         </div>
         {# 觀看人數由伺服器推送（含等待開播的訪客）；影音連線是本頁實際建立的 WebRTC 連線數。 #}
         <dl class="studio-stats" aria-label="直播概況">
@@ -594,5 +600,6 @@
       </div>
       <noscript>請啟用 JavaScript，才能使用直播功能。</noscript>
     </main>
+    {% with share_part = 'dialog' %}{% include '_share.html' %}{% endwith %}
   </body>
 </html>
