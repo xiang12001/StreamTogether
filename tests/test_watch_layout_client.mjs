@@ -142,6 +142,7 @@ function makeDom({ wide = true, small = false, storage = new Map(), throwing = f
   const expandButton = make("chat-expand", "button");
   const wideQuery = { matches: wide, listeners: [], addEventListener(type, listener) { this.listeners.push(listener); } };
   const observers = [];
+  const sizeObservers = [];
   const store = throwing
     ? { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } }
     : { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
@@ -150,6 +151,7 @@ function makeDom({ wide = true, small = false, storage = new Map(), throwing = f
     smallQuery: { matches: small }, requestFrame: (callback) => frames.push(callback),
     later: (callback, ms) => timers.push({ callback, ms }),
     observe: (target, callback) => observers.push({ target, callback }),
+    observeSize: (target, callback) => sizeObservers.push({ target, callback }),
   });
   const fullscreen = (element) => {
     doc.fullscreenElement = element;
@@ -171,7 +173,7 @@ function makeDom({ wide = true, small = false, storage = new Map(), throwing = f
   };
   return {
     doc, page, chat, textarea, collapseButton, expandButton, dock, storage, key, resize, theater, observers,
-    player, conversation, details, fullscreen, frames, timers, make,
+    player, conversation, details, fullscreen, frames, timers, make, sizeObservers,
   };
 }
 
@@ -403,6 +405,7 @@ test("全螢幕：聊天室節點移進播放器、離開時放回原位；輸�
   textarea.focus();
   Object.assign(textarea, { selectionStart: 3, selectionEnd: 5 });
   conversation.scrollTop = 120;
+  conversation.dispatch("scroll");
   fullscreen(player);
   assert.equal(chat.parentNode, player, "移進播放器（同一個節點）");
   assert.equal(page.dataset.chat, "overlay");
@@ -476,9 +479,31 @@ test("版面寬度變了、訊息重新換行：同一則訊息（以 id 認，�
   assert.equal(conversation.scrollTop, 120, "找不到那則訊息（已被清掉）時退回原本的 scrollTop");
 });
 
+test("聊天室大小變了（劇場模式、收起、縮放視窗）：回到原本看的位置；還沒捲動過就維持在最下面", () => {
+  const { conversation, sizeObservers, doc, player } = makeDom();
+  assert.equal(sizeObservers.length, 1);
+  assert.equal(sizeObservers[0].target, conversation);
+  const resized = () => sizeObservers[0].callback();
+  // 寬視窗時內容放得下、從沒捲動過；視窗變矮後內容超出：維持在最下面（看得到最新的訊息）。
+  resized();
+  assert.equal(conversation.scrollTop, conversation.scrollHeight);
+  // 往上捲到中間看舊訊息後，欄位大小改變、瀏覽器讓捲動位置跑掉：回到原本的位置。
+  conversation.scrollTop = 120;
+  conversation.dispatch("scroll");
+  conversation.scrollTop = 160;
+  resized();
+  assert.equal(conversation.scrollTop, 120);
+  // 進出全螢幕的過渡中（聊天室還沒移動）不動，交給移動節點時還原。
+  doc.fullscreenElement = player;
+  conversation.scrollTop = 175;
+  resized();
+  assert.equal(conversation.scrollTop, 175);
+});
+
 test("全螢幕：原本在最下面時移動後也捲到最下面（新訊息照常跟著捲動）", () => {
   const { conversation, player, fullscreen } = makeDom();
   conversation.scrollTop = 1000 - 300 - 20;
+  conversation.dispatch("scroll");
   fullscreen(player);
   assert.equal(conversation.scrollTop, conversation.scrollHeight);
 });

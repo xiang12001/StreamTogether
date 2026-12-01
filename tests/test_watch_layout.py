@@ -37,7 +37,8 @@ class WatchLayoutTemplateTests(unittest.TestCase):
                 self.assertEqual(head.count("js/watch-layout.js"), 1)
                 self.assertEqual(head.count("css/watch-layout.css"), 1)
                 self.assertLess(head.index("css/watch.css"), head.index("css/watch-layout.css"), "覆寫 watch.css")
-                self.assertLess(head.index("css/polish.css"), head.index("css/watch-layout.css"))
+                # polish.css 仍是最後一個（tests/test_ui_polish.py）。
+                self.assertLess(head.index("css/watch-layout.css"), head.index("css/polish.css"))
 
     def test_chat_has_an_id_and_a_collapse_button_in_its_header(self):
         for role, page in self.pages.items():

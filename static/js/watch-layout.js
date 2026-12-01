@@ -95,10 +95,16 @@ function defaultObserve(target, callback) {
   new globalThis.MutationObserver(callback).observe(target, { attributes: true, attributeFilter: ["class"] });
 }
 
+function defaultObserveSize(target, callback) {
+  if (typeof globalThis.ResizeObserver !== "function" || !target) return;
+  new globalThis.ResizeObserver(callback).observe(target);
+}
+
 export class ChatDock {
   constructor({
     doc = globalThis.document, page, chat, player = null, collapseButton = null, expandButton = null,
     storage = storageOf("localStorage"), wideQuery = null, smallQuery = null, observe = defaultObserve,
+    observeSize = defaultObserveSize,
     requestFrame = (callback) => globalThis.requestAnimationFrame?.(callback),
     later = (callback, ms) => globalThis.setTimeout?.(callback, ms),
   } = {}) {
@@ -109,9 +115,13 @@ export class ChatDock {
     this.home = { parent: chat?.parentNode ?? null, next: chat?.nextSibling ?? null };
     // 版面穩定時隨時記下正在看的位置。進出全螢幕的瞬間，瀏覽器會先用過渡中的版面排一次（聊天室還在原處、
     // 寬高已經變了），捲動位置跟著跑掉，fullscreenchange 才觸發；那時量到的不可靠，改用這裡記下的。
+    // 還沒捲動過就是在最下面：chat.js 預設跟著新訊息捲到最下面，內容放得下時最上面也就是最下面。
     this.conversation = chat?.querySelector?.(".conversation") ?? null;
-    this.reading = null;
+    this.reading = { top: 0, atBottom: true, key: null, offset: 0 };
     this.conversation?.addEventListener?.("scroll", () => this.remember(), { passive: true });
+    // 聊天室大小變了（劇場模式、收起展開、縮放視窗）：回到原本看的位置；原本在最下面就維持在最下面，
+    // 不會因為欄位變矮而停在舊訊息、之後的新訊息也不再跟著捲動。
+    observeSize(this.conversation, () => this.resized());
     const overlay = this.read(COLLAPSE_KEYS.overlay);
     this.collapsed = {
       docked: this.read(COLLAPSE_KEYS.docked) === true,
@@ -161,6 +171,10 @@ export class ChatDock {
 
   remember() {
     if (this.isSettled()) this.reading = readingPosition(this.conversation);
+  }
+
+  resized() {
+    if (this.isSettled()) restoreReading(this.conversation, this.reading);
   }
 
   /** 全螢幕時把聊天室移進播放器（才看得到），離開時放回原位，再更新版面。 */

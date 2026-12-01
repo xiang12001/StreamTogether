@@ -61,12 +61,12 @@
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
-    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
     {# 觀看頁版面改版（watch-layout.js／.css，WATCH-LAYOUT.md）：聊天室在右與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
-       只切換版面與前端互動，不碰聊天室連線、送禮事件與影音；樣式放在最後。 #}
+       只切換版面與前端互動，不碰聊天室連線、送禮事件與影音；樣式在 watch.css 之後、polish.css 之前。 #}
     <script type="module" src="{{ url_for('static', filename='js/watch-layout.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
+    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% from '_icons.html' import icon %}

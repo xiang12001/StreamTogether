@@ -75,6 +75,11 @@
   background: var(--accent, #7c3aed);
 }
 
+/* polish.css 按下按鈕時的 translateY(1px) 會蓋掉上面置中用的 translateY(-50%)：保留置中，一樣往下 1px。 */
+.watch-page .chat-expand:active:not(:disabled) {
+  transform: translateY(calc(-50% + 1px));
+}
+
 .watch-page .chat-expand[hidden],
 .watch-chat-header .chat-collapse[hidden] {
   display: none;
@@ -262,7 +267,8 @@ body:has(#watch-page[data-chat="overlay"][data-chat-collapsed="false"]) .notify-
   z-index: 20;
   display: grid;
   gap: var(--space-3);
-  max-height: min(34rem, calc(100% - var(--gift-popover-bottom, 6rem) - var(--space-3)));
+  /* 夠高時整個選單（含底下的說明）一次看完；視窗矮時在聊天室高度內自己捲動。 */
+  max-height: min(42rem, calc(100% - var(--gift-popover-bottom, 6rem) - var(--space-3)));
   margin: 0;
   padding: var(--space-3);
   overflow-y: auto;
