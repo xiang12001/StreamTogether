@@ -14,6 +14,9 @@
  * - 主播後台另外：分頁在背景時標題前加「(N) 」，回到分頁後清除；使用者按「開啟桌面通知」才請求權限，
  *   只在分頁在背景時發桌面通知，點通知回到分頁。
  * - 提示音可開關，預設關（避免被主播的麥克風收進直播）；偏好存在 localStorage（讀寫都包在 try/catch）。
+ * - 活動紀錄（主播後台右欄，studio-dashboard.js，STUDIO-DASHBOARD.md）經 subscribe 收到同一批事件：
+ *   每次 show（含使用者已關掉的通知）、record（只記錄、不跳通知）都送出 "show"；來源 remove 或期限已過時送出 "remove"。
+ *   只是多送一份資料，通知本身的行為不變；沒有訂閱者時什麼都不做。
  */
 
 export const MAX_VISIBLE = 3;
@@ -86,6 +89,8 @@ export class NotificationCenter {
     this.items = new Map();
     // 使用者關掉、到期或自動消失的 key：來源 remove(key) 之前不再跳。
     this.closed = new Set();
+    // 活動紀錄的訂閱者（subscribe）。
+    this.listeners = new Set();
     this.unseen = 0;
     this.tickTimer = null;
     this.soundButton = null;
@@ -141,6 +146,8 @@ export class NotificationCenter {
    */
   show({ key, kind = "info", title, body = "", actions = [], deadline = null, onExpire = null } = {}) {
     if (typeof key !== "string" || !key || typeof title !== "string" || !title) return "invalid";
+    // 活動紀錄：使用者關掉的通知照樣更新（申請還在），期限已過的移除。
+    this.feed({ key, kind, title, body, actions, deadline });
     if (this.closed.has(key)) return "closed";
     const existing = this.items.get(key);
     const item = existing ?? { key, node: null, parts: null, timer: null, desktop: null };
@@ -172,7 +179,47 @@ export class NotificationCenter {
   // 來源已處理（例如申請被同意、拒絕、取消或過期）：移除通知，之後同一個 key 可以再跳。
   remove(key) {
     this.closed.delete(key);
+    this.emit({ type: "remove", key });
     return this.drop(key);
+  }
+
+  /** 只記到活動紀錄、不跳通知（例如重新整理前就在排的點歌）；格式和 show 相同。回傳 "recorded" 或 "invalid"。 */
+  record({ key, kind = "info", title, body = "", actions = [] } = {}) {
+    if (typeof key !== "string" || !key || typeof title !== "string" || !title) return "invalid";
+    this.feed({ key, kind, title, body, actions, deadline: null });
+    return "recorded";
+  }
+
+  // ===== 活動紀錄的訂閱（studio-dashboard.js） =====
+
+  /** 訂閱 show／record／remove；回傳取消訂閱的函式。 */
+  subscribe(listener) {
+    if (typeof listener !== "function") return () => false;
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  emit(change) {
+    for (const listener of this.listeners) {
+      try {
+        listener(change);
+      } catch {
+        // 訂閱者的錯誤不影響通知。
+      }
+    }
+  }
+
+  feed({ key, kind, title, body, actions, deadline }) {
+    if (!this.listeners.size) return;
+    if (Number.isFinite(deadline) && deadline <= this.now()) {
+      this.emit({ type: "remove", key });
+      return;
+    }
+    this.emit({
+      type: "show", key, kind: kind === "action" ? "action" : "info", title,
+      body: typeof body === "string" ? body : "",
+      actions: Array.isArray(actions) ? actions.filter((action) => typeof action?.label === "string") : [],
+    });
   }
 
   // 使用者按 × 或 Esc：只關通知，不代表拒絕；來源 remove(key) 之前不再跳。
@@ -184,10 +231,11 @@ export class NotificationCenter {
     return this.items.has(key);
   }
 
-  // 自動消失、到期或使用者關掉：記住這個 key。
+  // 自動消失、到期或使用者關掉：記住這個 key。到期的事件已經無效，活動紀錄一併移除；只是關掉的留在活動紀錄。
   close(key, { expired = false } = {}) {
     const item = this.items.get(key);
     this.closed.add(key);
+    if (expired) this.emit({ type: "remove", key });
     if (!item) return false;
     this.drop(key);
     if (expired) {

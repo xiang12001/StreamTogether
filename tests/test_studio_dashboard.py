@@ -115,6 +115,11 @@ class StudioDashboardTemplateTests(unittest.TestCase):
         self.assertIn('id="activity-empty"', activity)
         self.assertIn("最新在上", activity)
 
+    def test_activity_log_subscribes_after_notify_loads(self):
+        # 活動紀錄訂閱 notify.js 的同一批事件：notify.js 先載入（兩者都是 module，依出現順序執行）。
+        self.assertLess(self.head.index("js/notify.js"), self.head.index("js/studio-dashboard.js"))
+        self.assertLess(self.head.index("js/broadcast.js"), self.head.index("js/studio-dashboard.js"))
+
     def test_ids_are_unique(self):
         found = ids(self.page)
         self.assertEqual(sorted(found), sorted(set(found)))
@@ -157,6 +162,13 @@ class StudioDashboardStyleTests(unittest.TestCase):
         # 其他原本實心的按鈕改成次要外觀；:where() 不增加權重。
         self.assertIn(".studio-page :where(button:not(.secondary-button, #start-broadcast, #stop-broadcast))", self.css)
 
+    def test_notifications_do_not_cover_the_top_row(self):
+        # 即時通知照常跳出；1280px 以上從上方一列的下面開始，建議動作不是實心主按鈕。
+        wide = self.css.split("@media (min-width: 80rem) {", 1)[1]
+        self.assertIn("top: calc(var(--topbar-h) + 6.5rem);", between(wide, "body:has(.studio-page) .notify-stack {", "}"))
+        primary = between(self.css, "body:has(.studio-page) .notify-stack .notify-primary:not(:disabled) {", "}")
+        self.assertIn("background: var(--accent-soft);", primary)
+
     def test_muted_or_off_icon_turns_red_with_a_slash(self):
         pressed = between(self.css, '.studio-page .av-button[aria-pressed="true"]:not(:disabled) {', "}")
         self.assertIn("color: var(--danger);", pressed)
@@ -165,6 +177,17 @@ class StudioDashboardStyleTests(unittest.TestCase):
         for name in ("toggle-mic", "toggle-camera", "switch-camera"):
             self.assertIn(f"#{name} {{ --av-icon: url(\"data:image/svg+xml,", self.css)
         self.assertEqual(re.findall(r'url\((?!"data:image/svg\+xml,)', self.css), [], "不載入外部圖檔，只用內嵌的 SVG")
+
+    def test_activity_log_has_no_socket_of_its_own(self):
+        # 不另接 socket：上台申請、點歌、連麥進出來自 notify.js，送禮沿用 broadcast.js 既有的 gift:show。
+        self.assertNotRegex(self.script, r"\bsocket\.on\(|\bio\(|\.emit\(")
+        broadcast = read("static/js/broadcast.js")
+        handler = between(broadcast, 'socket.on("gift:show", (data) => {', "});")
+        self.assertIn("globalThis.StreamTogetherActivity?.gift?.(data);", handler)
+        self.assertEqual(broadcast.count("StreamTogetherActivity"), 1, "broadcast.js 只多這一行掛勾")
+        notify = read("static/js/notify.js")
+        for name in ("subscribe(listener)", "record({", 'this.emit({ type: "remove", key });'):
+            self.assertIn(name, notify)
 
     def test_packaged(self):
         for name in ASSETS:

@@ -187,6 +187,8 @@ export class SongQueuePanel {
     // 這一場看過的點歌編號（null：還沒讀到第一份清單）與目前跳出的點歌通知 key。
     this.knownSongs = null;
     this.songKeys = new Set();
+    // 重新整理前就在排的歌：不跳通知，只記到活動紀錄（notify.js 的 record，STUDIO-DASHBOARD.md）。
+    this.recordKeys = new Set();
     elements.finish?.addEventListener("click", () => { void this.act("song:finish", {}); });
     elements.skipCurrent?.addEventListener("click", () => {
       if (this.view?.current) void this.act("song:skip", { song_id: this.view.current.id });
@@ -284,38 +286,51 @@ export class SongQueuePanel {
   }
 
   // 即時通知：開播後新來的點歌各一則，按鈕和清單相同（開始唱、跳過（退款）），直接呼叫上面的 act。
-  // 第一次讀到的清單（例如重新整理後已經在排的歌）不跳，只記下來；歌離開清單（開始唱、跳過、停播）時移除。
+  // 第一次讀到的清單（例如重新整理後已經在排的歌）不跳，只記到活動紀錄（record）；歌離開清單（開始唱、跳過、停播）時移除。
   syncSongNotices(queue) {
     const center = this.notifier();
     if (!center) return;
     if (!this.stream || !this.view) {
       for (const key of this.songKeys) center.remove(key);
       this.songKeys.clear();
+      for (const key of this.recordKeys) center.remove(key);
+      this.recordKeys.clear();
       return;
     }
     this.knownSongs ??= new Set(queue.map((entry) => entry.id));
     const keys = new Set();
+    const recorded = new Set();
     for (const entry of queue) {
       const key = `song:${this.stream}:${entry.id}`;
       if (!this.knownSongs.has(entry.id)) {
         this.knownSongs.add(entry.id);
         this.songKeys.add(key);
       }
-      if (!this.songKeys.has(key)) continue;
-      keys.add(key);
-      center.show({
+      const notice = {
         key, kind: "action", title: `${entry.name} 點了《${entry.title}》`,
         actions: [
           { label: "開始唱", primary: true, disabled: this.busy, onClick: () => { void this.act("song:start", { song_id: entry.id }); } },
           { label: "跳過（退款）", disabled: this.busy, onClick: () => { void this.act("song:skip", { song_id: entry.id }); } },
         ],
-      });
+      };
+      if (!this.songKeys.has(key)) {
+        // 通知中心沒有 record（例如舊版或測試替身）時照原本的做法：不跳也不記。
+        if (typeof center.record === "function") {
+          recorded.add(key);
+          center.record(notice);
+        }
+        continue;
+      }
+      keys.add(key);
+      center.show(notice);
     }
     for (const key of this.songKeys) {
       if (keys.has(key)) continue;
       center.remove(key);
       this.songKeys.delete(key);
     }
+    for (const key of this.recordKeys) if (!recorded.has(key)) center.remove(key);
+    this.recordKeys = recorded;
   }
 }
 

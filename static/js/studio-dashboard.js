@@ -6,8 +6,16 @@
  * - 麥克風與鏡頭的圖示按鈕：滑鼠提示（title）跟著按鈕文字（broadcast.js 設定）更新。
  * - 新分區的狀態小標：麥克風與鏡頭（靜音、鏡頭關）、AR 禮物與禮物特效、直播資訊（分類）、直播延遲。
  *   原本分區的小標由 studio-layout.js 顯示。
- * 不 import 其他檔案；所有文字以 textContent 寫入。
+ * - 右欄活動紀錄（ActivityLog）：送禮、上台申請、點歌、連麥進出，最新在上、每筆有時間。
+ *   - 資料沿用 notify.js 收到的同一批事件（subscribe）；送禮不跳通知，沿用 broadcast.js 既有的 gift:show
+ *     （經 globalThis.StreamTogetherActivity.gift）。不另接 socket。
+ *   - 上台申請與點歌的按鈕和通知卡片相同，按下時呼叫來源（cohost-host.js、songs.js）原本的功能。
+ *   - 來源處理掉（remove）就移除；只存在這一頁，重新整理後只剩來源重新送來的、本場仍有效的上台申請與點歌。
+ *   - 新的一場開始時清掉上一場的送禮與連麥進出。
+ * 只 import gifts.js 的金額格式；所有文字以 textContent 寫入。
  */
+import { formatTWD } from "./gifts.js";
+
 export const WIDE_QUERY = "(min-width: 80rem)";
 // 離最下面這麼近就算「在看最新的訊息」（和 chat.js 自動捲到最下面的判斷相近）。
 export const NEAR_BOTTOM_PX = 48;
@@ -176,22 +184,238 @@ export class DashboardChips {
   }
 }
 
+// ===== 活動紀錄 =====
+
+// 最多保留幾筆；超過時先丟最舊的送禮與連麥進出（仍有效的上台申請與點歌不丟）。
+export const ACTIVITY_LIMIT = 50;
+// 通知 key 的前綴 → 活動種類；其他通知（例如觀看頁的點歌退款）不記。
+const ACTIVITY_TYPES = Object.freeze({
+  "cohost-request": "request", song: "song", gift: "gift",
+  "cohost-live": "cohost", "cohost-left": "cohost", "cohost-declined": "cohost",
+});
+export const ACTIVITY_LABELS = Object.freeze({ request: "上台申請", song: "點歌", gift: "送禮", cohost: "連麥" });
+// 只是紀錄、沒有要處理的種類：新的一場開始時清掉，數量超過上限時先丟。
+const HISTORY_TYPES = new Set(["gift", "cohost"]);
+
+export function activityType(key) {
+  return typeof key === "string" ? ACTIVITY_TYPES[key.split(":", 1)[0]] ?? null : null;
+}
+
+/** 24 小時制的「時:分」，依這台裝置的時區。 */
+export function formatClock(time) {
+  const date = new Date(time);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** gift:show 的資料 → 一筆送禮紀錄；形狀不對時回傳 null。沒有編號時用 fallbackId。 */
+export function giftActivity(data, fallbackId = () => "local") {
+  const gift = data?.gift;
+  if (typeof data?.sender !== "string" || !data.sender || typeof gift?.name !== "string" || !gift.name) return null;
+  const id = Number.isInteger(data.id) || (typeof data.id === "string" && data.id) ? data.id : `local-${fallbackId()}`;
+  const emoji = typeof gift.emoji === "string" ? gift.emoji : "";
+  const price = Number.isInteger(gift.price) && gift.price > 0 ? formatTWD(gift.price) : "";
+  const message = typeof data.message === "string" ? data.message.trim() : "";
+  return {
+    key: `gift:${id}`, type: "gift", title: `${data.sender} 送了 ${emoji}${gift.name}`,
+    body: [price, message ? `「${message}」` : ""].filter(Boolean).join("・"), actions: [],
+  };
+}
+
+export class ActivityLog {
+  constructor({ list, empty }, { doc = globalThis.document, now = () => Date.now(), limit = ACTIVITY_LIMIT, clock = formatClock } = {}) {
+    this.list = list;
+    this.empty = empty;
+    this.doc = doc;
+    this.now = now;
+    this.limit = limit;
+    this.clock = clock;
+    // key → 紀錄；Map 依加入順序（舊 → 新），畫面上最新的在最上面。
+    this.entries = new Map();
+    this.giftSeq = 0;
+    // 處理掉的項目上有焦點時，焦點移到清單本身（不掉到頁面開頭）。
+    if (list && !list.hasAttribute?.("tabindex")) list.setAttribute?.("tabindex", "-1");
+    this.renderEmpty();
+  }
+
+  /** notify.js 的訂閱：show（新增或更新）、remove（來源已處理或期限已過）。 */
+  receive(change) {
+    if (change?.type === "remove") return this.remove(change.key);
+    // change.type 是通知的動作（show／remove），活動的種類由 key 決定。
+    if (change?.type === "show") return this.upsert({ key: change.key, title: change.title, body: change.body, actions: change.actions });
+    return false;
+  }
+
+  /** broadcast.js 的 gift:show（只有送給自己這一場的禮物）。 */
+  gift(data) {
+    const entry = giftActivity(data, () => {
+      this.giftSeq += 1;
+      return this.giftSeq;
+    });
+    return entry ? this.upsert(entry) : false;
+  }
+
+  upsert({ key, title, body = "", actions = [], type = activityType(key) } = {}) {
+    if (!type || typeof key !== "string" || typeof title !== "string" || !title) return false;
+    let entry = this.entries.get(key);
+    const added = !entry;
+    if (added) {
+      entry = { key, type, time: this.now(), node: null, parts: null };
+      this.entries.set(key, entry);
+    }
+    entry.title = title;
+    entry.body = typeof body === "string" ? body : "";
+    entry.actions = Array.isArray(actions) ? actions.filter((action) => typeof action?.label === "string") : [];
+    this.renderEntry(entry);
+    if (!added) return "updated";
+    // 新的放在最上面；其他項目不動，鍵盤焦點不會跳走。
+    this.list?.prepend?.(entry.node);
+    this.trim();
+    this.renderEmpty();
+    return "added";
+  }
+
+  remove(key) {
+    const entry = this.entries.get(key);
+    if (!entry) return false;
+    const active = this.doc?.activeElement;
+    const hadFocus = !!active && !!entry.node?.contains?.(active);
+    this.entries.delete(key);
+    entry.node?.remove?.();
+    this.renderEmpty();
+    if (hadFocus) this.list?.focus?.({ preventScroll: true });
+    return true;
+  }
+
+  /** 新的一場開始：清掉上一場的送禮與連麥進出；上台申請與點歌由來源自己移除。 */
+  clearHistory() {
+    for (const entry of [...this.entries.values()]) if (HISTORY_TYPES.has(entry.type)) this.remove(entry.key);
+  }
+
+  trim() {
+    while (this.entries.size > this.limit) {
+      const oldest = [...this.entries.values()].find((entry) => HISTORY_TYPES.has(entry.type));
+      if (!oldest) return;
+      this.remove(oldest.key);
+    }
+  }
+
+  /** 畫面上的順序（最新在上）：測試與除錯用。 */
+  keys() {
+    return [...this.entries.keys()].reverse();
+  }
+
+  renderEmpty() {
+    if (this.empty) this.empty.hidden = this.entries.size > 0;
+  }
+
+  renderEntry(entry) {
+    if (!entry.node) this.buildEntry(entry);
+    const { title, body } = entry.parts;
+    if (title.textContent !== entry.title) title.textContent = entry.title;
+    if (body.textContent !== entry.body) body.textContent = entry.body;
+    body.hidden = !entry.body;
+    this.renderActions(entry);
+  }
+
+  buildEntry(entry) {
+    const doc = this.doc;
+    const node = doc.createElement("li");
+    node.className = `activity-item activity-${entry.type}`;
+    node.dataset.key = entry.key;
+    const meta = doc.createElement("div");
+    meta.className = "activity-meta";
+    const type = doc.createElement("span");
+    type.className = "activity-type";
+    type.textContent = ACTIVITY_LABELS[entry.type];
+    const time = doc.createElement("time");
+    time.dateTime = new Date(entry.time).toISOString();
+    time.textContent = this.clock(entry.time);
+    meta.append(type, time);
+    const title = doc.createElement("p");
+    title.className = "activity-title";
+    const body = doc.createElement("p");
+    body.className = "activity-body";
+    const actions = doc.createElement("div");
+    actions.className = "activity-actions";
+    actions.setAttribute("role", "group");
+    node.append(meta, title, body, actions);
+    entry.node = node;
+    entry.parts = { title, body, actions, buttons: [], labels: "" };
+  }
+
+  // 按鈕的文字與數量沒變時只更新 disabled，不重建：狀態更新時鍵盤焦點不會跳走（和 notify.js 相同）。
+  // 一律是次要外觀：主按鈕只有「開始／停止直播」。
+  renderActions(entry) {
+    const parts = entry.parts;
+    const labels = JSON.stringify(entry.actions.map((action) => action.label));
+    if (labels !== parts.labels) {
+      parts.labels = labels;
+      parts.buttons = entry.actions.map((action, index) => {
+        const button = this.doc.createElement("button");
+        button.type = "button";
+        button.className = "secondary-button";
+        button.textContent = action.label;
+        button.addEventListener("click", () => {
+          const current = entry.actions[index];
+          if (button.disabled || !current) return;
+          try {
+            current.onClick?.();
+          } catch {
+            // 原本功能的錯誤由原本的區塊顯示。
+          }
+        });
+        return button;
+      });
+      parts.actions.replaceChildren(...parts.buttons);
+    }
+    entry.actions.forEach((action, index) => {
+      const button = parts.buttons[index];
+      if (button) button.disabled = !!action.disabled;
+    });
+    parts.actions.setAttribute("aria-label", `處理：${entry.title}`);
+    parts.actions.hidden = entry.actions.length === 0;
+  }
+}
+
+/** 新的一場開始：「停止直播」從停用變成可以按（開播流程開始）。只看 disabled 屬性，不碰直播流程。 */
+export function watchStreamStart(stop, onStart, Observer = globalThis.MutationObserver) {
+  if (!stop || typeof Observer !== "function") return null;
+  let live = !stop.disabled;
+  const observer = new Observer(() => {
+    const next = !stop.disabled;
+    if (next && !live) onStart();
+    live = next;
+  });
+  observer.observe(stop, { attributes: true, attributeFilter: ["disabled"] });
+  return observer;
+}
+
 // ===== 掛上頁面 =====
 
 export function initStudioDashboard(doc = globalThis.document, options = {}) {
   const page = doc?.querySelector?.(".studio-page");
   if (!page) return null;
+  const Observer = options.Observer ?? globalThis.MutationObserver;
   const conversation = doc.querySelector("#host-chat .conversation");
   const stick = new StickToBottom(conversation, options);
   const layout = new DashboardLayout(page, { ...options, onChange: () => stick.restore() });
+  const stop = doc.getElementById("stop-broadcast");
   const primary = new PrimaryButton({
-    start: doc.getElementById("start-broadcast"), stop: doc.getElementById("stop-broadcast"),
-    group: doc.querySelector(".studio-golive"), doc, Observer: options.Observer ?? globalThis.MutationObserver,
+    start: doc.getElementById("start-broadcast"), stop, group: doc.querySelector(".studio-golive"), doc, Observer,
   });
-  const chips = new DashboardChips(doc, { Observer: options.Observer ?? globalThis.MutationObserver });
-  return { layout, stick, primary, chips };
+  const chips = new DashboardChips(doc, { Observer });
+  const activity = new ActivityLog({ list: doc.getElementById("activity-list"), empty: doc.getElementById("activity-empty") }, { doc });
+  // 同一批通知事件（notify.js 在這個檔案之前載入）；沒有通知中心時活動紀錄只收送禮。
+  const notifier = options.notifier === undefined ? globalThis.StreamTogetherNotify : options.notifier;
+  notifier?.subscribe?.((change) => activity.receive(change));
+  watchStreamStart(stop, () => activity.clearHistory(), Observer);
+  return { layout, stick, primary, chips, activity };
 }
 
 // 瀏覽器載入時掛上；測試在 Node import 時沒有 document，不做任何事。
 const dashboard = initStudioDashboard(globalThis.document);
-if (dashboard) globalThis.StreamTogetherStudioDashboard = dashboard;
+if (dashboard) {
+  globalThis.StreamTogetherStudioDashboard = dashboard;
+  globalThis.StreamTogetherActivity = { gift: (data) => dashboard.activity.gift(data) };
+}

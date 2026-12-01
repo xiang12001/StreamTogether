@@ -1,11 +1,15 @@
-// 主播後台三欄儀表板（STUDIO-DASHBOARD.md，#112）：寬窄版、聊天室留在最新的訊息、主按鈕的焦點、圖示按鈕與新分區的小標。
+// 主播後台三欄儀表板（STUDIO-DASHBOARD.md，#112）：寬窄版、聊天室留在最新的訊息、主按鈕的焦點、圖示按鈕與新分區的小標、
+// 右欄活動紀錄（新增、排序、處理後移除、按鈕呼叫原有函式，資料沿用 notify.js 的同一批事件）。
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  DashboardChips, DashboardLayout, NEAR_BOTTOM_PX, PrimaryButton, StickToBottom, WIDE_QUERY,
-  dashboardChips, layoutFor, readDashboard, syncTitles,
+  ACTIVITY_LABELS, ActivityLog, DashboardChips, DashboardLayout, NEAR_BOTTOM_PX, PrimaryButton, StickToBottom, WIDE_QUERY,
+  activityType, dashboardChips, formatClock, giftActivity, layoutFor, readDashboard, syncTitles, watchStreamStart,
 } from "../static/js/studio-dashboard.js";
+import { CohostHost } from "../static/js/cohost-host.js";
+import { NotificationCenter } from "../static/js/notify.js";
+import { SongQueuePanel } from "../static/js/songs.js";
 import { StatusChips } from "../static/js/studio-layout.js";
 
 // ===== 假的 DOM：只有這個檔案用到的部分 =====
@@ -306,4 +310,377 @@ test("studio-layout.js 的小標只更新自己認得的分區，新分區的小
   assert.equal(av.hidden, false, "沒有被藏起來");
   assert.equal(av.textContent, "靜音");
   assert.equal(doc.chips.get("music").hidden, true, "原本的分區照常由 studio-layout.js 決定");
+});
+
+// ===== 活動紀錄（第 2 階段） =====
+
+/** 有子節點的假 DOM：活動紀錄與 notify.js 用到的部分。 */
+class DomNode extends FakeElement {
+  constructor(tag = "div", doc = null) {
+    super({ doc });
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.className = "";
+    this.type = "";
+    this.dateTime = "";
+  }
+
+  append(...nodes) {
+    for (const node of nodes) {
+      node.parentNode?.children.splice(node.parentNode.children.indexOf(node), 1);
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+
+  prepend(...nodes) {
+    for (const node of [...nodes].reverse()) {
+      node.parentNode?.children.splice(node.parentNode.children.indexOf(node), 1);
+      node.parentNode = this;
+      this.children.unshift(node);
+    }
+  }
+
+  replaceChildren(...nodes) {
+    for (const node of this.children) node.parentNode = null;
+    this.children = [];
+    this.append(...nodes);
+  }
+
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) if (current === this) return true;
+    return false;
+  }
+
+  hasAttribute(name) { return this.attributes.has(name); }
+  click() { this.dispatch("click"); }
+  focus() { if (this.doc) this.doc.activeElement = this; }
+
+  /** 依 class 找子孫（只支援 ".name"）。 */
+  find(className) {
+    for (const child of this.children) {
+      if (child.className.split(" ").includes(className)) return child;
+      const found = child.find(className);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  buttons() {
+    return this.find("activity-actions")?.children ?? [];
+  }
+}
+
+function makeDomDocument() {
+  const listeners = new Map();
+  const doc = {
+    hidden: false, title: "主播後台", fullscreenElement: null, activeElement: null,
+    createElement: (tag) => new DomNode(tag, doc),
+    addEventListener(name, listener) { listeners.set(name, [...(listeners.get(name) || []), listener]); },
+  };
+  doc.body = new DomNode("body", doc);
+  return doc;
+}
+
+function makeActivity({ start = Date.UTC(2026, 11, 2, 12, 0, 0), limit } = {}) {
+  const doc = makeDomDocument();
+  const list = new DomNode("ol", doc);
+  const empty = new DomNode("p", doc);
+  let now = start;
+  const log = new ActivityLog({ list, empty }, { doc, now: () => now, clock: (time) => `t+${(time - start) / 1000}`, ...(limit ? { limit } : {}) });
+  return { doc, list, empty, log, advance: (ms) => { now += ms; } };
+}
+
+const titles = (list) => list.children.map((node) => node.find("activity-title").textContent);
+
+test("活動紀錄：送禮、上台申請、點歌、連麥進出各一種；其他通知（例如觀看頁的點歌退款）不記", () => {
+  assert.equal(activityType("cohost-request:s1:g1"), "request");
+  assert.equal(activityType("song:s1:7"), "song");
+  assert.equal(activityType("gift:12"), "gift");
+  for (const key of ["cohost-live:c1", "cohost-left:c1", "cohost-declined:i1"]) assert.equal(activityType(key), "cohost");
+  assert.equal(activityType("song-refund:1"), null);
+  assert.equal(activityType("cohost-invite:i1"), null, "觀眾端的邀請");
+  assert.equal(activityType(5), null);
+  assert.deepEqual(ACTIVITY_LABELS, { request: "上台申請", song: "點歌", gift: "送禮", cohost: "連麥" });
+  const { log, list } = makeActivity();
+  assert.equal(log.receive({ type: "show", key: "song-refund:1", title: "點歌已退款" }), false);
+  assert.equal(list.children.length, 0);
+});
+
+test("活動紀錄：新增的放在最上面，每筆有種類與時間（<time datetime>）；沒有項目時顯示提示", () => {
+  const { log, list, empty, advance } = makeActivity();
+  assert.equal(empty.hidden, false);
+  assert.equal(list.getAttribute("tabindex"), "-1", "處理掉的項目有焦點時，焦點移到清單");
+  log.receive({ type: "show", key: "cohost-request:s1:g1", kind: "action", title: "甲 申請上台", body: "同意後，對方還要按「上台」才會播出。",
+    actions: [{ label: "同意" }, { label: "拒絕" }] });
+  advance(30_000);
+  log.receive({ type: "show", key: "song:s1:7", kind: "action", title: "乙 點了《小幸運》", actions: [{ label: "開始唱" }, { label: "跳過（退款）" }] });
+  advance(30_000);
+  log.gift({ id: 12, stream_id: "s1", sender: "丙", gift: { code: "rose", name: "玫瑰", emoji: "🌹", price: 10 }, message: "加油" });
+  advance(30_000);
+  log.receive({ type: "show", key: "cohost-live:c1", kind: "info", title: "「甲」已上台", actions: [] });
+  assert.deepEqual(log.keys(), ["cohost-live:c1", "gift:12", "song:s1:7", "cohost-request:s1:g1"]);
+  assert.deepEqual(titles(list), ["「甲」已上台", "丙 送了 🌹玫瑰", "乙 點了《小幸運》", "甲 申請上台"]);
+  assert.equal(empty.hidden, true);
+  const [cohost, gift, song, request] = list.children;
+  assert.equal(request.className, "activity-item activity-request");
+  assert.equal(request.find("activity-type").textContent, "上台申請");
+  assert.equal(song.find("activity-type").textContent, "點歌");
+  assert.equal(gift.find("activity-type").textContent, "送禮");
+  assert.equal(cohost.find("activity-type").textContent, "連麥");
+  const time = request.children[0].children[1];
+  assert.equal(time.tagName, "TIME");
+  assert.equal(time.textContent, "t+0");
+  assert.equal(time.dateTime, "2026-12-02T12:00:00.000Z");
+  assert.equal(gift.children[0].children[1].textContent, "t+60");
+  assert.equal(gift.find("activity-body").textContent, "NT$10・「加油」");
+  assert.equal(cohost.find("activity-body").hidden, true, "沒有內文時不顯示");
+  assert.equal(cohost.find("activity-actions").hidden, true, "沒有按鈕");
+  assert.deepEqual(request.buttons().map((button) => [button.textContent, button.className]),
+    [["同意", "secondary-button"], ["拒絕", "secondary-button"]], "一律是次要按鈕：主按鈕只有開始／停止直播");
+  assert.equal(request.find("activity-actions").getAttribute("aria-label"), "處理：甲 申請上台");
+});
+
+test("活動紀錄：同一個 key 再送來只更新內容與按鈕狀態，不重複、不換位置、時間不變；按鈕不重建（焦點不跳）", () => {
+  const { log, list, advance } = makeActivity();
+  const actions = (busy) => [{ label: "開始唱", disabled: busy }, { label: "跳過（退款）", disabled: busy }];
+  assert.equal(log.receive({ type: "show", key: "song:s1:1", title: "甲 點了《晴天》", actions: actions(false) }), "added");
+  log.receive({ type: "show", key: "song:s1:2", title: "乙 點了《小幸運》", actions: actions(false) });
+  const node = list.children[1];
+  const [start] = node.buttons();
+  advance(60_000);
+  assert.equal(log.receive({ type: "show", key: "song:s1:1", title: "甲 點了《晴天》", actions: actions(true) }), "updated");
+  assert.deepEqual(log.keys(), ["song:s1:2", "song:s1:1"]);
+  assert.equal(list.children[1], node);
+  assert.equal(node.buttons()[0], start, "同一顆按鈕");
+  assert.equal(start.disabled, true);
+  assert.equal(node.children[0].children[1].textContent, "t+0");
+});
+
+test("活動紀錄：按鈕呼叫當下最新的 onClick；停用時不呼叫；來源的錯誤不影響其他項目", () => {
+  const { log, list } = makeActivity();
+  const calls = [];
+  log.receive({ type: "show", key: "cohost-request:s1:g1", title: "甲 申請上台",
+    actions: [{ label: "同意", onClick: () => calls.push("old") }, { label: "拒絕", onClick: () => { throw new Error("boom"); } }] });
+  log.receive({ type: "show", key: "cohost-request:s1:g1", title: "甲 申請上台",
+    actions: [{ label: "同意", onClick: () => calls.push("invite") }, { label: "拒絕", onClick: () => { throw new Error("boom"); } }] });
+  const [agree, reject] = list.children[0].buttons();
+  agree.click();
+  assert.doesNotThrow(() => reject.click());
+  log.receive({ type: "show", key: "cohost-request:s1:g1", title: "甲 申請上台",
+    actions: [{ label: "同意", disabled: true, onClick: () => calls.push("busy") }, { label: "拒絕" }] });
+  agree.click();
+  assert.deepEqual(calls, ["invite"]);
+});
+
+test("活動紀錄：處理後移除（來源 remove）；焦點在被移除的按鈕上時移到清單；全部移除後顯示提示", () => {
+  const { doc, log, list, empty } = makeActivity();
+  log.receive({ type: "show", key: "song:s1:1", title: "甲 點了《晴天》", actions: [{ label: "開始唱" }] });
+  log.receive({ type: "show", key: "song:s1:2", title: "乙 點了《小幸運》", actions: [{ label: "開始唱" }] });
+  list.children[1].buttons()[0].focus();
+  assert.equal(log.receive({ type: "remove", key: "song:s1:1" }), true);
+  assert.deepEqual(log.keys(), ["song:s1:2"]);
+  assert.equal(doc.activeElement, list);
+  assert.equal(log.receive({ type: "remove", key: "song:s1:1" }), false, "已經不在");
+  log.remove("song:s1:2");
+  assert.equal(list.children.length, 0);
+  assert.equal(empty.hidden, false);
+});
+
+test("活動紀錄：送禮的格式；資料不對時不記；沒有編號時各自一筆", () => {
+  assert.deepEqual(giftActivity({ id: 3, sender: "甲", gift: { name: "火箭", emoji: "🚀", price: 300 }, message: "  " }),
+    { key: "gift:3", type: "gift", title: "甲 送了 🚀火箭", body: "NT$300", actions: [] });
+  assert.equal(giftActivity({ sender: "", gift: { name: "玫瑰" } }), null);
+  assert.equal(giftActivity({ sender: "甲", gift: null }), null);
+  assert.equal(giftActivity(null), null);
+  const { log } = makeActivity();
+  assert.equal(log.gift({ sender: "甲", gift: { name: "玫瑰", emoji: "🌹", price: 10 } }), "added");
+  assert.equal(log.gift({ sender: "甲", gift: { name: "玫瑰", emoji: "🌹", price: 10 } }), "added");
+  assert.equal(log.gift({ sender: "甲" }), false);
+  assert.deepEqual(log.keys(), ["gift:local-2", "gift:local-1"]);
+});
+
+test("活動紀錄：超過上限時先丟最舊的送禮與連麥進出，仍有效的上台申請與點歌不丟", () => {
+  const { log } = makeActivity({ limit: 3 });
+  log.receive({ type: "show", key: "song:s1:1", title: "甲 點了《晴天》", actions: [{ label: "開始唱" }] });
+  log.gift({ id: 1, sender: "乙", gift: { name: "玫瑰" } });
+  log.receive({ type: "show", key: "cohost-request:s1:g1", title: "丙 申請上台", actions: [{ label: "同意" }] });
+  log.gift({ id: 2, sender: "丁", gift: { name: "蛋糕" } });
+  assert.deepEqual(log.keys(), ["gift:2", "cohost-request:s1:g1", "song:s1:1"]);
+  log.receive({ type: "show", key: "song:s1:2", title: "戊 點了《稻香》", actions: [{ label: "開始唱" }] });
+  log.receive({ type: "show", key: "song:s1:3", title: "己 點了《夜曲》", actions: [{ label: "開始唱" }] });
+  assert.deepEqual(log.keys(), ["song:s1:3", "song:s1:2", "cohost-request:s1:g1", "song:s1:1"], "全是要處理的：超過上限也不丟");
+});
+
+test("活動紀錄：新的一場開始（停止直播變成可以按）時清掉上一場的送禮與連麥進出，申請與點歌留給來源處理", () => {
+  const { log } = makeActivity();
+  log.gift({ id: 1, sender: "甲", gift: { name: "玫瑰" } });
+  log.receive({ type: "show", key: "cohost-left:c1", title: "「乙」已下台" });
+  log.receive({ type: "show", key: "song:s2:1", title: "丙 點了《晴天》", actions: [{ label: "開始唱" }] });
+  const stop = new FakeElement();
+  stop.disabled = true;
+  const { Observer, trigger } = makeObserverClass();
+  let started = 0;
+  watchStreamStart(stop, () => { started += 1; log.clearHistory(); }, Observer);
+  trigger();
+  assert.equal(started, 0, "停用沒變");
+  stop.disabled = false;
+  trigger();
+  trigger();
+  assert.equal(started, 1, "只有從停用變成可以按的那一次");
+  assert.deepEqual(log.keys(), ["song:s2:1"]);
+  stop.disabled = true;
+  trigger();
+  stop.disabled = false;
+  trigger();
+  assert.equal(started, 2);
+  assert.equal(watchStreamStart(null, () => {}), null);
+});
+
+test("時間格式：24 小時制的時:分（這台裝置的時區）", () => {
+  const time = new Date(2026, 11, 2, 9, 5, 30).getTime();
+  assert.equal(formatClock(time), "09:05");
+  assert.equal(formatClock(new Date(2026, 11, 2, 21, 40).getTime()), "21:40");
+});
+
+// ===== 同一批事件：真的 notify.js、cohost-host.js、songs.js =====
+
+function fakeSocket(replies = {}) {
+  const handlers = new Map();
+  const sent = [];
+  return {
+    connected: true, handlers, sent,
+    on(event, handler) { handlers.set(event, handler); },
+    timeout() {
+      return { emit: (event, payload, ack) => { sent.push([event, payload]); ack(null, replies[event] ?? { ok: true }); } };
+    },
+    fire(event, data) { handlers.get(event)?.(data); },
+  };
+}
+
+function makeStudioFeed() {
+  const activity = makeActivity();
+  const center = new NotificationCenter({
+    page: "studio", doc: activity.doc, storage: null, now: () => 0, setTimer: () => 0, clearTimer: () => {},
+    DesktopNotification: null, beep: () => {},
+  });
+  center.subscribe((change) => activity.log.receive(change));
+  return { ...activity, center };
+}
+
+test("同一批事件：notify.js 每次 show 都送給活動紀錄；使用者按 × 關掉通知，活動紀錄仍保留並照常更新", () => {
+  const { center, log, list } = makeStudioFeed();
+  center.show({ key: "cohost-request:s1:g1", kind: "action", title: "甲 申請上台", actions: [{ label: "同意" }, { label: "拒絕" }] });
+  assert.equal(center.list.children.length, 1, "通知照常跳出");
+  assert.deepEqual(log.keys(), ["cohost-request:s1:g1"]);
+  center.dismiss("cohost-request:s1:g1");
+  assert.equal(center.list.children.length, 0);
+  assert.equal(center.show({ key: "cohost-request:s1:g1", kind: "action", title: "甲 申請上台",
+    actions: [{ label: "同意", disabled: true }, { label: "拒絕" }] }), "closed", "通知不再跳");
+  assert.deepEqual(log.keys(), ["cohost-request:s1:g1"], "活動紀錄還在");
+  assert.equal(list.children[0].buttons()[0].disabled, true, "而且有更新");
+  center.remove("cohost-request:s1:g1");
+  assert.deepEqual(log.keys(), []);
+});
+
+test("同一批事件：期限已過的事件從活動紀錄移除；record 只記錄、不跳通知；取消訂閱與訂閱者出錯不影響通知", () => {
+  const { center, log } = makeStudioFeed();
+  assert.equal(center.show({ key: "song:s1:1", kind: "action", title: "甲 點了《晴天》", deadline: -1 }), "expired");
+  assert.deepEqual(log.keys(), []);
+  assert.equal(center.record({ key: "song:s1:2", kind: "action", title: "乙 點了《小幸運》", actions: [{ label: "開始唱" }] }), "recorded");
+  assert.equal(center.list.children.length, 0, "沒有跳通知");
+  assert.deepEqual(log.keys(), ["song:s1:2"]);
+  assert.equal(center.record({ key: "", title: "x" }), "invalid");
+  const seen = [];
+  const stop = center.subscribe((change) => seen.push(change.type));
+  center.subscribe(() => { throw new Error("subscriber failed"); });
+  assert.equal(center.show({ key: "cohost-live:c1", title: "「甲」已上台" }), "shown");
+  stop();
+  center.show({ key: "cohost-left:c1", title: "「甲」已下台" });
+  assert.deepEqual(seen, ["show"]);
+  assert.equal(center.list.children.length, 2, "通知照常");
+  assert.equal(typeof center.subscribe("not a function"), "function");
+});
+
+test("按鈕呼叫原有函式（連麥）：活動紀錄的「同意」「拒絕」呼叫 cohost-host.js 原本的 invite／reject；申請處理後移除", () => {
+  const { center, log, list } = makeStudioFeed();
+  const socket = fakeSocket();
+  const cohost = new CohostHost({}, { doc: makeDomDocument(), storage: () => null, notifier: () => center,
+    setTimer: () => 0, clearTimer: () => {}, now: () => 0 });
+  cohost.attach({
+    socket, live: () => "s1", mixingSupported: () => true, canvasActive: () => true, canvasSize: () => ({ width: 1280, height: 720 }),
+    applyGuestPip() {}, configuration: () => ({}), mixer: () => null, fullAudio: () => null, syncVideo: async () => {},
+    replaceAudio: async () => true,
+  });
+  cohost.stream = "s1";
+  const calls = [];
+  cohost.invite = (entry) => { calls.push(["invite", entry.guest]); };
+  cohost.reject = (entry) => { calls.push(["reject", entry.guest]); };
+  socket.fire("cohost:requests", { stream_id: "s1", requests: [{ guest: "g1", name: "甲" }, { guest: "g2", name: "乙" }] });
+  assert.deepEqual(log.keys(), ["cohost-request:s1:g2", "cohost-request:s1:g1"]);
+  assert.equal(center.list.children.length, 2, "通知照常跳出");
+  const [second, first] = list.children;
+  first.buttons().find((button) => button.textContent === "同意").click();
+  second.buttons().find((button) => button.textContent === "拒絕").click();
+  assert.deepEqual(calls, [["invite", "g1"], ["reject", "g2"]]);
+  // 伺服器更新清單：甲已處理。
+  socket.fire("cohost:requests", { stream_id: "s1", requests: [{ guest: "g2", name: "乙" }] });
+  assert.deepEqual(log.keys(), ["cohost-request:s1:g2"]);
+  // 停播：全部移除。
+  cohost.reset();
+  assert.deepEqual(log.keys(), []);
+});
+
+test("按鈕呼叫原有函式（點歌）：「開始唱」「跳過（退款）」呼叫 songs.js 原本的 act；歌離開清單就移除", () => {
+  const { center, log, list } = makeStudioFeed();
+  const panel = new SongQueuePanel({}, { doc: makeDomDocument(), notifier: () => center });
+  const socket = fakeSocket();
+  panel.attachHost({ socket, live: () => "s1" });
+  panel.stream = "s1";
+  const calls = [];
+  panel.act = (event, payload) => { calls.push([event, payload]); };
+  socket.fire("song:queue", { stream_id: "s1", price: 100, current: null, queue: [] });
+  socket.fire("song:queue", { stream_id: "s1", price: 100, current: null, queue: [{ id: 2, title: "小幸運", name: "乙" }] });
+  assert.deepEqual(log.keys(), ["song:s1:2"]);
+  assert.equal(center.list.children.length, 1, "新的點歌照常跳通知");
+  const [start, skip] = list.children[0].buttons();
+  assert.deepEqual([start.textContent, skip.textContent], ["開始唱", "跳過（退款）"]);
+  start.click();
+  skip.click();
+  assert.deepEqual(calls, [["song:start", { song_id: 2 }], ["song:skip", { song_id: 2 }]]);
+  socket.fire("song:queue", { stream_id: "s1", price: 100, current: { id: 2, title: "小幸運", name: "乙" }, queue: [] });
+  assert.deepEqual(log.keys(), [], "開始唱之後離開等待清單");
+});
+
+test("重新整理後：已經在排的歌只進活動紀錄、不跳通知；離開清單或停播時移除（不需要保存歷史）", () => {
+  const { center, log } = makeStudioFeed();
+  const panel = new SongQueuePanel({}, { doc: makeDomDocument(), notifier: () => center });
+  const socket = fakeSocket();
+  panel.attachHost({ socket, live: () => "s1" });
+  panel.stream = "s1";
+  // 重新整理後第一次讀到的清單。
+  socket.fire("song:queue", { stream_id: "s1", price: 100, current: null,
+    queue: [{ id: 1, title: "晴天", name: "甲" }, { id: 2, title: "稻香", name: "乙" }] });
+  assert.equal(center.list.children.length, 0, "不跳通知");
+  assert.deepEqual(log.keys(), ["song:s1:2", "song:s1:1"]);
+  // 新來的照常跳通知。
+  socket.fire("song:queue", { stream_id: "s1", price: 100, current: null,
+    queue: [{ id: 1, title: "晴天", name: "甲" }, { id: 2, title: "稻香", name: "乙" }, { id: 3, title: "夜曲", name: "丙" }] });
+  assert.equal(center.list.children.length, 1);
+  assert.deepEqual(log.keys(), ["song:s1:3", "song:s1:2", "song:s1:1"]);
+  // 甲的歌跳過、乙的歌還在。
+  socket.fire("song:queue", { stream_id: "s1", price: 100, current: null,
+    queue: [{ id: 2, title: "稻香", name: "乙" }, { id: 3, title: "夜曲", name: "丙" }] });
+  assert.deepEqual(log.keys(), ["song:s1:3", "song:s1:2"]);
+  // 停播：清單清空。
+  panel.host.live = () => null;
+  panel.sync();
+  assert.deepEqual(log.keys(), []);
 });

@@ -84,6 +84,19 @@
   background: var(--accent-soft);
 }
 
+/* 即時通知卡片（notify.js，在 body 裡）的建議動作（同意、開始唱）：主播後台也不用實心紫色，改成紫色外框＋淡紫底。
+   通知照常跳出，行為不變。 */
+body:has(.studio-page) .notify-stack .notify-primary:not(:disabled) {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+body:has(.studio-page) .notify-stack .notify-primary:not(:disabled):hover {
+  color: #fff;
+  background: var(--accent);
+}
+
 /* ===== 麥克風與鏡頭：圖示按鈕 ===== */
 /* 按鈕文字（「麥克風靜音」「取消靜音」等）由 broadcast.js 設定，也是無障礙名稱；畫面上只顯示圖示（字級 0），
    名稱另外放在按鈕下方。靜音或關閉時 aria-pressed="true"：圖示變紅並劃斜線。 */
@@ -423,6 +436,12 @@
   .studio-page .studio-status-line .media-status {
     padding-top: 2px;
     padding-bottom: 2px;
+  }
+
+  /* 即時通知從上方一列的下面開始（疊在右欄上方），不蓋住「停止直播」與通知設定。
+     上方一列在這個寬度是一行：頁面上緣 0.75rem＋標題列約 5.25rem。 */
+  body:has(.studio-page) .notify-stack {
+    top: calc(var(--topbar-h) + 6.5rem);
   }
 
   /* 開播後徽章與數字變寬也放得進一列：「分享」只顯示圖示（文字仍是無障礙名稱），統計小標縮小內距。 */
