@@ -47,7 +47,7 @@ export const YAW_FULL_OFFSET = 0.45;
 export const MAX_YAW = Math.PI / 3;
 // 玫瑰：耳朵往上、往外移一點，像別在耳上。
 export const EAR_UP_RATIO = 0.15;
-export const EAR_OUT_RATIO = 0.08;
+export const EAR_OUT_RATIO = 0.12;
 
 // ===== 演出 =====
 // 四級對應的 AR 演出：皇冠戴在頭上、火箭從肩膀發射、派對帽、耳邊玫瑰。長度沿用 gift-fx 的分級（皇冠 5 秒）。
@@ -66,8 +66,10 @@ export const PREVIEW_SENDER = "預覽";
 export const AR_PREFERENCE_KEY = "streamtogether.arfx";
 
 // ===== 自動關閉 =====
-// 每幀處理時間（FilterPipeline 畫一格、含 AR）：每秒平均超過預算、連續這麼多秒就關閉 AR。門檻見 AR-GIFTS.md 的量測。
-export const AR_FRAME_BUDGET_MS = 20;
+// 每幀處理時間（FilterPipeline 畫一格、含 AR）：每秒平均超過預算、連續這麼多秒就關閉 AR。
+// 依量測（AR-GIFTS.md「量測」）：CPU 降速 3 倍時每秒平均 12.96～15.69 ms、送出仍約 30 fps；4 倍時 18.28～20.85 ms、
+// 送出掉到 21～27.5 fps。17 ms 在兩者之間（兩邊各留約 1.3 ms）；一般情況（不降速）最差的一秒 5.15 ms。
+export const AR_FRAME_BUDGET_MS = 17;
 export const AR_SLOW_SECONDS = 3;
 // 送出 fps：畫出的格數（≒ 送出的畫面）低於鏡頭送來的格數乘以這個比例、連續這麼多秒就關閉。
 // 用鏡頭自己的格數當基準：光線不足時鏡頭本身變慢，兩邊一起降，不會誤判成 AR 太慢。

@@ -5,7 +5,7 @@
  * （皇冠 7 個左右轉頭的角度、火箭、玫瑰）；派對帽沒有對應的 3D 模型，用同一組顏色畫成圖片。
  * 暖機用的 WebGLRenderer 算完就釋放，播放時每一格只用 drawImage 與少量 2D 粒子，不跑 WebGL。
  */
-import { earPoint, headTop, shoulderPoint } from "./ar-gifts.js";
+import { earPoint, facePose, headTop, shoulderPoint } from "./ar-gifts.js";
 
 // 皇冠預先算繪的左右轉頭角度（度）；播放時取最接近 yaw 的一張。
 export const CROWN_YAWS = Object.freeze([-60, -40, -20, 0, 20, 40, 60]);
@@ -16,7 +16,7 @@ export const PALETTE = Object.freeze({
   cream: "#fff7ed", flame: "#ffa53b", flameCore: "#fff1b8", smoke: "#e5e7eb",
 });
 // 大小（相對臉框）：皇冠寬度、派對帽寬度、玫瑰高度、火箭高度。
-export const SIZE_RATIOS = Object.freeze({ crown: 1.05, hat: 0.62, rose: 0.78, rocket: 0.95 });
+export const SIZE_RATIOS = Object.freeze({ crown: 1.05, hat: 0.62, rose: 0.62, rocket: 0.95 });
 export const MAX_FLAME_PARTICLES = 160;
 
 const clamp01 = (value) => Math.min(1, Math.max(0, value));
@@ -115,16 +115,25 @@ export function paintPartyHat(doc, size = SPRITE_SIZE) {
   return { image: canvas, anchor: { x: size * 0.5, y: size * 0.85 }, bounds: { x: size * 0.23, y: size * 0.05, w: size * 0.54, h: size * 0.85 } };
 }
 
+// 分段做：每算一張圖、每暖機一級之後讓瀏覽器喘口氣（處理一格畫面），不會一次佔住主執行緒太久。
+function defaultPause() {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+}
+
 /**
- * 暖機：載入 Three.js 與 gift-3d.js，用 Gift3DEngine 的材質把三個模型算繪成圖片後釋放 renderer。
- * 回傳 { crowns: [{ yaw, image, anchor, bounds }], rocket, rose, hat }；anchor 是模型上的掛點在圖片裡的位置。
+ * 暖機：載入 Three.js 與 gift-3d.js，用 Gift3DEngine 的材質把三個模型算繪成圖片後釋放 renderer，最後暖機 2D 繪製。
+ * 回傳 { crowns: [{ yaw, image, anchor, bounds }], rocket, rose, hat, warmUpMs, preparedMs }；
+ * anchor 是模型上的掛點在圖片裡的位置。
  */
 export async function createArSprites({
   doc = globalThis.document,
   loadThree = () => import("./vendor/three/three.module.min.js"),
   loadGift3d = () => import("./gift-3d.js"),
   size = SPRITE_SIZE,
+  pause = defaultPause,
+  now = () => globalThis.performance?.now?.() ?? Date.now(),
 } = {}) {
+  const started = now();
   const THREE = await loadThree();
   const gift3d = await loadGift3d();
   const canvas = newCanvas(doc, size, size);
@@ -174,6 +183,7 @@ export async function createArSprites({
       crown.rotation.set(0.28, (yaw * Math.PI) / 180, 0);
       // 掛點：下緣金邊的中心（戴在頭頂的位置）。
       crowns.push({ yaw, ...shoot(crown, new THREE.Vector3(0, -0.42, 0)) });
+      await pause();
     }
     scene.remove(crownShow.group);
 
@@ -183,21 +193,71 @@ export async function createArSprites({
     // 掛點：噴嘴（火焰從這裡噴出）；機身朝上。
     const rocketSprite = shoot(rocket, new THREE.Vector3(0, -0.95, 0));
     scene.remove(rocketShow.group);
+    await pause();
 
     const roseShow = new gift3d.SHOWS.rose(engine);
     const rose = only(roseShow, roseShow.rose);
-    rose.rotation.set(0.35, 0.2, -0.25);
+    // 花苞朝鏡頭多傾一點，看得到一圈圈的花瓣（太側面時像一片扁平的花）。
+    rose.rotation.set(0.85, 0.2, -0.25);
     // 掛點：花苞中心（別在耳邊的位置）。
     const roseSprite = shoot(rose, new THREE.Vector3(0, 0, 0));
     scene.remove(roseShow.group);
+    await pause();
 
-    return { crowns, rocket: rocketSprite, rose: roseSprite, hat: paintPartyHat(doc, size) };
+    const sprites = { crowns, rocket: rocketSprite, rose: roseSprite, hat: paintPartyHat(doc, size) };
+    try {
+      sprites.warmUpMs = await warmUpDrawing(doc, sprites, { pause, now });
+    } catch {
+      // 暖機失敗不影響載入：第一次播放時才準備，可能卡一下。
+      sprites.warmUpMs = null;
+    }
+    sprites.preparedMs = Math.round((now() - started) * 10) / 10;
+    return sprites;
   } finally {
     for (const show of shows) {
       try { show.dispose?.(); } catch { /* 釋放失敗不影響圖片 */ }
     }
     engine.dispose();
   }
+}
+
+// 暖機用的假臉（0～1 的比例）：臉在畫面中間偏下，四級都畫得出來。
+const WARM_FACE = Object.freeze({
+  box: { x: 0.42, y: 0.4, w: 0.16, h: 0.3 },
+  keypoints: [{ x: 0.47, y: 0.48 }, { x: 0.53, y: 0.48 }, { x: 0.5, y: 0.55 }, { x: 0.5, y: 0.62 }, { x: 0.43, y: 0.52 }, { x: 0.57, y: 0.52 }],
+  score: 1,
+});
+
+/**
+ * 在一個看不見的 canvas 上把四級各畫幾格，每一級讀一個像素讓 GPU 真的執行，之後讓瀏覽器喘口氣。
+ * 實測（AR-GIFTS.md 的量測）：沒有暖機時，直播中第一次播火箭會讓送出的畫面停約 0.25 秒（第一次用到放射狀漸層與
+ * "lighter" 混合時 GPU 準備著色器），觀眾端凍結一次；之後的火箭不會。暖機把這段準備移到開播前（頁面載入後閒置時）。
+ * canvas 要夠大（640×360）才會走 GPU 加速，和送出畫面的 canvas 相同。回傳耗時（ms，含喘口氣的時間）。
+ */
+export async function warmUpDrawing(doc, sprites, {
+  pause = defaultPause, now = () => globalThis.performance?.now?.() ?? Date.now(),
+} = {}) {
+  const started = now();
+  const canvas = newCanvas(doc, 640, 360);
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const pose = facePose(WARM_FACE, 640, 360);
+  const random = () => 0.5;
+  for (const [name, duration] of [["crown", 5000], ["cake", 3500], ["rose", 2500], ["rocket", 4000]]) {
+    const state = {};
+    for (const elapsed of name === "rocket" ? [0, 400, 800, 1200, 1600] : [200, 1500, duration - 200]) {
+      const show = {
+        show: { name }, elapsed, duration, count: 2, event: null,
+        envelope: { phase: elapsed < 450 ? "enter" : elapsed > duration - 400 ? "exit" : "hold", progress: 0.5, opacity: 0.8 },
+      };
+      drawArShow(context, { show, pose, sprites, width: 640, height: 360, time: elapsed, state, random });
+    }
+    context.getImageData(0, 0, 1, 1);
+    await pause();
+  }
+  canvas.width = 0;
+  canvas.height = 0;
+  return Math.round((now() - started) * 10) / 10;
 }
 
 // ===== 每一格的繪製 =====

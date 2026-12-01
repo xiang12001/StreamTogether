@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { FilterPipeline } from "../static/js/studio-effects.js";
-import { CROWN_YAWS, MAX_FLAME_PARTICLES, drawArShow, nearestCrown, opaqueBounds } from "../static/js/ar-render.js";
+import { CROWN_YAWS, MAX_FLAME_PARTICLES, drawArShow, nearestCrown, opaqueBounds, warmUpDrawing } from "../static/js/ar-render.js";
 import { AR_LABELS, AR_SESSION_KEY, AR_SETTLE_MS, ArStudio, PREVIEW_PREFIX, sourceFrames } from "../static/js/ar-studio.js";
 import { AR_PREFERENCE_KEY, ArShowQueue, facePose } from "../static/js/ar-gifts.js";
 
@@ -257,7 +257,7 @@ class FakeWorker {
   }
 }
 
-function makeStudio({ preference = null, sessionReason = null, live = "s1", usable = true, failWorker = false } = {}) {
+function makeStudio({ preference = null, sessionReason = null, live = "s1", usable = true, failWorker = false, failSprites = 0 } = {}) {
   const ids = new Map();
   for (const id of ["ar-toggle", "ar-status", "gift-preview", "ar-preview-options"]) ids.set(id, new FakeElement(id));
   const toolbar = new FakeElement("toolbar");
@@ -273,6 +273,9 @@ function makeStudio({ preference = null, sessionReason = null, live = "s1", usab
   const workers = [];
   const syncs = [];
   const timers = [];
+  const idle = [];
+  const spriteLoads = { count: 0 };
+  let failuresLeft = failSprites;
   let clock = 0;
   const env = { live, usable, track: { stats: { totalFrames: 0 } }, sessions: [] };
   const studio = new ArStudio({
@@ -285,13 +288,21 @@ function makeStudio({ preference = null, sessionReason = null, live = "s1", usab
       workers.push(worker);
       return worker;
     },
-    loadSprites: async () => fakeSprites(),
+    loadSprites: async () => {
+      spriteLoads.count += 1;
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error("test-only sprite failure");
+      }
+      return fakeSprites();
+    },
+    scheduleIdle: (callback) => idle.push(callback),
     setInterval: (callback, ms) => timers.push({ callback, ms }) - 1,
     clearInterval: (id) => { if (timers[id]) timers[id].cleared = true; },
     setTimeout: (callback, ms) => { timers.push({ callback, ms, once: true }); return timers.length - 1; },
   });
   return {
-    studio, ids, store, sessionStore, socket, workers, syncs, timers, env,
+    studio, ids, store, sessionStore, socket, workers, syncs, timers, env, idle, spriteLoads,
     setClock: (value) => { clock = value; }, advance: (ms) => { clock += ms; },
   };
 }
@@ -498,6 +509,62 @@ test("自動關閉：每格處理時間連續超過預算，或畫出的格數�
   const canvas = await readyStudio();
   canvas.studio.canvasFailed(new Error("no canvas"));
   assert.equal(canvas.studio.reason, "canvas");
+});
+
+test("AR 關著也在閒置時先準備禮物圖片（開播前）；之後開 AR 不再重做，失敗時開 AR 會重試", async () => {
+  const setup = makeStudio();
+  assert.equal(setup.idle.length, 1, "頁面載入後閒置時排一次");
+  assert.equal(setup.spriteLoads.count, 0);
+  setup.idle[0]();
+  await flush();
+  assert.equal(setup.spriteLoads.count, 1);
+  assert.ok(setup.studio.sprites, "圖片準備好了");
+  assert.equal(setup.workers.length, 0, "不載入 MediaPipe（不下載 wasm）");
+  setup.ids.get("ar-toggle").click();
+  setup.workers[0].onmessage({ data: { type: "ready" } });
+  await flush();
+  await flush();
+  assert.equal(setup.studio.state, "ready");
+  assert.equal(setup.spriteLoads.count, 1, "開 AR 時沿用");
+
+  const flaky = makeStudio({ failSprites: 1 });
+  flaky.idle[0]();
+  await flush();
+  assert.equal(flaky.studio.sprites, null);
+  flaky.ids.get("ar-toggle").click();
+  flaky.workers[0].onmessage({ data: { type: "ready" } });
+  await flush();
+  await flush();
+  assert.equal(flaky.spriteLoads.count, 2, "閒置時失敗：開 AR 時重試");
+  assert.equal(flaky.studio.state, "ready");
+
+  const on = makeStudio({ preference: "on" });
+  assert.equal(on.idle.length, 0, "偏好是開：直接載入全部，不另外排閒置");
+  assert.equal(on.spriteLoads.count, 0);
+  await flush();
+  assert.equal(on.spriteLoads.count, 1);
+});
+
+test("繪製暖機：四級各畫幾格，每級讀一個像素並讓瀏覽器喘口氣", async () => {
+  const contexts = [];
+  const doc = {
+    createElement: () => {
+      const ctx = fakeContext();
+      ctx.reads = 0;
+      ctx.getImageData = () => { ctx.reads += 1; return { data: new Uint8ClampedArray(4) }; };
+      contexts.push(ctx);
+      return { width: 0, height: 0, getContext: () => ctx };
+    },
+  };
+  let pauses = 0;
+  const elapsed = await warmUpDrawing(doc, fakeSprites(), { pause: async () => { pauses += 1; }, now: () => 0 });
+  assert.equal(elapsed, 0);
+  assert.equal(contexts.length, 1);
+  assert.equal(contexts[0].reads, 4, "每一級讀一次，讓 GPU 真的執行");
+  assert.equal(pauses, 4);
+  const names = new Set(contexts[0].images.map((item) => item.source.name ?? (item.source.yaw !== undefined ? "crown" : null)));
+  for (const name of ["crown", "hat", "rose", "rocket"]) assert.ok(names.has(name), `暖機畫過 ${name}`);
+  assert.ok(contexts[0].gradients > 0, "火箭的放射狀漸層也暖機");
 });
 
 test("鏡頭格數：用 MediaStreamTrack.stats.totalFrames；沒有時為 null", () => {

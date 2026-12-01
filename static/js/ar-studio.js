@@ -39,8 +39,21 @@ function storageOf(name) {
   }
 }
 
+function newWindow() {
+  return { frames: 0, total: 0, max: 0, arFrames: 0, arTotal: 0, arMax: 0, secondStart: null, secondTotal: 0, secondFrames: 0, worstSecond: 0 };
+}
+
 function defaultCreateWorker() {
   return new Worker(new URL("./ar-worker.js", import.meta.url), { type: "module" });
+}
+
+// 頁面 load 之後閒置時（和 gift-fx.js 的暖機相同；沒有 requestIdleCallback 時等 1.5 秒）。
+function defaultScheduleIdle(callback, win = globalThis) {
+  const run = () => (typeof win.requestIdleCallback === "function"
+    ? win.requestIdleCallback(callback, { timeout: 5000 })
+    : win.setTimeout(callback, 1500));
+  if (win.document?.readyState === "complete") run();
+  else win.addEventListener?.("load", run, { once: true });
 }
 
 /**
@@ -61,6 +74,7 @@ export class ArStudio {
     doc = globalThis.document, socket = null, live = () => null, usable = () => true, sync = () => {}, track = () => null,
     sessions = () => [], storage = storageOf("localStorage"), session = storageOf("sessionStorage"), now = defaultNow,
     createWorker = defaultCreateWorker, loadSprites = () => createArSprites({ doc }), random = Math.random,
+    scheduleIdle = (callback) => defaultScheduleIdle(callback),
     setInterval: startInterval = (callback, ms) => globalThis.setInterval(callback, ms),
     clearInterval: stopInterval = (id) => globalThis.clearInterval(id),
     setTimeout: startTimeout = (callback, ms) => globalThis.setTimeout(callback, ms),
@@ -90,6 +104,8 @@ export class ArStudio {
     this.drawn = 0;
     this.arTime = { frames: 0, total: 0, max: 0 };
     this.frameTime = { frames: 0, total: 0, max: 0 };
+    // 量測用的區段統計（measure() 取用後歸零）：每格處理時間、AR 本身的時間、最差一秒的平均。
+    this.window = newWindow();
     this.sent = { stream: null, enabled: false };
     this.retryTimer = null;
     this.augment = Object.freeze({
@@ -105,7 +121,22 @@ export class ArStudio {
     this.previewSelect?.parentElement?.addEventListener?.("change", (event) => this.previewChanged(event), true);
     socket?.on?.("gift:show", (data) => this.gift(data));
     this.render();
+    // 禮物圖片與 2D 繪製的暖機約 0.5 秒（AR-GIFTS.md 的量測）：直播中第一次開 AR 時才做，送出的畫面會停一下，
+    // 所以 AR 關著也在頁面載入後閒置時先做好（開播前；不下載 MediaPipe）。偏好是開時直接載入全部。
     if (this.enabled) this.load();
+    else scheduleIdle(() => { this.prepareSprites().catch(() => {}); });
+  }
+
+  /** 禮物圖片（含 2D 暖機）：只做一次，閒置時的預先準備與開啟 AR 共用同一個結果。失敗時下次再試。 */
+  prepareSprites() {
+    this.spritesLoading ??= Promise.resolve().then(() => this.loadSprites()).then((sprites) => {
+      this.sprites = sprites;
+      return sprites;
+    }, (failure) => {
+      this.spritesLoading = null;
+      throw failure;
+    });
+    return this.spritesLoading;
   }
 
   readSessionReason() {
@@ -163,10 +194,8 @@ export class ArStudio {
       onResult: (faces, time) => this.tracker.observe(faces, time),
       onFailure: () => { if (token === this.loadToken) this.disable("worker"); },
     });
-    const sprites = this.sprites ? Promise.resolve(this.sprites) : Promise.resolve().then(() => this.loadSprites());
-    Promise.all([this.client.start(), sprites]).then(([, loaded]) => {
+    Promise.all([this.client.start(), this.prepareSprites()]).then(() => {
       if (token !== this.loadToken) return;
-      this.sprites = loaded;
       this.state = "ready";
       this.render();
       this.refresh();
@@ -280,17 +309,45 @@ export class ArStudio {
     this.arTime.frames += 1;
     this.arTime.total += spent;
     this.arTime.max = Math.max(this.arTime.max, spent);
+    this.window.arFrames += 1;
+    this.window.arTotal += spent;
+    this.window.arMax = Math.max(this.window.arMax, spent);
   }
 
-  /** 每格處理時間（FilterPipeline 從開始畫到送出）：連續超過預算就自動關閉。 */
+  /** 每格處理時間（FilterPipeline 從開始畫到送出）：連續超過預算就自動關閉。開啟後前 2 秒只記錄、不判斷。 */
   measured(ms) {
     if (!this.effective) return;
+    const time = this.now();
     this.frameTime.frames += 1;
     this.frameTime.total += ms;
     this.frameTime.max = Math.max(this.frameTime.max, ms);
-    if (this.now() - (this.sample?.startedAt ?? 0) < AR_SETTLE_MS) return;
-    const verdict = this.frameGuard.record(ms, this.now());
+    const span = this.window;
+    span.frames += 1;
+    span.total += ms;
+    span.max = Math.max(span.max, ms);
+    if (span.secondStart === null) span.secondStart = time;
+    span.secondTotal += ms;
+    span.secondFrames += 1;
+    if (time - span.secondStart >= 1000) {
+      span.worstSecond = Math.max(span.worstSecond, span.secondTotal / span.secondFrames);
+      span.secondStart = time;
+      span.secondTotal = 0;
+      span.secondFrames = 0;
+    }
+    if (time - (this.sample?.startedAt ?? 0) < AR_SETTLE_MS) return;
+    const verdict = this.frameGuard.record(ms, time);
     if (verdict) this.disable(verdict);
+  }
+
+  /** 量測用（AR-GIFTS.md 的量測）：上次呼叫後的每格處理時間與 AR 本身的時間，取完歸零。不含臉部資料。 */
+  measure() {
+    const span = this.window;
+    this.window = newWindow();
+    return {
+      frames: span.frames, averageMs: span.frames ? span.total / span.frames : null, maxMs: span.max,
+      arFrames: span.arFrames, arAverageMs: span.arFrames ? span.arTotal / span.arFrames : null, arMaxMs: span.arMax,
+      worstSecondAvgMs: span.worstSecond,
+    };
   }
 
   startSampling() {
@@ -368,6 +425,8 @@ export class ArStudio {
       arDraw: average(this.arTime), frame: average(this.frameTime),
       frameGuard: { ...this.frameGuard.stats }, rateGuard: { ...this.rateGuard.stats },
       lastSample: this.lastSample ?? null, playing: this.queue.playing?.show?.name ?? null,
+      // 繪製暖機的耗時與準備禮物圖片的總耗時（ms，ar-render.js；含分段時讓瀏覽器喘口氣的時間）；還沒準備時為 null。
+      drawingWarmUpMs: this.sprites?.warmUpMs ?? null, spritesPreparedMs: this.sprites?.preparedMs ?? null,
       faceVisible: this.tracker.visible(this.now()),
     };
   }
@@ -387,4 +446,6 @@ globalThis.StreamTogetherArGifts = Object.freeze({
   canvasFailed: (failure) => attached?.canvasFailed(failure),
   // 量測與除錯用（唯讀）：開關狀態、偵測次數與耗時、每格時間、門檻判斷；不含臉部資料。
   stats: () => attached?.stats() ?? null,
+  // 量測用：上次呼叫後的每格處理時間（取完歸零）。
+  measure: () => attached?.measure() ?? null,
 });
