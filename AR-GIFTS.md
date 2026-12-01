@@ -8,7 +8,7 @@ MediaPipe 的臉部偵測在 Web Worker 執行，禮物畫在現有濾鏡的 can
 | 階段 | 內容 | 狀態 |
 |---|---|---|
 | 1 | MediaPipe 與模型放進 vendor；`.wasm`／`.mjs` 的 MIME；打包清單；雜湊測試 | 完成 |
-| 2 | 偵測（Web Worker）、座標換算、平滑、四級與排隊規則 | 未開始 |
+| 2 | 偵測（Web Worker）、座標換算、平滑、四級與排隊規則 | 完成（邏輯與工作執行緒；頁面還沒接上） |
 | 3 | 畫在送出的畫面、主播開關、預覽 | 未開始 |
 | 4 | `arfx:state`（伺服器）、觀眾端精簡演出 | 未開始 |
 | 5 | 量測（四種情況、延遲）與自動關閉的門檻 | 未開始 |
@@ -45,7 +45,65 @@ MediaPipe 的臉部偵測在 Web Worker 執行，禮物畫在現有濾鏡的 can
 `vision_bundle.mjs` 建立任何任務（包括 FaceDetector）時，都會每 60 秒把使用統計用 `fetch` POST 到
 `https://odml.pa.googleapis.com/v1/log`（任務種類、執行模式、呼叫次數與耗時，附 wasm 裡的 API key；不含影像）。
 這是外部請求，本專案不送：偵測的工作執行緒只允許同源的 `fetch` 與 `XMLHttpRequest`，外部網址直接拒絕，
-MediaPipe 收到失敗後停止重試（第 2 階段實作並測試；第 5 階段在真的 Chrome 確認沒有對外請求）。
+MediaPipe 收到失敗後停止重試（`installSameOriginGuard`，見下一節）。
+
+## 偵測：`static/js/ar-worker.js`
+
+- **module worker**（`new Worker(url, { type: "module" })`）：啟動時先裝上同源限制，收到 `init` 才 dynamic import
+  `vendor/mediapipe/vision_bundle.mjs`，用模組版 wasm（`FilesetResolver.forVisionTasks(base + "wasm", true)`）
+  建立 FaceDetector：`delegate: "CPU"`、`runningMode: "VIDEO"`、`minDetectionConfidence: 0.5`。
+- **訊息**（主執行緒 ↔ 工作執行緒）：
+
+  | 方向 | 訊息 | 說明 |
+  |---|---|---|
+  | → | `{ type: "init", minDetectionConfidence }` | 載入 MediaPipe 與模型 |
+  | ← | `{ type: "ready" }`／`{ type: "error", code: "LOAD_FAILED" }` | |
+  | → | `{ type: "detect", id, frame, width, height, timestamp }` | `frame` 是 ImageBitmap，放在 transfer 清單（不複製像素） |
+  | ← | `{ type: "result", id, faces, elapsed, error? }` | 一定回覆；失敗時 `faces` 是空陣列、`error` 是 `NOT_READY`／`DETECT_FAILED` |
+  | → | `{ type: "close" }` | 釋放偵測器 |
+
+  `faces` 最多兩張，面積大的在前：`{ box: {x, y, w, h}, keypoints: [6 × {x, y}], score }`，全部是 0～1 的比例。
+  偵測後一定關閉影格；VIDEO 模式要求的時間戳記由工作執行緒保證遞增。
+- **實機檢查**（headless Chrome 158，本機 5011 埠；只在本機，人臉用 MediaPipe 官方測試資料 `portrait.jpg`，不放進 repo）：
+  - 載入（含 15 MB wasm，本機網路）：328 ms。
+  - 偵測寬 320 的縮圖（CPU）：第一次 13～70 ms，之後每次 6.0～8.4 ms；人像偵測到一張臉（信心 0.92），
+    關鍵點順序和上面的假設相同（本人的右眼在畫面左邊）。
+  - 使用統計：同時開一個**沒有同源限制**的對照 worker，CDP 攔下所有 googleapis 請求並直接讓它失敗（不會真的送出）。
+    約 60 秒後對照 worker 嘗試送到 `odml.pa.googleapis.com`（CORS 預檢就被攔下）；只開本專案的 worker 等 75 秒，
+    **沒有任何對外請求**。
+  - MediaPipe 載入時會在主控台印出 WebGL 與 XNNPACK 的初始化訊息（不含影像或臉部資料）；它在工作執行緒裡用
+    OffscreenCanvas 的 WebGL 2 做影像轉換，推論本身在 CPU。
+
+## 座標換算、平滑與排隊：`static/js/ar-gifts.js`
+
+純邏輯，不碰 DOM（`tests/test_ar_gifts_client.mjs`）。
+
+- **偵測的節奏**（`FaceDetectionClient`）：約每 66 ms（15 次／秒）送一張寬 320 的縮圖；上一張還沒有結果就跳過，
+  超過 1 秒沒有結果就不再等。縮圖與傳送都是非同步的，**畫面輸出永遠不等偵測**。載入超過 30 秒、工作執行緒不能建立
+  或回報錯誤時 `start()` reject，由頁面自動關閉 AR 並顯示原因。
+- **平滑與偵測延遲**（`FaceTracker`）：每一格往最新的偵測結果做指數移動平均（位置 70 ms、大小 110 ms 的時間常數；
+  角度由平滑後的雙眼算出）。偵測還沒回來時用上一次的位置；最新結果持續沒有臉 200 ms，或超過 1 秒沒有任何結果時
+  **不畫**。臉再出現時直接跳到新位置，不從舊位置滑過去。多張臉只用面積最大的一張。
+- **座標**（送出畫面的像素，`facePose`）：
+
+  | 位置 | 怎麼算 |
+  |---|---|
+  | 傾斜角（roll） | 雙眼連線的角度（用像素算，16:9 畫面不會變形） |
+  | 頭頂（皇冠、派對帽） | 臉框中心沿「臉的上方」走 0.85 個臉框高，跟著頭傾斜 |
+  | 肩膀（火箭） | 臉框中心往下 1.35 個臉框高、往旁邊 1.15 個臉框寬；臉在左半邊用右肩，反之用左肩；超出畫面拉回邊緣內 |
+  | 耳邊（玫瑰） | 比較看得到的那隻耳朵（臉轉向右邊時用畫面左邊那隻），往上 0.15 個臉框高、往外 0.08 個臉框寬 |
+  | 左右轉頭（yaw） | 鼻尖偏離雙眼中點的距離（以眼距為單位），0.45 視為轉 60° |
+
+- **四級**（沿用 gift-fx 的 `giftTier`）：皇冠級（≥500）皇冠戴在頭上 5 秒、火箭級（≥200）從肩膀發射 4 秒、
+  蛋糕級（≥50）派對帽 3.5 秒、玫瑰級耳邊玫瑰 2.5 秒。出現 0.45 秒、消失 0.4 秒（短演出按比例縮短）。
+- **排隊與連送**（`ArShowQueue`，沿用 gift-fx 的規則）：一次一個 AR 演出；和最後一則（排隊中或正在播）同一人、
+  同一種禮物只加 ×N，不重播、不延長、不重複堆疊；最多排 10 則、超過 20 秒過期；後面還有人排隊時縮短成 1.5 秒。
+  「預覽」的寄件人是「預覽」，只在主播這一頁。
+- **自動關閉**（門檻在第 5 階段依量測決定，見「量測」）：
+  - `FrameTimeGuard`：FilterPipeline 畫一格（含 AR）的時間，每秒平均連續 3 秒超過預算。
+  - `RateGuard`：每秒畫出的格數低於鏡頭送來格數的 60%、連續 2 秒（鏡頭本身少於 10 fps 時不判斷，光線不足不會誤判）；
+    或編碼連續 2 次受 CPU 限制（開 AR 時已經受限不算）。
+- **偏好**：`localStorage` 的 `streamtogether.arfx`，只有 `"on"` 是開，預設關；讀寫都包在 try/catch。
 
 ## 伺服器與部署：`.wasm` 與 `.mjs` 的類型
 

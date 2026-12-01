@@ -92,6 +92,23 @@ class MediaPipeReleaseTests(unittest.TestCase):
                 self.assertIn(name, development)
         self.assertIn("AR-GIFTS.md", package_release.ROOT_FILES)
 
+    def test_production_package_includes_the_ar_scripts(self):
+        for name in ("static/js/ar-gifts.js", "static/js/ar-worker.js"):
+            with self.subTest(file=name):
+                self.assertTrue((BASE_DIR / name).exists())
+                self.assertIn(name, package_release.PRODUCTION_ASSET_FILES)
+
+    def test_worker_loads_mediapipe_from_the_site_and_blocks_other_origins(self):
+        # 偵測只在 module worker：MediaPipe 從同一個網站的 vendor 資料夾載入，外部請求（含使用統計）一律拒絕。
+        worker = (BASE_DIR / "static/js/ar-worker.js").read_text(encoding="utf-8")
+        self.assertIn('import("./vendor/mediapipe/vision_bundle.mjs")', worker)
+        self.assertIn("installSameOriginGuard(globalThis);", worker)
+        self.assertLess(worker.index("installSameOriginGuard(globalThis);"), worker.index("createDetectorHost({ scope: globalThis"))
+        for name in ("ar-gifts.js", "ar-worker.js"):
+            with self.subTest(file=name):
+                source = (BASE_DIR / "static/js" / name).read_text(encoding="utf-8")
+                self.assertNotRegex(source, r"https?://", "不從外部網址載入任何東西")
+
 
 class StaticMimeTypeTests(unittest.TestCase):
     def setUp(self):
