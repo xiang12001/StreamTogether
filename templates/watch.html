@@ -19,6 +19,9 @@
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
     {# 即時字幕（captions.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherCaptions，watch.js 只經這個掛勾轉交字幕。 #}
     <script type="module" src="{{ url_for('static', filename='js/captions.js') }}"></script>
+    {# 即時通知（notify.js）：右上角的通知堆疊；cohost-guest.js、songs.js 經 globalThis.StreamTogetherNotify 跳通知。 #}
+    <script type="module" src="{{ url_for('static', filename='js/notify.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notify.css') }}">
     {% if config.COHOST_ENABLED %}
     {# 連麥（cohost-guest.js，#24）須在 watch.js 之前：它建立 globalThis.StreamTogetherCohostGuest。COHOST_ENABLED=0 時不載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/cohost-guest.js') }}"></script>
@@ -113,6 +116,8 @@
             <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-label="字幕" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
             {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
             <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-label="語音" aria-pressed="true" title="開關斗內語音">語音：開</button>
+            {# 即時通知的提示音：預設關，偏好只存在這個瀏覽器；文字與 aria-pressed 由 notify.js 設定。 #}
+            <button id="notify-sound" class="secondary-button notify-sound-toggle" type="button" aria-label="提示音" aria-pressed="false" title="通知的提示音">提示音：關</button>
             {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
             <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-label="禮物特效" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
             {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。

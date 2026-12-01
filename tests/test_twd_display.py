@@ -24,9 +24,12 @@ POINT_PATTERNS = (
     re.compile(r"[扣退領加]點"),
 )
 
-# 允許清單：(相對路徑, 文字片段, 為什麼可以保留)。目前沒有需要保留的使用者可見點數文字；
+# 允許清單：(相對路徑, 文字片段, 為什麼可以保留)。只放樣式會比對到、但「點」不是點數的文字；
 # 之後真的需要時加在這裡並寫明原因，不要放寬上面的樣式。
-ALLOWED = ()
+ALLOWED = (
+    ("static/js/songs.js", "點了《",
+     "點歌通知「某某點了《歌名》」（#104）：「點」是點歌的動作，前面的值是觀眾名稱，不是金額"),
+)
 
 
 def template_text(source):
@@ -196,6 +199,8 @@ class TwdDisplayTests(unittest.TestCase):
             with self.subTest(path=path, fragment=fragment):
                 self.assertTrue((BASE_DIR / path).exists())
                 self.assertTrue(reason.strip())
+                # 文字已經不在檔案裡的項目要刪掉，免得允許清單默默變寬。
+                self.assertIn(fragment, (BASE_DIR / path).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
