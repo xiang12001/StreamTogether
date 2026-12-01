@@ -1,0 +1,81 @@
+/* 觀看頁版面（WATCH-LAYOUT.md，#110）：聊天室的位置與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
+   watch-layout.js 在 #watch-page 設定 data-chat（docked／stacked／overlay）與 data-chat-collapsed；
+   沒有 JavaScript 時沿用原本的版面（1200px 以上右側聊天室、以下上下排列）。載入順序在 watch.css 之後。 */
+
+/* ===== 1200px 以上：左邊播放器＋直播資訊，右邊約 340px 的聊天室 ===== */
+@media (min-width: 75rem) {
+  .watch-page .watch-layout {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) 21.25rem;
+  }
+
+  /* 影片和直播資訊列放得進一個視窗：聊天室本來就填滿視窗高度，頁面不用捲動就能同時看到兩者。 */
+  .watch-page:not(.theater-mode) .watch-player video {
+    max-height: calc(100vh - var(--topbar-h) - var(--space-4) * 2 - 7rem);
+    max-height: calc(100dvh - var(--topbar-h) - var(--space-4) * 2 - 7rem);
+  }
+
+  /* 收起：影片那一欄變寬。聊天室留著版面（捲動位置與輸入中的文字不變），只是看不到、不能操作。 */
+  .watch-page[data-chat="docked"][data-chat-collapsed="true"] .watch-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "player"
+      "info"
+      "details";
+  }
+
+  .watch-page[data-chat="docked"][data-chat-collapsed="true"] .watch-chat {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 21.25rem;
+    visibility: hidden;
+  }
+}
+
+/* 聊天室右上角的「收起」：和標題同一列。 */
+.watch-chat-header .chat-collapse {
+  min-height: 2rem;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.watch-chat-header .chat-collapse::before {
+  content: "⟩⟩";
+  margin-right: 0.35em;
+  letter-spacing: -0.15em;
+}
+
+/* 收起後的「展開」：影片右緣中間的小把手（在影片區裡，全螢幕時也看得到）。 */
+.watch-page .chat-expand {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+  color: #fff;
+  background: rgba(24, 18, 40, 0.78);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  transform: translateY(-50%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.watch-page .chat-expand:hover,
+.watch-page .chat-expand:focus-visible {
+  background: var(--accent, #7c3aed);
+}
+
+.watch-page .chat-expand[hidden],
+.watch-chat-header .chat-collapse[hidden] {
+  display: none;
+}

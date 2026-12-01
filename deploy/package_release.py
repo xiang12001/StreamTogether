@@ -27,6 +27,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "audience.py", "AUDIENCE.md", "STRESS-TEST.md", "songs.py", "SONGS.md", "hype.py", "HYPE-TRAIN.md", "FILTERS-PLUS.md", "MUSIC-EXTRAS.md", "CAMERA-SWITCH.md", "LOW-LATENCY.md", "stream_categories.py", "latency_modes.py", "STREAM-CATEGORIES.md", "SCREEN-ONLY.md", "CAMERA-ADJUST.md",
               "SHARE-QR.md",
               "AR-GIFTS.md",
+              "WATCH-LAYOUT.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -73,6 +74,8 @@ PRODUCTION_ASSET_FILES = (
     "static/js/theater.js",
     # 播放器全螢幕：整個播放器（影片＋疊加圖層）全螢幕。
     "static/js/player-fullscreen.js", "static/css/player-fullscreen.css",
+    # 觀看頁版面改版（WATCH-LAYOUT.md）：聊天室在右與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
+    "static/js/watch-layout.js", "static/css/watch-layout.css",
     "static/js/live-info.js",
     "static/js/home.js",
     "static/js/chat-compose.js",

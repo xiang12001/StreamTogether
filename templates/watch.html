@@ -63,6 +63,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
+    {# 觀看頁版面改版（watch-layout.js／.css，WATCH-LAYOUT.md）：聊天室在右與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
+       只切換版面與前端互動，不碰聊天室連線、送禮事件與影音；樣式放在最後。 #}
+    <script type="module" src="{{ url_for('static', filename='js/watch-layout.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% from '_icons.html' import icon %}
@@ -108,6 +112,8 @@
             <button id="play-media" class="stage-play" type="button" hidden>播放影像與聲音</button>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
             <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
+            {# 聊天室收起後的「展開」（watch-layout.js）：影片右緣的把手，在影片區裡所以全螢幕時也看得到。 #}
+            <button id="chat-expand" class="chat-expand" type="button" aria-controls="watch-chat" aria-expanded="false" aria-label="展開聊天室" title="展開聊天室（C 鍵）" hidden>{{ icon('chat') }}聊天</button>
           </div>
 
           {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。
@@ -190,9 +196,11 @@
         </section>
 
 
-        <section class="watch-chat" aria-labelledby="chat-heading">
+        <section id="watch-chat" class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">
             <h2 id="chat-heading">{{ icon('chat') }}即時聊天室</h2>
+            {# 右上角「收起」（watch-layout.js）：1200px 以上與劇場、全螢幕時才顯示；上下排列時不能收起。 #}
+            <button id="chat-collapse" class="secondary-button chat-collapse" type="button" aria-controls="watch-chat" aria-expanded="true" aria-label="收起聊天室" title="收起聊天室，影片變寬（C 鍵）" hidden>收起</button>
           </div>
           {% include '_chat_panel.html' %}
           <div class="points-row chat-points{% if not current_user %} is-guest{% endif %}">
