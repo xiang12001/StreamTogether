@@ -1,0 +1,121 @@
+/* 3D 禮物特效（gift-fx.js、gift-3d.js，GIFT-3D.md）：疊在播放器上的透明畫布與文字層。
+   畫布不攔截點擊、不畫進主播送出的影像；沒有演出時隱藏。寄件人名稱與 ×N 是 DOM 文字（textContent）。 */
+.live-page .gift-3d-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+
+.live-page .gift-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 沒在演出時不顯示：用 visibility（保留大小，renderer 才量得到畫布尺寸）。 */
+.live-page .gift-3d-stage:not([data-tier]) {
+  visibility: hidden;
+}
+
+/* 暖機最後先出現約 0.1 秒（畫布透明、文字層 1% 不透明，看不出來）：第一次畫字、陰影與合成畫布的準備不留到第一個禮物。 */
+.live-page .gift-3d-stage[data-warming] {
+  visibility: visible;
+}
+
+.live-page .gift-3d-stage[data-warming] .gift-3d-caption {
+  opacity: 0.01;
+}
+
+/* 文字層疊在影片上，固定白字深底，不跟著淺色主題變。長度由 gift-fx.js 設成這一段演出的時間。 */
+.live-page .gift-3d-caption {
+  position: absolute;
+  bottom: 11%;
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 var(--space-2);
+  max-width: min(92%, 32rem);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: rgba(24, 18, 40, 0.82);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 18px rgba(124, 58, 237, 0.35);
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.live-page .gift-3d-caption.is-playing {
+  animation: gift-3d-caption 2.5s ease-out forwards;
+}
+
+.live-page .gift-3d-sender {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--gold);
+  font-size: var(--fs-base);
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-page .gift-3d-action {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.live-page .gift-3d-count {
+  display: inline-block;
+  color: #ffd36b;
+  font-size: var(--fs-lg);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 連送時 ×N 跳一下（gift-fx.js 移除再加回 class 重播）。 */
+.live-page .gift-3d-count.is-bumped {
+  animation: gift-3d-bump 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+@keyframes gift-3d-caption {
+  0% { opacity: 0; transform: translate(-50%, 30%) scale(0.9); }
+  10% { opacity: 1; transform: translate(-50%, 0) scale(1.03); }
+  16% { transform: translate(-50%, 0) scale(1); }
+  88% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 12%); }
+}
+
+@keyframes gift-3d-bump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.6); }
+  100% { transform: scale(1); }
+}
+
+/* 減少動態時 gift-fx.js 已改用平面特效；文字層若仍出現（例如中途切換設定）也不跳動。 */
+@media (prefers-reduced-motion: reduce) {
+  .live-page .gift-3d-caption.is-playing {
+    animation-name: reaction-fade;
+  }
+
+  .live-page .gift-3d-count.is-bumped {
+    animation: none;
+  }
+}
+
+/* 主播後台「預覽特效」選單：和旁邊的開關按鈕同高。 */
+.preview-tools .gift-preview {
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}

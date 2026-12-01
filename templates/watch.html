@@ -37,6 +37,8 @@
     <script type="module" src="{{ url_for('static', filename='js/low-latency.js') }}"></script>
     {# 直播延遲模式（latency-mode.js，#80）須在 watch.js 之前：它建立 globalThis.StreamTogetherLatencyMode（觀眾端播放緩衝）。 #}
     <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
+    {# 3D 禮物特效（gift-fx.js，GIFT-3D.md）須在 watch.js 之前：它建立 globalThis.StreamTogetherGiftFx；Three.js 第一次需要時才載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     {# 畫質徽章（#80）：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/quality-badge.js') }}"></script>
@@ -49,6 +51,7 @@
     {# 聲音位元率：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/audio-stats.js') }}"></script>
     {% include '_platform_head.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/gift-fx.css') }}">
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">

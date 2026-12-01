@@ -15,6 +15,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
               "PERFORMANCE-MODE.md",
+              "GIFT-3D.md",
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
               "PIP-CAMERA.md",
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
@@ -83,6 +84,10 @@ PRODUCTION_ASSET_FILES = (
     "static/js/share-qr.js", "static/css/share-qr.css", "static/js/vendor/qrcode.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
+    # 3D 禮物特效（GIFT-3D.md）：gift-fx.js 調度；Three.js r185（npm three@0.185.1，MIT）頁面載入後閒置時才載入。
+    "static/js/gift-fx.js", "static/js/gift-3d.js", "static/css/gift-fx.css",
+    "static/js/vendor/three/three.module.min.js", "static/js/vendor/three/three.core.min.js",
+    "static/js/vendor/three/LICENSE.txt",
 )
 
 

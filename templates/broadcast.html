@@ -50,6 +50,8 @@
 <script type="module" src="{{ url_for('static', filename='js/stream-source.js') }}"></script>
     {# 鏡頭調整（#86 的 B2）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCameraAdjust。 #}
     <script type="module" src="{{ url_for('static', filename='js/camera-adjust.js') }}"></script>
+    {# 3D 禮物特效（gift-fx.js，GIFT-3D.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherGiftFx；Three.js 第一次需要時才載入。 #}
+    <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -61,6 +63,7 @@
     <script type="module" src="{{ url_for('static', filename='js/studio-layout.js') }}"></script>
     {% include '_platform_head.html' %}
     <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/gift-fx.css') }}">
     {# 主播後台版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}">
@@ -111,6 +114,14 @@
                 <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
                 {# 只關預覽上的禮物動畫；斗內大卡片、語音與排行榜照常。偏好與觀眾頁分開記住。 #}
                 <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關本機預覽上的禮物特效">禮物特效：開</button>
+                {# 預覽特效（gift-fx.js，GIFT-3D.md）：選一級就在這個預覽上播放，不送任何事件、不扣點。 #}
+                <select id="gift-preview" class="gift-preview" aria-label="預覽禮物特效" title="在本機預覽上播放一段禮物特效（不送出、不扣款）">
+                  <option value="">預覽特效</option>
+                  <option value="crown">皇冠級</option>
+                  <option value="rocket">火箭級</option>
+                  <option value="cake">蛋糕級</option>
+                  <option value="rose">玫瑰級</option>
+                </select>
               </div>
             </div>
             <div class="video-stage">
