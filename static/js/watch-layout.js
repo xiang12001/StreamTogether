@@ -12,6 +12,10 @@
 import { isTypingTarget } from "./player-fullscreen.js";
 
 export const WIDE_QUERY = "(min-width: 75rem)";
+// 小螢幕（手機橫放）全螢幕時，疊加的聊天欄預設收起（使用者展開過就照他的選擇）。
+export const SMALL_QUERY = "(max-width: 47.99rem)";
+// 和 chat.js 相同：離底部這麼近時視為「在最下面」，移動後也捲到最下面，新訊息照常跟著捲動。
+export const NEAR_BOTTOM_PX = 90;
 export const CHAT_KEY = "c";
 export const COLLAPSE_KEYS = Object.freeze({
   docked: "streamtogether.watch.chat.docked",
@@ -36,6 +40,56 @@ export function chatMode({ wide = false, theater = false, fullscreen = false } =
   return wide ? "docked" : "stacked";
 }
 
+/** chat.js 每次重畫都換新的 <li>，所以用訊息或禮物的 id 認出同一則。 */
+function itemKey(item) {
+  const { messageId, giftId } = item?.dataset ?? {};
+  if (messageId) return `message:${messageId}`;
+  return giftId ? `gift:${giftId}` : null;
+}
+
+/**
+ * 正在看的位置：是否在最下面（跟著新訊息捲動）、scrollTop，以及最上面看得到的那則訊息和它離捲動區頂端的距離。
+ * 版面寬高變了、文字重新換行時，靠那則訊息找回同一個地方；量不到版面時只用 scrollTop。
+ */
+export function readingPosition(conversation) {
+  if (!conversation) return null;
+  const position = {
+    top: conversation.scrollTop,
+    atBottom: conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < NEAR_BOTTOM_PX,
+    key: null,
+    offset: 0,
+  };
+  if (typeof conversation.getBoundingClientRect !== "function") return position;
+  const top = conversation.getBoundingClientRect().top;
+  for (const item of conversation.querySelectorAll?.("li") ?? []) {
+    const key = itemKey(item);
+    const rect = key ? item.getBoundingClientRect?.() : null;
+    if (rect && rect.bottom > top) {
+      Object.assign(position, { key, offset: rect.top - top });
+      break;
+    }
+  }
+  return position;
+}
+
+/** 回到 readingPosition 記下的位置：原本在最下面就捲到最下面，否則讓同一則訊息回到同一個高度。 */
+export function restoreReading(conversation, position) {
+  if (!conversation || !position) return;
+  if (position.atBottom) {
+    conversation.scrollTop = conversation.scrollHeight;
+    return;
+  }
+  const item = position.key && typeof conversation.getBoundingClientRect === "function"
+    ? [...(conversation.querySelectorAll?.("li") ?? [])].find((li) => itemKey(li) === position.key)
+    : null;
+  if (item?.getBoundingClientRect) {
+    const now = item.getBoundingClientRect().top - conversation.getBoundingClientRect().top;
+    conversation.scrollTop += now - position.offset;
+  } else {
+    conversation.scrollTop = position.top;
+  }
+}
+
 function defaultObserve(target, callback) {
   if (typeof globalThis.MutationObserver !== "function" || !target) return;
   new globalThis.MutationObserver(callback).observe(target, { attributes: true, attributeFilter: ["class"] });
@@ -44,26 +98,45 @@ function defaultObserve(target, callback) {
 export class ChatDock {
   constructor({
     doc = globalThis.document, page, chat, player = null, collapseButton = null, expandButton = null,
-    storage = storageOf("localStorage"), wideQuery = null, observe = defaultObserve,
+    storage = storageOf("localStorage"), wideQuery = null, smallQuery = null, observe = defaultObserve,
+    requestFrame = (callback) => globalThis.requestAnimationFrame?.(callback),
+    later = (callback, ms) => globalThis.setTimeout?.(callback, ms),
   } = {}) {
-    Object.assign(this, { doc, page, chat, player, collapseButton, expandButton, storage });
+    Object.assign(this, { doc, page, chat, player, collapseButton, expandButton, storage, requestFrame, later });
     this.wideQuery = wideQuery ?? globalThis.matchMedia?.(WIDE_QUERY) ?? null;
-    this.collapsed = { docked: this.read(COLLAPSE_KEYS.docked), overlay: this.read(COLLAPSE_KEYS.overlay) };
+    this.smallQuery = smallQuery ?? globalThis.matchMedia?.(SMALL_QUERY) ?? null;
+    // 聊天室原本的位置：全螢幕時移進播放器，離開時放回這裡（移動節點本身，連線與內容都不變）。
+    this.home = { parent: chat?.parentNode ?? null, next: chat?.nextSibling ?? null };
+    // 版面穩定時隨時記下正在看的位置。進出全螢幕的瞬間，瀏覽器會先用過渡中的版面排一次（聊天室還在原處、
+    // 寬高已經變了），捲動位置跟著跑掉，fullscreenchange 才觸發；那時量到的不可靠，改用這裡記下的。
+    this.conversation = chat?.querySelector?.(".conversation") ?? null;
+    this.reading = null;
+    this.conversation?.addEventListener?.("scroll", () => this.remember(), { passive: true });
+    const overlay = this.read(COLLAPSE_KEYS.overlay);
+    this.collapsed = {
+      docked: this.read(COLLAPSE_KEYS.docked) === true,
+      overlay: overlay ?? !!this.smallQuery?.matches,
+    };
     this.mode = null;
     collapseButton?.addEventListener?.("click", () => this.setCollapsed(true, { focus: true }));
     expandButton?.addEventListener?.("click", () => this.setCollapsed(false, { focus: true }));
     doc?.addEventListener?.("keydown", (event) => this.keydown(event));
+    for (const type of ["fullscreenchange", "webkitfullscreenchange"]) {
+      doc?.addEventListener?.(type, () => this.fullscreenChanged());
+    }
     this.wideQuery?.addEventListener?.("change", () => this.update());
     // 劇場模式由 theater.js 在 #watch-page 切換 class。
     observe(page, () => this.update());
     this.update();
   }
 
+  /** 存過的選擇：true（收起）、false（展開）或 null（沒存過或讀不到）。 */
   read(key) {
     try {
-      return this.storage?.getItem?.(key) === "collapsed";
+      const value = this.storage?.getItem?.(key);
+      return value === "collapsed" ? true : value === "expanded" ? false : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -75,8 +148,53 @@ export class ChatDock {
     }
   }
 
+  /** 是否是播放器全螢幕（player-fullscreen.js；分享視窗的 QR 全螢幕或影片本身全螢幕都不算）。 */
   isFullscreen() {
-    return false;
+    const element = this.doc?.fullscreenElement ?? this.doc?.webkitFullscreenElement ?? null;
+    return !!this.player && element === this.player;
+  }
+
+  /** 版面穩定：聊天室在播放器裡，剛好就是播放器全螢幕的時候。 */
+  isSettled() {
+    return (!!this.player && this.chat?.parentNode === this.player) === this.isFullscreen();
+  }
+
+  remember() {
+    if (this.isSettled()) this.reading = readingPosition(this.conversation);
+  }
+
+  /** 全螢幕時把聊天室移進播放器（才看得到），離開時放回原位，再更新版面。 */
+  fullscreenChanged() {
+    const inPlayer = this.isFullscreen();
+    if (inPlayer && this.chat?.parentNode !== this.player) this.moveChat(this.player);
+    else if (!inPlayer && this.home.parent && this.chat?.parentNode !== this.home.parent) {
+      this.moveChat(this.home.parent, this.home.next);
+    }
+    return this.update();
+  }
+
+  /**
+   * 移動聊天室節點本身：socket、訊息、輸入中的文字都跟著節點，不重建。瀏覽器移動節點時會把捲動位置歸零、焦點離開，
+   * 所以先記下來再還原：原本在最下面就捲到最下面（新訊息照常跟著捲動），否則回到同一個位置。
+   */
+  moveChat(parent, before = null) {
+    const chat = this.chat;
+    const conversation = this.conversation;
+    const scroll = (this.isSettled() ? null : this.reading) ?? readingPosition(conversation);
+    const active = this.doc?.activeElement;
+    const focused = active && active !== chat && chat.contains?.(active) ? active : null;
+    const selection = focused && typeof focused.selectionStart === "number" ? [focused.selectionStart, focused.selectionEnd] : null;
+    if (before && before.parentNode === parent) parent.insertBefore(chat, before);
+    else parent.append(chat);
+    const restore = () => restoreReading(conversation, scroll);
+    restore();
+    // 新的版面（疊加或固定在右側）套用之後、以及全螢幕切換完畢之後各再還原一次。
+    this.requestFrame?.(restore);
+    this.later?.(restore, 150);
+    if (focused) {
+      focused.focus?.({ preventScroll: true });
+      if (selection) focused.setSelectionRange?.(...selection);
+    }
   }
 
   currentMode() {
@@ -88,7 +206,7 @@ export class ChatDock {
   }
 
   get isCollapsed() {
-    return this.mode !== "stacked" && !!this.collapsed[this.mode];
+    return this.mode !== null && this.mode !== "stacked" && !!this.collapsed[this.mode];
   }
 
   update() {

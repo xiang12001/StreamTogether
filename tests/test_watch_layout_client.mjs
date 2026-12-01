@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  CHAT_LABELS, COLLAPSE_KEYS, ChatDock, GIFT_TOAST_MS, GiftPopover, chatMode,
+  CHAT_LABELS, COLLAPSE_KEYS, ChatDock, GIFT_TOAST_MS, GiftPopover, chatMode, readingPosition, restoreReading,
 } from "../static/js/watch-layout.js";
 
 class FakeClassList {
@@ -59,6 +59,19 @@ class FakeElement {
     child.parentNode?.children.splice(child.parentNode.children.indexOf(child), 1);
     this.children.push(child);
     child.parentNode = this;
+    this.owner?.moved?.(child);
+  }
+
+  insertBefore(child, before) {
+    child.parentNode?.children.splice(child.parentNode.children.indexOf(child), 1);
+    this.children.splice(this.children.indexOf(before), 0, child);
+    child.parentNode = this;
+    this.owner?.moved?.(child);
+  }
+
+  get nextSibling() {
+    const siblings = this.parentNode?.children ?? [];
+    return siblings[siblings.indexOf(this) + 1] ?? null;
   }
 
   contains(node) {
@@ -74,10 +87,11 @@ class FakeElement {
     this.owner.activeElement = this;
   }
 
-  // 只支援 ".class"、"#id" 與逗號分隔，夠這些測試用。
+  // 只支援 ".class"、"#id"、標籤名稱與逗號分隔，夠這些測試用。
   matches(selector) {
     return selector.split(",").map((part) => part.trim()).some((part) => (part.startsWith("#")
-      ? this.id === part.slice(1) : part.startsWith(".") && this.classList.contains(part.slice(1))));
+      ? this.id === part.slice(1)
+      : part.startsWith(".") ? this.classList.contains(part.slice(1)) : this.tagName === part.toUpperCase()));
   }
 
   querySelectorAll(selector) {
@@ -97,15 +111,33 @@ class FakeElement {
   }
 }
 
-function makeDom({ wide = true, storage = new Map(), throwing = false } = {}) {
-  const doc = { activeElement: null, listeners: {} };
+function makeDom({ wide = true, small = false, storage = new Map(), throwing = false } = {}) {
+  const doc = { activeElement: null, listeners: {}, fullscreenElement: null };
   doc.addEventListener = (type, listener) => (doc.listeners[type] ??= []).push(listener);
   const make = (id, tag) => Object.assign(new FakeElement(id, tag), { owner: doc });
   const page = make("watch-page", "main");
+  const player = make("watch-player", "section");
   const chat = make("watch-chat", "section");
+  const conversation = make("", "section");
+  conversation.classList.toggle("conversation", true);
+  Object.assign(conversation, { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 });
   const textarea = make("content", "textarea");
+  Object.assign(textarea, { selectionStart: 0, selectionEnd: 0, selections: [] });
+  textarea.setSelectionRange = (start, end) => textarea.selections.push([start, end]);
+  chat.append(conversation);
   chat.append(textarea);
+  const details = make("", "div");
+  page.append(player);
   page.append(chat);
+  page.append(details);
+  // 瀏覽器移動節點時捲動位置歸零、焦點離開：假的 DOM 也照做，才測得出有沒有還原。
+  doc.moved = (node) => {
+    if (node !== chat) return;
+    conversation.scrollTop = 0;
+    if (chat.contains(doc.activeElement)) doc.activeElement = null;
+  };
+  const frames = [];
+  const timers = [];
   const collapseButton = make("chat-collapse", "button");
   const expandButton = make("chat-expand", "button");
   const wideQuery = { matches: wide, listeners: [], addEventListener(type, listener) { this.listeners.push(listener); } };
@@ -114,9 +146,15 @@ function makeDom({ wide = true, storage = new Map(), throwing = false } = {}) {
     ? { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } }
     : { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
   const dock = new ChatDock({
-    doc, page, chat, collapseButton, expandButton, storage: store, wideQuery,
+    doc, page, chat, player, collapseButton, expandButton, storage: store, wideQuery,
+    smallQuery: { matches: small }, requestFrame: (callback) => frames.push(callback),
+    later: (callback, ms) => timers.push({ callback, ms }),
     observe: (target, callback) => observers.push({ target, callback }),
   });
+  const fullscreen = (element) => {
+    doc.fullscreenElement = element;
+    (doc.listeners.fullscreenchange ?? []).forEach((listener) => listener());
+  };
   const key = (event) => {
     const full = { key: "c", target: doc.activeElement ?? page, defaultPrevented: false, prevented: 0, ...event };
     full.preventDefault = () => { full.prevented += 1; };
@@ -131,7 +169,10 @@ function makeDom({ wide = true, storage = new Map(), throwing = false } = {}) {
     page.classList.toggle("theater-mode", on);
     observers.forEach(({ callback }) => callback());
   };
-  return { doc, page, chat, textarea, collapseButton, expandButton, dock, storage, key, resize, theater, observers };
+  return {
+    doc, page, chat, textarea, collapseButton, expandButton, dock, storage, key, resize, theater, observers,
+    player, conversation, details, fullscreen, frames, timers, make,
+  };
 }
 
 test("版面門檻：1200px 以上固定在右側、以下上下排列；全螢幕與寬版劇場模式疊在播放器上", () => {
@@ -352,6 +393,128 @@ test("聊天室收起時從資訊列打開：先展開聊天室，選單捲到�
   assert.equal(page.dataset.chatCollapsed, "false");
   assert.equal(popover.hidden, false);
   assert.equal(popover.scrolled, 1);
+});
+
+// ===== 劇場模式與全螢幕 =====
+
+test("全螢幕：聊天室節點移進播放器、離開時放回原位；輸入中的文字、焦點、游標與捲動位置都保留", () => {
+  const { dock, chat, player, page, details, conversation, textarea, doc, fullscreen, frames } = makeDom();
+  textarea.value = "打到一半的話";
+  textarea.focus();
+  Object.assign(textarea, { selectionStart: 3, selectionEnd: 5 });
+  conversation.scrollTop = 120;
+  fullscreen(player);
+  assert.equal(chat.parentNode, player, "移進播放器（同一個節點）");
+  assert.equal(page.dataset.chat, "overlay");
+  assert.equal(textarea.value, "打到一半的話");
+  assert.equal(doc.activeElement, textarea, "焦點回到輸入框");
+  assert.deepEqual(textarea.selections.at(-1), [3, 5], "游標位置不變");
+  assert.equal(conversation.scrollTop, 120, "捲動位置不變");
+  conversation.scrollTop = 0;
+  frames.at(-1)();
+  assert.equal(conversation.scrollTop, 120, "新版面套用後再還原一次");
+  fullscreen(null);
+  assert.equal(chat.parentNode, page);
+  assert.equal(chat.nextSibling, details, "放回原本的位置");
+  assert.equal(page.dataset.chat, "docked");
+  assert.equal(textarea.value, "打到一半的話");
+  assert.equal(conversation.scrollTop, 120);
+  assert.equal(dock.mode, "docked");
+});
+
+test("進出全螢幕的過渡版面讓捲動位置跑掉：改用版面穩定時記下的位置", () => {
+  const { conversation, player, doc, fullscreen, timers } = makeDom();
+  conversation.scrollTop = 120;
+  conversation.dispatch("scroll");
+  // 瀏覽器先用過渡中的版面排一次（聊天室還沒移動），捲動位置跟著跑掉，之後才觸發 fullscreenchange。
+  doc.fullscreenElement = player;
+  conversation.scrollTop = 170;
+  conversation.dispatch("scroll");
+  fullscreen(player);
+  assert.equal(conversation.scrollTop, 120);
+  conversation.scrollTop = 200;
+  conversation.dispatch("scroll");
+  doc.fullscreenElement = null;
+  conversation.scrollTop = 260;
+  conversation.dispatch("scroll");
+  fullscreen(null);
+  assert.equal(conversation.scrollTop, 200, "離開全螢幕時回到全螢幕裡最後看的位置");
+  conversation.scrollTop = 0;
+  assert.equal(timers.at(-1).ms > 0, true);
+  timers.at(-1).callback();
+  assert.equal(conversation.scrollTop, 200, "全螢幕切換完畢後再還原一次");
+});
+
+test("版面寬度變了、訊息重新換行：同一則訊息（以 id 認，重畫後的新節點也算）回到同一個高度", () => {
+  const { conversation, player, fullscreen, make } = makeDom();
+  conversation.getBoundingClientRect = () => ({ top: 100, bottom: 400 });
+  // 每則訊息在捲動內容裡的位置 y 與高度 h；畫面上的位置 = 捲動區頂端 + y − scrollTop。
+  const render = (height) => {
+    conversation.children = [];
+    for (let index = 0; index < 20; index += 1) {
+      const item = make("", "li");
+      item.dataset.messageId = String(index + 1);
+      item.getBoundingClientRect = () => ({
+        top: 100 + index * height - conversation.scrollTop,
+        bottom: 100 + (index + 1) * height - conversation.scrollTop,
+      });
+      conversation.append(item);
+    }
+  };
+  render(50);
+  conversation.scrollTop = 120;
+  conversation.dispatch("scroll");
+  const before = readingPosition(conversation);
+  assert.deepEqual([before.key, before.offset], ["message:3", -20], "最上面看得到的是第 3 則，露出下面 30px");
+  // 全螢幕的聊天欄比較寬：每則變矮，而且 chat.js 重畫成新的節點。
+  render(30);
+  fullscreen(player);
+  const after = readingPosition(conversation);
+  assert.deepEqual([after.key, after.offset], ["message:3", -20]);
+  assert.equal(conversation.scrollTop, 80);
+  restoreReading(conversation, { ...before, key: "message:999" });
+  assert.equal(conversation.scrollTop, 120, "找不到那則訊息（已被清掉）時退回原本的 scrollTop");
+});
+
+test("全螢幕：原本在最下面時移動後也捲到最下面（新訊息照常跟著捲動）", () => {
+  const { conversation, player, fullscreen } = makeDom();
+  conversation.scrollTop = 1000 - 300 - 20;
+  fullscreen(player);
+  assert.equal(conversation.scrollTop, conversation.scrollHeight);
+});
+
+test("別的元素全螢幕（分享視窗的 QR、影片本身）不算播放器全螢幕：聊天室不動", () => {
+  const { chat, page, fullscreen } = makeDom();
+  fullscreen(new FakeElement("share-fullscreen"));
+  assert.equal(chat.parentNode, page);
+  assert.equal(page.dataset.chat, "docked");
+});
+
+test("全螢幕與寬版劇場模式：C 鍵收起或展開疊加的聊天欄；在聊天室打字時不觸發；偏好和固定在右側分開記", () => {
+  const { page, player, textarea, key, fullscreen, storage, doc, theater } = makeDom();
+  fullscreen(player);
+  assert.equal(page.dataset.chatCollapsed, "false");
+  key();
+  assert.equal(page.dataset.chatCollapsed, "true");
+  assert.equal(storage.get(COLLAPSE_KEYS.overlay), "collapsed");
+  assert.equal(storage.get(COLLAPSE_KEYS.docked), undefined);
+  key();
+  doc.activeElement = textarea;
+  textarea.closest = (selector) => (selector.includes("textarea") ? textarea : null);
+  key({ target: textarea });
+  assert.equal(page.dataset.chatCollapsed, "false", "打字時的 c 不觸發");
+  fullscreen(null);
+  theater(true);
+  assert.equal(page.dataset.chat, "overlay", "寬版劇場模式也是疊加");
+});
+
+test("小螢幕全螢幕：疊加的聊天欄預設收起；使用者展開過就照他的選擇", () => {
+  const small = makeDom({ small: true });
+  small.fullscreen(small.player);
+  assert.equal(small.page.dataset.chatCollapsed, "true");
+  const chosen = makeDom({ small: true, storage: new Map([[COLLAPSE_KEYS.overlay, "expanded"]]) });
+  chosen.fullscreen(chosen.player);
+  assert.equal(chosen.page.dataset.chatCollapsed, "false");
 });
 
 test("收起時焦點不留在看不到的聊天室：移到「展開」；按「展開」後回到「收起」", () => {

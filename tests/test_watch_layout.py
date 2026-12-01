@@ -127,6 +127,18 @@ class WatchLayoutCssTests(unittest.TestCase):
         self.assertIn("@media (min-width: 75rem)", layout)
         self.assertIn("grid-template-columns: minmax(0, 1fr) 21.25rem;", layout, "聊天室約 340px")
 
+    def test_overlay_chat_is_translucent_and_layers_make_room(self):
+        layout = (BASE_DIR / "static/css/watch-layout.css").read_text(encoding="utf-8")
+        self.assertIn("--chat-overlay-width: 20rem;", layout, "疊加的聊天欄約 320px")
+        self.assertIn("#watch-player.is-fullscreen > .watch-chat", layout, "全螢幕時聊天室移進播放器")
+        self.assertRegex(layout, r"backdrop-filter: blur\(\d+px\)", "背景半透明加模糊")
+        # 彈幕、字幕、表情、熱度列車、3D 禮物、平面禮物、畫質徽章與控制列都讓出聊天欄那一側。
+        for layer in ("danmaku-layer", "caption-layer", "reaction-layer", "hype-layer", "gift-3d-stage"):
+            with self.subTest(layer=layer):
+                self.assertIn(layer, layout)
+        self.assertEqual(layout.count("var(--chat-cover, 0px)"), 4)
+        self.assertIn(".notify-stack", layout, "通知往左讓位")
+
 
 class WatchLayoutReleaseTests(unittest.TestCase):
     def test_release_lists_include_the_new_files(self):
