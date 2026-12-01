@@ -37,7 +37,8 @@ export const PRESHOW_HOLD_MS = 100;
 export const PRESHOW_MAX_MS = 400;
 // 每頁一個 WebGLRenderer：觀看頁 pixelRatio 最多 1.5；主播頁正在編碼送出影像，固定 1。
 export const PIXEL_RATIO_CAP = Object.freeze({ watch: 1.5, studio: 1 });
-export const DEFAULT_GIFT_FX_MODE = Object.freeze({ watch: "3d", studio: "simple" });
+// 兩頁都預設 3D（主播頁也是，使用者決定）；存過偏好的瀏覽器照舊用存的值。
+export const DEFAULT_GIFT_FX_MODE = Object.freeze({ watch: "3d", studio: "3d" });
 export const GIFT_FX_MODE_KEYS = Object.freeze({
   watch: "streamtogether.giftfx.mode", studio: "streamtogether.giftfx.studio.mode",
 });

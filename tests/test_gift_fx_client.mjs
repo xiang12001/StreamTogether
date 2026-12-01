@@ -395,6 +395,41 @@ test("偏好是簡易／關、減少動態、沒有 WebGL 或這次瀏覽已降�
   assert.equal(fx.warm.state, "ready");
 });
 
+test("主播頁也在 load 之後用 requestIdleCallback 暖機，不等第一次預覽或送禮；存過簡易／關、減少動態、沒有 WebGL 時不暖機", async () => {
+  const idle = [];
+  const { fx, win, loader, toggle } = await makeFx({ page: "studio", win: makeWindow(1, { idle }), warm: false });
+  assert.equal(toggle.textContent, "禮物特效：3D");
+  assert.deepEqual([loader.calls, fx.warm.state], [0, "idle"], "load 之前不暖機");
+  win.dispatch("load");
+  assert.equal(fx.warm.state, "scheduled");
+  assert.deepEqual(idle.map((entry) => entry.options), [{ timeout: WARMUP_IDLE_TIMEOUT_MS }]);
+  idle[0].callback();
+  await settle();
+  assert.deepEqual([loader.calls, fx.warm.state], [1, "ready"]);
+  assert.equal(fx.show(gift("甲", "crown", 500)), "shown", "開播後第一個禮物就是 3D");
+
+  for (const [label, options, reason] of [
+    ["存過簡易", { storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "simple" }) }, "mode-simple"],
+    ["存過關", { storage: makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "off" }) }, "mode-off"],
+    ["舊的兩段開關選了關", { storage: makeStorage({ [LEGACY_GIFT_FX_KEYS.studio]: "off" }) }, "mode-off"],
+    ["減少動態", { reducedMotion: () => true }, "reduced-motion"],
+  ]) {
+    const queued = [];
+    const other = await makeFx({ page: "studio", win: makeWindow(1, { idle: queued }), warm: false, ...options });
+    other.win.dispatch("load");
+    assert.equal(queued.length, 0, label);
+    assert.equal(other.loader.calls, 0, label);
+    assert.deepEqual([other.fx.warm.state, other.fx.warm.reason], ["skipped", reason], label);
+  }
+  const queued = [];
+  const noWebgl = await makeFx({ page: "studio", win: makeWindow(1, { idle: queued }), warm: false, webgl: false });
+  noWebgl.win.dispatch("load");
+  queued[0].callback();
+  await settle();
+  assert.equal(noWebgl.loader.calls, 0, "沒有 WebGL：不下載 Three.js");
+  assert.deepEqual([noWebgl.fx.warm.state, noWebgl.fx.warm.reason], ["skipped", "no-webgl"]);
+});
+
 // ===== 退路 =====
 test("沒有 WebGL：改用平面 GiftAlerts，不下載 Three.js", async () => {
   const { fx, alerts, loader, toggle } = await makeFx({ webgl: false });
@@ -494,8 +529,8 @@ test("暖機時 Three.js 載入失敗、逾時或建立 WebGLRenderer 失敗：�
 });
 
 // ===== 三段偏好 =====
-test("三段偏好：觀看頁預設 3D、主播頁預設簡易；按鈕依序 3D → 簡易 → 關，存在 localStorage", async () => {
-  assert.deepEqual(DEFAULT_GIFT_FX_MODE, { watch: "3d", studio: "simple" });
+test("三段偏好：觀看頁與主播頁都預設 3D；按鈕依序 3D → 簡易 → 關，存在 localStorage", async () => {
+  assert.deepEqual(DEFAULT_GIFT_FX_MODE, { watch: "3d", studio: "3d" });
   assert.equal(nextGiftFxMode("3d"), "simple");
   assert.equal(nextGiftFxMode("simple"), "off");
   assert.equal(nextGiftFxMode("off"), "3d");
@@ -513,14 +548,24 @@ test("三段偏好：觀看頁預設 3D、主播頁預設簡易；按鈕依序 3
   assert.equal(storage.data.get(LEGACY_GIFT_FX_KEYS.watch), "off", "同步舊的兩段開關");
   assert.equal((await makeFx({ storage })).toggle.textContent, "禮物特效：關", "重新整理後沿用");
   const studio = await makeFx({ page: "studio", storage });
-  assert.equal(studio.toggle.textContent, "禮物特效：簡易", "主播頁另存 key，預設簡易");
+  assert.equal(studio.toggle.textContent, "禮物特效：3D", "主播頁另存 key，觀看頁選了關不影響；預設 3D");
+});
+
+test("主播頁預設 3D，但存過偏好的瀏覽器照舊用存的值（含舊的兩段開關選了關）", () => {
+  assert.equal(loadGiftFxMode("studio", makeStorage()), "3d");
+  for (const mode of ["3d", "simple", "off"]) {
+    assert.equal(loadGiftFxMode("studio", makeStorage({ [GIFT_FX_MODE_KEYS.studio]: mode })), mode, mode);
+  }
+  assert.equal(loadGiftFxMode("studio", makeStorage({ [LEGACY_GIFT_FX_KEYS.studio]: "off" })), "off");
+  assert.equal(loadGiftFxMode("studio", makeStorage({ [LEGACY_GIFT_FX_KEYS.studio]: "on" })), "3d",
+    "舊開關的「開」沒有選過 3D／簡易，用新的預設");
 });
 
 test("偏好：舊的兩段開關選了關仍是關；localStorage 無法使用時用預設值、不會出錯", async () => {
   const legacy = makeStorage({ [LEGACY_GIFT_FX_KEYS.watch]: "off" });
   assert.equal(loadGiftFxMode("watch", legacy), "off");
   assert.equal(loadGiftFxMode("watch", makeStorage({ [LEGACY_GIFT_FX_KEYS.watch]: "on" })), "3d");
-  assert.equal(loadGiftFxMode("studio", makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "bogus" })), "simple");
+  assert.equal(loadGiftFxMode("studio", makeStorage({ [GIFT_FX_MODE_KEYS.studio]: "bogus" })), "3d");
   const broken = makeStorage({}, { broken: true });
   assert.equal(loadGiftFxMode("watch", broken), "3d");
   assert.doesNotThrow(() => storeGiftFxMode("watch", "off", broken));
