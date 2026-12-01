@@ -70,6 +70,8 @@ PRODUCTION_ASSET_FILES = (
     "static/js/latency-test.js",
     "static/js/viewer-quality.js",
     "static/js/theater.js",
+    # 播放器全螢幕：整個播放器（影片＋疊加圖層）全螢幕。
+    "static/js/player-fullscreen.js", "static/css/player-fullscreen.css",
     "static/js/live-info.js",
     "static/js/home.js",
     "static/js/chat-compose.js",

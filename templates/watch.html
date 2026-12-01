@@ -51,6 +51,9 @@
     {# 版面輔助：左側欄與浮動控制列，不碰播放與連線。 #}
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch-ui.js') }}"></script>
+    {# 播放器全螢幕（player-fullscreen.js）：整個 #watch-player（影片＋彈幕、字幕、特效等圖層）全螢幕；不碰播放與連線。 #}
+    <script type="module" src="{{ url_for('static', filename='js/player-fullscreen.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/player-fullscreen.css') }}">
     {# 聲音位元率：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/audio-stats.js') }}"></script>
     {% include '_platform_head.html' %}
@@ -139,6 +142,9 @@
             </details>
             {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
             <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-label="劇場模式" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
+            {# 播放器全螢幕：整個播放器（含彈幕、字幕、禮物特效）全螢幕，F 鍵或雙擊影片也可以。player-fullscreen.js 確認瀏覽器支援後才顯示，
+               文字、aria-label 與 title 由它設定；只能讓影片本身全螢幕的瀏覽器（iPhone Safari）改用影片的原生全螢幕。 #}
+            <button id="fullscreen-toggle" class="secondary-button fullscreen-toggle" type="button" aria-label="全螢幕" title="讓整個播放器全螢幕（F 鍵）" hidden>全螢幕</button>
           </div>
         </section>
 
