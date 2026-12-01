@@ -98,6 +98,9 @@ class LiveRoom:
     mic_enabled: bool = False
     # 主播正在分享螢幕；只影響觀眾頁的「螢幕分享中」標籤，影音換軌由主播端 replaceTrack 完成。
     screen_sharing: bool = False
+    # AR 禮物特效（AR-GIFTS.md）：主播的 AR 正畫在送出的畫面上；觀眾頁據此把禮物改成精簡演出。
+    # 由 live_info.py 的 arfx:state 更新；每一場從關閉開始。
+    ar_effects: bool = False
     connected: set = field(default_factory=set)
     # 已 viewer:join 的連線（含訪客、不含主播連線）；觀看人數由 audience() 依帳號去重後計算（#25）。
     viewers: set = field(default_factory=set)
@@ -205,6 +208,7 @@ class LiveRoom:
             "camera_enabled": self.camera_enabled,
             "mic_enabled": self.mic_enabled,
             "screen_sharing": self.screen_sharing,
+            "ar_effects": self.ar_effects,
             # 主播斷線寬限（#22）：觀看頁據此顯示「正在恢復」與倒數，不關閉仍可用的影音。
             "reconnecting": self.reconnecting is not None,
             "resume_deadline": self.reconnecting["deadline_ms"] if self.reconnecting else None,
@@ -382,6 +386,7 @@ def register_webrtc_handlers(socketio):
         live_room.camera_enabled = False
         live_room.mic_enabled = False
         live_room.screen_sharing = False
+        live_room.ar_effects = False
         # 延遲測試跟著這一場結束；觀眾頁收到停播的 stream:state 會自行中斷測試。
         live_room.latency_test = None
         # 縮圖只在這一場有效：停播、主播斷線或登出撤銷都在這裡釋放，舊網址立即失效。
@@ -511,6 +516,8 @@ def register_webrtc_handlers(socketio):
             live_room.mic_enabled = data["mic_enabled"]
             # 每一場都從鏡頭開始，開播後由 broadcast:media 更新。
             live_room.screen_sharing = False
+            # AR 禮物也從關閉開始；主播頁開播後若開著 AR，會送 arfx:state。
+            live_room.ar_effects = False
             # 新的一場從目前的觀眾開始統計（主播帳號自己的觀看頁不算）。
             live_room.last_summary = None
             live_room.stream_peak = 0

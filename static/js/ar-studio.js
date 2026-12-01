@@ -209,6 +209,8 @@ export class ArStudio {
       if (effective) this.startSampling();
       else this.stopSampling();
       this.syncVideo();
+      // 本機預覽上的禮物特效（gift-fx.js）也改成精簡演出，避免和畫面裡的 AR 重複；主播自己按的 3D 預覽不受影響。
+      globalThis.StreamTogetherGiftFx?.setArEffects?.(effective);
     }
     this.emitState();
     this.render();

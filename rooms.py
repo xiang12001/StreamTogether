@@ -244,6 +244,8 @@ class RoomSocketIO:
                         "moderation:unmute", "broadcast:start",
                         "broadcast:stop", "broadcast:media", "broadcast:title", "broadcast:category", "broadcast:latency_mode",
                         "broadcast:thumbnail",
+                        # AR 禮物特效（AR-GIFTS.md）：主播切換 AR 的狀態，和 broadcast:latency_mode 相同列入帳號寫入額度。
+                        "arfx:state",
                         "latency:start", "latency:mark", "latency:stop", "quality:report",
                         "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline",
                         "song:request", "song:start", "song:skip", "song:finish"})
