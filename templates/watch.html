@@ -95,14 +95,14 @@
               <span>留在這一頁等待，開播後會自動連線。</span>
             </div>
             {% endif %}
-            {# 應援棒人海（#114）：播放器底部約 18% 高的一條，主播打開而且觀眾沒關時才顯示（crowd-lightsticks.js）。
+            {# 應援棒人海（#114）：播放器底部約 28% 高的「觀眾席」，主播打開而且觀眾沒關時才顯示（crowd-lightsticks.js）。
                在彈幕、字幕、表情與禮物圖層之前：那些圖層疊在人海上面；人海顯示時字幕與彈幕往上讓位。
                只是這一頁的 canvas，不在影片串流裡；文字由 crowd-lightsticks.js 以 textContent 寫入。 #}
             <div id="crowd-layer" class="crowd-layer" role="group" aria-label="應援棒人海" hidden>
               <canvas id="crowd-canvas" class="crowd-canvas" aria-hidden="true"></canvas>
               <span id="crowd-self" class="crowd-self" aria-hidden="true" hidden>你</span>
               <p class="crowd-legend">
-                <span id="crowd-counter" class="crowd-counter">真人 0＋模擬 0</span>
+                <span id="crowd-counter" class="crowd-counter">真人 <strong id="crowd-real" class="crowd-number">0</strong>＋模擬 <strong id="crowd-sim" class="crowd-number">0</strong></span>
                 <span id="crowd-overflow" class="crowd-overflow" hidden></span>
                 <span class="crowd-key crowd-key-real">真人</span>
                 <span class="crowd-key crowd-key-sim">模擬</span>

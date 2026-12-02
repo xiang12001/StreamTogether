@@ -1,16 +1,21 @@
 /** 應援棒人海（CROWD-LIGHTSTICKS.md，#114）：播放器底部一片發光的應援棒，每根代表一位觀眾。
  *
  * - 觀看頁（watch.js 經 globalThis.StreamTogetherCrowd.attach 提供 socket 與影片）與主播預覽（broadcast.js）共用。
- *   畫在播放器裡的一條 canvas（約播放器高度 18%），只是頁面上的圖層，不畫進送出的影像。
+ *   畫在播放器底部的「觀眾席」（約播放器高度 28%，由下往上的深色漸層）裡的 canvas，只是頁面上的圖層，不畫進送出的影像。
  * - 三個開關：主播總開關（stream:state 的 crowd.enabled，關時完全不畫）、觀眾個人開關（齒輪選單「顯示應援棒」，
  *   預設開，存在這個瀏覽器；主播預覽沒有個人開關）、模擬觀眾（伺服器設定，畫面只看統計裡的 sim）。
  * - 資料：伺服器每秒的 crowd:stats（真人位置、模擬人數、這一秒的動作）；自己的位置由每秒的 crowd:sync 取得，
  *   ack 的往返時間顯示為「伺服器回應」。「影像延遲」沿用畫質徽章的估計值（同一個每秒的 getStats 報告）。
- * - 外觀：每根是發光的棒子加手臂剪影，前後五排有大小與亮度差；自己的那根標「你」；模擬觀眾是空心、較暗。
+ * - 外觀：每根是舉起來的應援棒：深色握把、膠囊形的發光頭與光暈，加手臂剪影；前後五排有大小與亮度差。
+ *   光暈與發光頭依色相預先畫好（StickSprites），每一格只用 drawImage 疊上去（光暈用 'lighter' 相加），不用 shadowBlur。
+ *   自己的那根固定在前排靠中間、更亮，上方標「你」；模擬觀眾的發光頭顏色較淡、較暗、沒有白色的芯，光暈較小。
  *   最多畫 300 根，其餘顯示「+N」。動作：留言跳一下、送禮變金色幾秒、表情閃一下；模擬觀眾的應援隨機閃幾根。
- * - 搖擺跟著觀眾自己聽到的聲音：Web Audio 分析收到的直播聲音（低頻能量的節拍偵測）；沒有聲音、靜音或
- *   AudioContext 還沒啟用時，用固定速度輕輕搖。顏色模式：紫色、彩虹、跟著節拍換色（主播選）。
- * - 效能：最多每秒 30 格；分頁在背景時停止；系統設定減少動態效果時不搖擺、不跳（改成閃一下）。
+ * - 每根有自己的相位輕輕搖；搖擺跟著觀眾自己聽到的聲音：Web Audio 分析收到的直播聲音（低頻能量的節拍偵測），
+ *   每一拍發光頭亮一下；沒有聲音、靜音或 AudioContext 還沒啟用時，用固定速度輕輕搖。顏色模式：紫色、彩虹、跟著節拍換色（主播選）。
+ * - 人浪：每 30 秒、熱度升級（hype:state 的 levelled_up）或收到火箭以上的禮物（gift:show）時，由左到右舉高一波。
+ * - 新加入的應援棒從下方升起並淡入；人數增加時角落的數字往上跳一下。
+ * - 效能：最多每秒 30 格；分頁在背景時停止；系統設定減少動態效果時不搖擺、不跳（改成閃一下）、
+ *   沒有節拍脈衝、人浪與數字跳動，新加入的只淡入。
  * - 人海顯示時，播放器的字幕與彈幕往上讓出這一條（.video-stage 的 data-crowd）。所有文字用 textContent。
  */
 import { STATS_EVENT, readBadge } from "./quality-badge.js";
@@ -29,14 +34,31 @@ export const IDLE_SWAY_HZ = 0.45;
 export const SWAY_DEGREES = 14;
 // 節拍偵測開始的前幾格只累積平均（約 0.3 秒）。
 export const WARMUP_FRAMES = 8;
+// 每一拍發光頭變亮後退回的時間。
+export const PULSE_MS = 320;
+// 新加入的應援棒從下方升起並淡入的時間。
+export const RISE_MS = 900;
+// 人浪：一波由左到右掃過的時間、固定的間隔、兩波之間至少隔多久（連續送禮不會疊成一片）。
+export const WAVE_MS = 1800;
+export const WAVE_EVERY_MS = 30000;
+export const WAVE_GAP_MS = 700;
+// 火箭（gifts.py，200 點）以上的禮物帶起一波人浪。
+export const WAVE_GIFT_PRICE = 200;
+// 發光頭是膠囊形：長是寬的 2.6 倍；握把長 1.5 倍寬。自己的那根放大一點；模擬觀眾的亮度。
+export const HEAD_RATIO = 2.6;
+export const GRIP_RATIO = 1.5;
+export const SELF_SCALE = 1.12;
+export const SIM_ALPHA = 0.55;
 // 前排到後排：大小、亮度、手的位置（canvas 高度的比例，由上往下）。
 export const ROW_STYLES = Object.freeze([
-  Object.freeze({ scale: 1, alpha: 1, base: 0.97 }),
-  Object.freeze({ scale: 0.86, alpha: 0.84, base: 0.87 }),
-  Object.freeze({ scale: 0.74, alpha: 0.7, base: 0.78 }),
-  Object.freeze({ scale: 0.64, alpha: 0.58, base: 0.7 }),
-  Object.freeze({ scale: 0.56, alpha: 0.48, base: 0.63 }),
+  Object.freeze({ scale: 1, alpha: 1, base: 0.98 }),
+  Object.freeze({ scale: 0.84, alpha: 0.8, base: 0.87 }),
+  Object.freeze({ scale: 0.7, alpha: 0.64, base: 0.77 }),
+  Object.freeze({ scale: 0.6, alpha: 0.52, base: 0.68 }),
+  Object.freeze({ scale: 0.52, alpha: 0.42, base: 0.6 }),
 ]);
+// 每一排在一欄裡的水平位置（欄寬的比例）。
+export const ROW_OFFSETS = Object.freeze([0.5, 0.1, 0.7, 0.3, 0.9]);
 export const COLOR_MODES = Object.freeze(["purple", "rainbow", "beat"]);
 
 // ===== 偏好（觀眾個人開關） =====
@@ -87,27 +109,44 @@ export function jitter(slot) {
   return value - Math.floor(value);
 }
 
+/** 前排（scale 1）一根應援棒的大小：發光頭的寬度跟著欄距（人多時窄一點，不會連成一片）與人海的高度。 */
+export function stickSize(spacing, height) {
+  const width = clamp(Math.min(spacing * 0.7, height * 0.105), 5, 24);
+  return { width, head: width * HEAD_RATIO, grip: width * GRIP_RATIO };
+}
+
 /** 位置 → 畫面座標。編號依序輪流放到前後五排（0 在最前排），同一排由左到右；欄數依最大的位置編號決定，
- *  有人離開時其他人不會跟著移動。人少時整群置中。回傳的順序是後排先畫。 */
+ *  有人離開時其他人不會跟著移動。人少時整群置中。「你」固定在前排靠中間：和原本在那裡的人交換畫面上的位置
+ *  （伺服器的編號不變）。回傳的順序是後排先畫，「你」最後。 */
 export function layoutCrowd(members, width, height) {
   if (!members.length || width <= 0 || height <= 0) return [];
   const span = members[members.length - 1].slot + 1;
   const columns = Math.max(6, Math.ceil(Math.max(span, members.length) / ROWS));
   const spacing = width / columns;
+  const used = Math.ceil(span / ROWS);
   // 用到的欄數比最少的 6 欄少時，整群往中間移。
-  const offset = ((columns - Math.ceil(span / ROWS)) * spacing) / 2;
+  const offset = ((columns - used) * spacing) / 2;
+  const size = stickSize(spacing, height);
+  const own = members.find((member) => member.self);
+  const center = Math.floor((used - 1) / 2) * ROWS;
+  const spot = (member) => {
+    if (!own || own.slot === center) return member.slot;
+    if (member.self) return center;
+    return member.slot === center ? own.slot : member.slot;
+  };
   return members.map((member) => {
-    const row = member.slot % ROWS;
-    const column = Math.floor(member.slot / ROWS);
+    const slot = spot(member);
+    const row = slot % ROWS;
+    const column = Math.floor(slot / ROWS);
     const style = ROW_STYLES[row];
-    // 後排錯開半欄，像階梯座位。
-    const shift = row % 2 ? 0.5 : 0;
-    const x = offset + (column + 0.25 + shift * 0.5 + jitter(member.slot) * 0.5) * spacing;
+    // 每一排在欄裡的位置錯開（前排在欄的中間），五排交錯鋪滿，不會五根擠成一叢；再加一點固定的小偏移。
+    const x = offset + (column + ROW_OFFSETS[row] + (jitter(slot) - 0.5) * 0.16) * spacing;
+    const scale = style.scale * (member.self ? SELF_SCALE : 1);
     return {
-      ...member, row, x, y: style.base * height, spacing, scale: style.scale,
-      alpha: style.alpha * (member.sim ? 0.55 : 1),
+      ...member, row, x, y: style.base * height, spacing, scale, size, length: (size.head + size.grip) * scale,
+      alpha: member.self ? 1 : style.alpha * (member.sim ? SIM_ALPHA : 1),
     };
-  }).sort((a, b) => b.row - a.row || a.x - b.x);
+  }).sort((a, b) => Number(a.self) - Number(b.self) || b.row - a.row || a.x - b.x);
 }
 
 // ===== 動作：跳、金色、閃 =====
@@ -124,6 +163,29 @@ export function isGold(elapsed) {
 export function flashBoost(elapsed) {
   if (!(elapsed >= 0) || elapsed >= FLASH_MS) return 0;
   return 1 - elapsed / FLASH_MS;
+}
+
+/** 節拍的脈衝：這一拍時最亮，很快退回。 */
+export function beatPulse(elapsed) {
+  if (!(elapsed >= 0) || elapsed >= PULSE_MS) return 0;
+  const left = 1 - elapsed / PULSE_MS;
+  return left * left;
+}
+
+/** 人浪：波峰從畫面左外側走到右外側；回傳位置 x 這一根現在舉多高（0～1）。 */
+export function waveLift(x, width, elapsed) {
+  if (!(elapsed >= 0) || elapsed >= WAVE_MS || !(width > 0)) return 0;
+  const band = Math.max(40, width * 0.12);
+  const crest = -band + (elapsed / WAVE_MS) * (width + band * 2);
+  const distance = Math.abs(x - crest) / band;
+  return distance >= 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * distance));
+}
+
+/** 新加入的應援棒升起的進度（0～1，先快後慢）；不是新加入的（沒有時間）是 1。 */
+export function riseProgress(elapsed) {
+  if (Number.isNaN(elapsed) || elapsed >= RISE_MS) return 1;
+  const done = Math.max(0, elapsed) / RISE_MS;
+  return 1 - (1 - done) ** 3;
 }
 
 export class CrowdEffects {
@@ -225,12 +287,14 @@ export class BeatDetector {
   }
 }
 
-/** 搖擺的相位：有節拍時每一拍擺半個來回，沒有時固定速度輕輕搖；減少動態效果時不搖。 */
+/** 搖擺的相位：有節拍時每一拍擺半個來回，沒有時固定速度輕輕搖；減少動態效果時不搖。
+ *  每根有自己的相位與幅度；跟著節拍時相位差縮小，大家比較整齊。 */
 export class Sway {
   constructor({ reducedMotion = false } = {}) {
     this.reducedMotion = reducedMotion;
     this.phase = 0;
     this.amplitude = 0.55;
+    this.spread = 1;
     this.hue = 0;
     this.last = null;
   }
@@ -244,13 +308,17 @@ export class Sway {
     if (beat) this.hue = (this.hue + 47) % 360;
     const target = this.reducedMotion ? 0 : (beatActive ? 1 : 0.55);
     this.amplitude += (target - this.amplitude) * Math.min(1, seconds * 4);
+    this.spread += ((beatActive ? 0.3 : 1) - this.spread) * Math.min(1, seconds * 1.5);
     if (this.reducedMotion) this.amplitude = 0;
     return this;
   }
 
-  /** 某一根的角度（弧度）：相鄰的人錯開一點相位。 */
+  /** 某一根的角度（弧度）：每根有自己的相位（0～2π）與幅度（0.75～1.25 倍）。 */
   angle(slot) {
-    return this.amplitude * (SWAY_DEGREES * Math.PI / 180) * Math.sin(this.phase + slot * 0.37);
+    if (!this.amplitude) return 0;
+    const offset = jitter(slot + 0.5) * Math.PI * 2 * this.spread;
+    const reach = 0.75 + jitter(slot + 0.25) * 0.5;
+    return this.amplitude * reach * (SWAY_DEGREES * Math.PI / 180) * Math.sin(this.phase + offset);
   }
 }
 
@@ -260,10 +328,6 @@ export function stickColor(mode, { x = 0, width = 1, hue = 0, gold = false } = {
   if (mode === "rainbow") return { h: Math.round((Math.max(0, Math.min(1, x / width)) * 330)) % 360, s: 90, l: 62 };
   if (mode === "beat") return { h: (270 + hue) % 360, s: 90, l: 62 };
   return { h: 270, s: 85, l: 66 };
-}
-
-function hsl({ h, s, l }, alpha) {
-  return `hsla(${h}, ${s}%, ${l}%, ${alpha})`;
 }
 
 // ===== 收到的聲音 =====
@@ -358,16 +422,133 @@ export function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+// ===== 預先畫好的光暈與發光頭 =====
+
+// 色相每 10 度一組：彩虹與跟著節拍換色最多 36 組，每組只畫一次。
+export const HUE_STEP = 10;
+const GLOW_SIZE = 64;
+const HEAD_WIDTH = 48;
+const HEAD_LENGTH = Math.round(HEAD_WIDTH * HEAD_RATIO);
+const HEAD_INSET = 3;
+
+export function hueBucket(hue) {
+  const value = Math.round((Number(hue) || 0) / HUE_STEP) * HUE_STEP;
+  return ((value % 360) + 360) % 360;
+}
+
+function capsulePath(context, x, y, width, height) {
+  const radius = width / 2;
+  context.beginPath();
+  context.moveTo(x, y + radius);
+  context.arc(x + radius, y + radius, radius, Math.PI, 0);
+  context.lineTo(x + width, y + height - radius);
+  context.arc(x + radius, y + height - radius, radius, 0, Math.PI);
+  context.closePath();
+}
+
+/** 光暈（glow、白色的 white）與三種發光頭（真人 real、自己 self、模擬 sim）依色相畫一次後存起來。
+ *  每一格只用 drawImage 疊上去，不用 shadowBlur；沒有 canvas 的環境（測試）回傳 null，不畫。 */
+export class StickSprites {
+  constructor(createCanvas) {
+    this.createCanvas = createCanvas;
+    this.cache = new Map();
+  }
+
+  get(kind, hue) {
+    const key = `${kind}:${hue}`;
+    if (!this.cache.has(key)) this.cache.set(key, this.paint(kind, hue));
+    return this.cache.get(key);
+  }
+
+  paint(kind, hue) {
+    const glow = kind === "glow" || kind === "white";
+    let canvas = null;
+    try {
+      canvas = this.createCanvas?.(glow ? GLOW_SIZE : HEAD_WIDTH, glow ? GLOW_SIZE : HEAD_LENGTH) ?? null;
+    } catch {
+      canvas = null;
+    }
+    const context = canvas?.getContext?.("2d");
+    if (!context) return null;
+    if (glow) {
+      const radius = GLOW_SIZE / 2;
+      const saturation = kind === "white" ? 0 : 100;
+      const gradient = context.createRadialGradient(radius, radius, 0, radius, radius, radius);
+      gradient.addColorStop(0, `hsla(${hue}, ${saturation}%, 80%, 0.95)`);
+      gradient.addColorStop(0.25, `hsla(${hue}, ${saturation}%, 66%, 0.5)`);
+      gradient.addColorStop(0.6, `hsla(${hue}, ${saturation}%, 58%, 0.14)`);
+      gradient.addColorStop(1, `hsla(${hue}, ${saturation}%, 55%, 0)`);
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, GLOW_SIZE, GLOW_SIZE);
+      return canvas;
+    }
+    const inner = { x: HEAD_INSET, y: HEAD_INSET, width: HEAD_WIDTH - HEAD_INSET * 2, height: HEAD_LENGTH - HEAD_INSET * 2 };
+    if (kind === "sim") {
+      // 模擬觀眾：顏色較淡、半透明、沒有白色的芯，外框較亮（和真人分得出來，整片仍是發光的人海）。
+      const pale = context.createLinearGradient(inner.x, 0, inner.x + inner.width, 0);
+      pale.addColorStop(0, `hsla(${hue}, 45%, 48%, 0.5)`);
+      pale.addColorStop(0.5, `hsla(${hue}, 55%, 72%, 0.78)`);
+      pale.addColorStop(1, `hsla(${hue}, 45%, 48%, 0.5)`);
+      capsulePath(context, inner.x, inner.y, inner.width, inner.height);
+      context.fillStyle = pale;
+      context.fill();
+      context.lineWidth = 3;
+      context.strokeStyle = `hsla(${hue}, 60%, 80%, 0.9)`;
+      context.stroke();
+      return canvas;
+    }
+    const own = kind === "self";
+    // 膠囊：兩側較飽和、中間亮，像圓柱形的燈管；中間一條近白色的芯。
+    const body = context.createLinearGradient(inner.x, 0, inner.x + inner.width, 0);
+    body.addColorStop(0, `hsl(${hue}, 95%, ${own ? 62 : 50}%)`);
+    body.addColorStop(0.5, `hsl(${hue}, 100%, ${own ? 92 : 80}%)`);
+    body.addColorStop(1, `hsl(${hue}, 95%, ${own ? 62 : 50}%)`);
+    capsulePath(context, inner.x, inner.y, inner.width, inner.height);
+    context.fillStyle = body;
+    context.fill();
+    const core = HEAD_WIDTH * (own ? 0.5 : 0.32);
+    capsulePath(context, (HEAD_WIDTH - core) / 2, HEAD_INSET + HEAD_WIDTH * 0.18, core, inner.height - HEAD_WIDTH * 0.36);
+    context.fillStyle = `hsla(${hue}, 100%, 97%, ${own ? 1 : 0.85})`;
+    context.fill();
+    if (own) {
+      // 自己的那根：白色的外框。
+      capsulePath(context, inner.x, inner.y, inner.width, inner.height);
+      context.lineWidth = 4;
+      context.strokeStyle = "rgba(255, 255, 255, 0.95)";
+      context.stroke();
+    }
+    return canvas;
+  }
+}
+
+// 人數增加時數字往上跳一下（Web Animations；減少動態效果時不跳）。
+const BUMP_FRAMES = [
+  { transform: "translateY(0) scale(1)" },
+  { transform: "translateY(-0.45em) scale(1.3)", color: "#ffe27a", offset: 0.35 },
+  { transform: "translateY(0) scale(1)" },
+];
+const BUMP_OPTIONS = { duration: 420, easing: "cubic-bezier(0.3, 1.5, 0.5, 1)" };
+
+function makeCanvas(doc) {
+  return (width, height) => {
+    const canvas = doc?.createElement?.("canvas");
+    if (!canvas) return null;
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  };
+}
+
 export class CrowdView {
-  constructor({ root = null, canvas = null, counter = null, overflow = null, selfLabel = null, videoMetric = null,
-    serverMetric = null, stage = null } = {}, {
+  constructor({ root = null, canvas = null, counter = null, realNumber = null, simNumber = null, overflow = null, selfLabel = null,
+    videoMetric = null, serverMetric = null, stage = null } = {}, {
     page = "watch", doc = globalThis.document, now = () => globalThis.performance?.now?.() ?? Date.now(),
     requestFrame = (callback) => globalThis.requestAnimationFrame?.(callback) ?? null,
     cancelFrame = (id) => globalThis.cancelAnimationFrame?.(id),
     reducedMotion = !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
-    audio = null, random = Math.random, pixelRatio = () => globalThis.devicePixelRatio || 1,
+    audio = null, random = Math.random, pixelRatio = () => globalThis.devicePixelRatio || 1, createCanvas = makeCanvas(doc),
   } = {}) {
-    this.el = { root, canvas, counter, overflow, selfLabel, videoMetric, serverMetric, stage };
+    this.el = { root, canvas, counter, realNumber, simNumber, overflow, selfLabel, videoMetric, serverMetric, stage };
     this.page = page;
     this.doc = doc;
     this.now = now;
@@ -378,6 +559,7 @@ export class CrowdView {
     this.pixelRatio = pixelRatio;
     this.effects = new CrowdEffects({ random });
     this.sway = new Sway({ reducedMotion });
+    this.sprites = new StickSprites(createCanvas);
     this.stats = null;
     this.slot = null;
     this.color = "purple";
@@ -387,6 +569,13 @@ export class CrowdView {
     this.frames = 0;
     this.placed = [];
     this.crowd = crowdMembers(null);
+    // 新加入的位置與加入的時間（升起並淡入）；known 是上一次的成員。
+    this.known = new Set();
+    this.born = new Map();
+    this.shown = { real: 0, sim: 0 };
+    this.lastBeat = -Infinity;
+    this.lastWave = -Infinity;
+    this.waves = [];
     this.size = { width: 0, height: 0 };
     this.labelPosition = "";
     this.metrics = { videoMs: null, serverMs: null };
@@ -416,6 +605,11 @@ export class CrowdView {
   update() {
     this.crowd = crowdMembers(this.stats, this.slot);
     this.placed = [];
+    const now = this.now();
+    const present = new Set(this.crowd.members.map((member) => member.slot));
+    for (const slot of this.born.keys()) if (!present.has(slot)) this.born.delete(slot);
+    for (const slot of present) if (!this.known.has(slot)) this.born.set(slot, now);
+    this.known = present;
     this.renderText();
   }
 
@@ -426,12 +620,29 @@ export class CrowdView {
     if (serverMetric) serverMetric.textContent = `伺服器回應 ${formatMs(this.metrics.serverMs)}`;
   }
 
+  /** 「真人 N＋模擬 M」：兩個數字各自是一個元素（以 textContent 寫入），增加時往上跳一下。 */
   renderText() {
-    const { counter, overflow } = this.el;
-    if (counter) counter.textContent = `真人 ${this.crowd.realCount}＋模擬 ${this.crowd.simCount}`;
+    const { counter, realNumber, simNumber, overflow } = this.el;
+    const { realCount, simCount } = this.crowd;
+    if (realNumber && simNumber) {
+      this.setNumber(realNumber, realCount, this.shown.real);
+      this.setNumber(simNumber, simCount, this.shown.sim);
+    } else if (counter) {
+      counter.textContent = `真人 ${realCount}＋模擬 ${simCount}`;
+    }
+    this.shown = { real: realCount, sim: simCount };
     if (overflow) {
       overflow.textContent = this.crowd.overflow ? `+${this.crowd.overflow}` : "";
       overflow.hidden = !this.crowd.overflow;
+    }
+  }
+
+  setNumber(element, value, previous) {
+    const text = String(value);
+    if (element.textContent === text) return;
+    element.textContent = text;
+    if (value > previous && this.visible && !this.reducedMotion && typeof element.animate === "function") {
+      element.animate(BUMP_FRAMES, BUMP_OPTIONS);
     }
   }
 
@@ -447,12 +658,36 @@ export class CrowdView {
     if (!visible) {
       this.stop();
       this.effects.clear();
+      this.waves = [];
       if (selfLabel) selfLabel.hidden = true;
       this.audio?.close?.();
     } else {
-      this.placed = [];
+      // 打開時整片從下方升起；下一波固定的人浪在 30 秒後。
+      this.known = new Set();
+      this.update();
+      this.lastWave = this.now();
       this.schedule();
     }
+  }
+
+  /** 人浪：由左到右舉高一波（每 30 秒、熱度升級或火箭以上的禮物）。減少動態效果、沒顯示或剛有一波時不做。 */
+  wave(now = this.now()) {
+    if (this.reducedMotion || !this.visible || now - this.lastWave < WAVE_GAP_MS) return false;
+    this.lastWave = now;
+    this.waves = [...this.waves.filter((start) => now - start < WAVE_MS), now].slice(-3);
+    return true;
+  }
+
+  waveAt(x, width, now) {
+    let lift = 0;
+    for (const start of this.waves) lift = Math.max(lift, waveLift(x, width, now - start));
+    return lift;
+  }
+
+  prune(now) {
+    this.effects.prune(now);
+    for (const [slot, at] of this.born) if (now - at > RISE_MS) this.born.delete(slot);
+    this.waves = this.waves.filter((start) => now - start < WAVE_MS);
   }
 
   running() {
@@ -509,99 +744,159 @@ export class CrowdView {
     const { width, height } = this.measure();
     const detector = this.audio?.detectorFor?.() ?? null;
     const beat = detector ? detector.update(now) : false;
+    if (beat) this.lastBeat = now;
     this.sway.advance(now, { beat, beatActive: !!detector?.active(now), interval: detector?.interval ?? 500 });
-    this.placeLabel(width, height);
-    if (this.frames % 30 === 0) this.effects.prune(now);
+    if (now - this.lastWave >= WAVE_EVERY_MS && this.placed.length > 1) this.wave(now);
+    if (this.frames % 30 === 0) this.prune(now);
     const context = this.el.canvas?.getContext?.("2d");
-    if (!context || !width || !height) return;
+    if (!context || !width || !height) {
+      this.placeLabel(width, height);
+      return;
+    }
     const ratio = this.ratio || 1;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
-    // 觀眾席的暗影：底部往上漸淡，前排的手臂從這裡伸出來。
-    const shade = context.createLinearGradient(0, height * 0.4, 0, height);
-    shade.addColorStop(0, "rgba(6, 4, 14, 0)");
-    shade.addColorStop(1, "rgba(6, 4, 14, 0.85)");
-    context.fillStyle = shade;
-    context.fillRect(0, 0, width, height);
-    context.lineCap = "round";
-    for (const member of this.placed) this.drawStick(context, member, now, width, height);
+    // 觀眾席的深色漸層是 .crowd-layer 的背景（CSS），canvas 只畫應援棒。
+    const pulse = this.reducedMotion ? 0 : beatPulse(now - this.lastBeat);
+    const sticks = this.placed.map((member) => this.pose(member, now, width, height, pulse));
+    // 「你」最後畫；標籤跟著自己那根跳、人浪與升起上下移動。
+    this.placeLabel(width, height, sticks.at(-1));
+    // 1. 手臂、觀眾的頭、握把與發光頭（一般混色）：由後排往前，同一排的手臂、頭、握把與手各合成一條路徑畫一次。
     context.globalCompositeOperation = "source-over";
+    context.globalAlpha = 1;
+    context.lineCap = "round";
+    let start = 0;
+    for (let index = 1; index <= sticks.length; index += 1) {
+      if (index === sticks.length || sticks[index].group !== sticks[start].group) {
+        this.drawBodies(context, sticks, start, index, height, ratio);
+        start = index;
+      }
+    }
+    // 2. 光暈：預先畫好的光暈圖用相加混色疊上去，重疊的地方更亮。
+    context.globalCompositeOperation = "lighter";
+    for (const stick of sticks) this.drawGlow(context, stick);
+    context.globalCompositeOperation = "source-over";
+    context.globalAlpha = 1;
   }
 
-  drawStick(context, member, now, width, height) {
-    const style = this.effects.style(member.slot, now, this.reducedMotion);
-    const scale = member.scale;
-    // 棒子的長度跟著欄距：人多時短一點，看起來是一根根的應援棒，不會連成一片。
-    const length = clamp(Math.min(height * 0.38, member.spacing * 3.2), 14, 64) * scale;
-    const thickness = clamp(member.spacing * 0.34, 3, 9) * scale;
+  /** 一根這一格的樣子：位置、角度、升起的進度、亮度（動作、節拍脈衝、人浪）。 */
+  pose(member, now, width, height, pulse) {
+    const effect = this.effects.style(member.slot, now, this.reducedMotion);
+    const rise = riseProgress(now - (this.born.get(member.slot) ?? -Infinity));
+    const wave = this.reducedMotion ? 0 : this.waveAt(member.x, width, now);
+    const stickWidth = member.size.width * member.scale;
+    const head = member.size.head * member.scale;
+    const grip = member.size.grip * member.scale;
+    // 跳與人浪把手舉高；新加入的從下方升起（減少動態效果時只淡入）。
+    const lift = Math.max(effect.lift, wave);
+    const sink = this.reducedMotion ? 0 : (1 - rise) * (head + grip + height * 0.12);
+    // 人浪經過時棒子舉直。
+    const angle = this.sway.angle(member.slot) * (1 - wave * 0.7);
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
     const handX = member.x;
-    const handY = member.y - style.lift * height * 0.14;
-    const angle = this.sway.angle(member.slot);
-    const tipX = handX + Math.sin(angle) * length;
-    const tipY = handY - Math.cos(angle) * length;
-    const brightness = clamp(member.alpha * (1 + style.flash * 0.9), 0, 1.6);
-    const shoulder = handX + (jitter(member.slot) - 0.5) * member.spacing * 0.7;
-    context.globalCompositeOperation = "source-over";
-    // 前兩排的頭：觀眾席的剪影（跳的時候一起往上）。
-    if (member.row < 2) {
-      const radius = clamp(member.spacing * 0.34, 5, 18) * scale;
-      context.fillStyle = `rgba(16, 11, 30, ${0.96 * Math.min(1, member.alpha + 0.2)})`;
+    const handY = member.y - lift * height * 0.14 + sink;
+    const reach = grip + head / 2;
+    const color = stickColor(this.color, { x: handX, width, hue: this.sway.hue, gold: effect.gold });
+    return {
+      member, group: member.self ? "self" : member.row, stickWidth, head, grip, sin, cos, handX, handY,
+      headX: handX + sin * reach, headY: handY - cos * reach,
+      shoulder: handX + (jitter(member.slot) - 0.5) * Math.min(member.spacing * 0.7, stickWidth * 2.5),
+      alpha: member.alpha * rise,
+      glow: 1 + effect.flash * 0.9 + pulse * 0.8 + wave * 0.6,
+      swell: 1 + pulse * 0.3 + wave * 0.25,
+      hue: hueBucket(color.h),
+    };
+  }
+
+  /** 同一排（sticks[start..end)）的手臂、前兩排觀眾的頭、握把、手與發光頭。 */
+  drawBodies(context, sticks, start, end, height, ratio) {
+    const first = sticks[start];
+    const shade = Math.min(1, ROW_STYLES[first.member.row].alpha + 0.3);
+    const width = first.stickWidth;
+    if (first.member.row < 2) {
+      // 前兩排：觀眾的頭（剪影，跳的時候一起往上）。
+      context.fillStyle = `rgba(12, 8, 24, ${0.95 * shade})`;
       context.beginPath();
-      context.ellipse(shoulder + radius * 0.6, height - radius * 0.55 - style.lift * height * 0.1, radius * 0.86, radius, 0, 0, Math.PI * 2);
+      for (let index = start; index < end; index += 1) {
+        const stick = sticks[index];
+        const radius = clamp(stick.member.spacing * 0.36, 6, 20) * stick.member.scale;
+        const x = stick.shoulder + radius * 0.6;
+        const y = height - radius * 0.5 + (stick.handY - stick.member.y) * 0.5;
+        context.moveTo(x + radius * 0.86, y);
+        context.ellipse(x, y, radius * 0.86, radius, 0, 0, Math.PI * 2);
+      }
       context.fill();
     }
-    // 手臂剪影：從觀眾席下方伸到握棒的手（比背景亮一點的深紫，才看得出輪廓）。
-    context.strokeStyle = `rgba(44, 32, 70, ${0.95 * Math.min(1, member.alpha + 0.25)})`;
-    context.lineWidth = thickness * 1.5;
+    // 手臂：從觀眾席下方伸到握棒的手（比背景亮一點的深紫，才看得出輪廓）。
+    context.strokeStyle = `rgba(32, 24, 52, ${0.95 * shade})`;
+    context.lineWidth = width * 0.8;
     context.beginPath();
-    context.moveTo(shoulder, height + thickness * 2);
-    context.lineTo(handX, handY);
+    for (let index = start; index < end; index += 1) {
+      const stick = sticks[index];
+      context.moveTo(stick.shoulder, height + width * 2);
+      context.lineTo(stick.handX, stick.handY);
+    }
     context.stroke();
-    context.fillStyle = context.strokeStyle;
-    context.beginPath();
-    context.arc(handX, handY, thickness * 0.95, 0, Math.PI * 2);
-    context.fill();
-    const color = stickColor(this.color, { x: handX, width, hue: this.sway.hue, gold: style.gold });
-    context.globalCompositeOperation = "lighter";
-    const line = (lineWidth, strokeStyle) => {
+    // 深色握把：從手的下方一點往上到發光頭；中間一條較亮的線，看得出是圓柱。
+    const grips = (lineWidth, strokeStyle) => {
       context.lineWidth = lineWidth;
       context.strokeStyle = strokeStyle;
       context.beginPath();
-      context.moveTo(handX, handY);
-      context.lineTo(tipX, tipY);
+      for (let index = start; index < end; index += 1) {
+        const { handX, handY, sin, cos, grip } = sticks[index];
+        context.moveTo(handX - sin * width * 0.5, handY + cos * width * 0.5);
+        context.lineTo(handX + sin * grip, handY - cos * grip);
+      }
       context.stroke();
     };
-    if (member.sim) {
-      // 模擬觀眾：較暗的空心棒子，光暈小。
-      line(thickness * 2.4, hsl(color, 0.08 * brightness));
-      line(thickness, hsl(color, 0.55 * brightness));
-      context.globalCompositeOperation = "destination-out";
-      line(thickness * 0.45, "rgba(0, 0, 0, 1)");
-      return;
-    }
-    // 光暈用相加混色（重疊的地方更亮）；芯用一般混色，保留顏色不會疊成白色。
-    line(thickness * 3.4, hsl(color, 0.09 * brightness));
-    line(thickness * 1.9, hsl(color, 0.2 * brightness));
-    context.globalCompositeOperation = "source-over";
-    line(thickness, hsl({ ...color, l: Math.min(88, color.l + 10) }, Math.min(1, 0.95 * brightness)));
-    // 棒頭最亮的一點。
-    context.fillStyle = hsl({ ...color, l: 94 }, Math.min(1, 0.9 * brightness));
+    grips(width * 0.5, `rgba(26, 22, 38, ${shade})`);
+    grips(width * 0.14, `rgba(120, 108, 150, ${0.55 * shade})`);
+    // 握棒的手。
+    context.fillStyle = `rgba(48, 36, 74, ${0.95 * shade})`;
     context.beginPath();
-    context.arc(tipX, tipY, thickness * 0.62, 0, Math.PI * 2);
+    for (let index = start; index < end; index += 1) {
+      const { handX, handY } = sticks[index];
+      context.moveTo(handX + width * 0.48, handY);
+      context.arc(handX, handY, width * 0.48, 0, Math.PI * 2);
+    }
     context.fill();
-    if (member.self) {
-      // 自己的那根：白色的芯與棒頭的光圈。
-      line(thickness * 0.45, `rgba(255, 255, 255, ${Math.min(1, 0.9 * brightness)})`);
-      context.lineWidth = Math.max(1.5, thickness * 0.35);
-      context.strokeStyle = "rgba(255, 255, 255, 0.85)";
-      context.beginPath();
-      context.arc(tipX, tipY, thickness * 1.8, 0, Math.PI * 2);
-      context.stroke();
+    // 發光頭：預先畫好的膠囊，沿著棒子的角度轉。
+    for (let index = start; index < end; index += 1) {
+      const stick = sticks[index];
+      const kind = stick.member.self ? "self" : (stick.member.sim ? "sim" : "real");
+      const sprite = this.sprites.get(kind, stick.hue);
+      if (!sprite || stick.alpha <= 0.01) continue;
+      context.globalAlpha = Math.min(1, stick.alpha);
+      context.setTransform(ratio * stick.cos, ratio * stick.sin, -ratio * stick.sin, ratio * stick.cos, ratio * stick.headX, ratio * stick.headY);
+      context.drawImage(sprite, -stick.stickWidth / 2, -stick.head / 2, stick.stickWidth, stick.head);
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.globalAlpha = 1;
+  }
+
+  /** 光暈：真人中等、自己最大且多一層白光、模擬觀眾很小；節拍、人浪與動作時變亮變大。 */
+  drawGlow(context, stick) {
+    if (stick.alpha <= 0.01) return;
+    const own = stick.member.self;
+    const sprite = this.sprites.get("glow", stick.hue);
+    if (!sprite) return;
+    const strength = stick.member.sim ? 0.3 : (own ? 0.95 : 0.5);
+    const glowWidth = stick.stickWidth * (own ? 6 : 4.2) * stick.swell;
+    const glowHeight = stick.head * (own ? 2.4 : 1.9) * stick.swell;
+    context.globalAlpha = Math.min(1, stick.alpha * strength * stick.glow);
+    context.drawImage(sprite, stick.headX - glowWidth / 2, stick.headY - glowHeight / 2, glowWidth, glowHeight);
+    if (own) {
+      const white = this.sprites.get("white", 0);
+      if (!white) return;
+      context.globalAlpha = Math.min(1, 0.6 * stick.alpha * stick.glow);
+      context.drawImage(white, stick.headX - glowWidth * 0.3, stick.headY - glowHeight * 0.35, glowWidth * 0.6, glowHeight * 0.7);
     }
   }
 
-  /** 「你」標在自己那根的手的上方（不跟著搖，只在位置改變時更新）。 */
-  placeLabel(width, height) {
+  /** 「你」標在自己那根的頂端上方：不跟著搖，跟著跳、人浪與升起上下移動（pose 是自己那根這一格的樣子）；
+   *  只在位置改變時更新。 */
+  placeLabel(width, height, pose = null) {
     const label = this.el.selfLabel;
     if (!label) return;
     const own = this.placed.find((member) => member.self);
@@ -609,8 +904,9 @@ export class CrowdView {
       label.hidden = true;
       return;
     }
+    const raised = pose?.member === own ? own.y - pose.handY : 0;
     const left = `${((own.x / width) * 100).toFixed(2)}%`;
-    const bottom = `${(((height - own.y) / height) * 100 + 36 * own.scale).toFixed(2)}%`;
+    const bottom = `${(((height - own.y + own.length + 8 + raised) / height) * 100).toFixed(1)}%`;
     const position = `${left} ${bottom}`;
     if (position !== this.labelPosition) {
       this.labelPosition = position;
@@ -656,7 +952,20 @@ export class CrowdController {
     this.socket = socket;
     socket.on("stream:state", (state) => this.onState(state));
     socket.on("crowd:stats", (stats) => this.onStats(stats));
+    // 人浪：熱度升級（只在升級時廣播，附 levelled_up）與火箭以上的禮物；只看、不送任何事件。
+    socket.on("hype:state", (view) => this.onHype(view));
+    socket.on("gift:show", (data) => this.onGift(data));
     return this;
+  }
+
+  onHype(view) {
+    if (!this.visible() || view?.stream_id !== this.streamId || !Number.isInteger(view?.levelled_up)) return;
+    this.view.wave();
+  }
+
+  onGift(data) {
+    if (!this.visible() || data?.stream_id !== this.streamId || !(Number(data?.gift?.price) >= WAVE_GIFT_PRICE)) return;
+    this.view.wave();
   }
 
   setPersonal(on) {
@@ -884,7 +1193,8 @@ export function initCrowd(doc = globalThis.document, options = {}) {
   const page = doc.querySelector?.(".studio-page") ? "studio" : "watch";
   const video = page === "watch" ? byId("remote-video") : null;
   const view = new CrowdView({
-    root, canvas: byId("crowd-canvas"), counter: byId("crowd-counter"), overflow: byId("crowd-overflow"),
+    root, canvas: byId("crowd-canvas"), counter: byId("crowd-counter"), realNumber: byId("crowd-real"), simNumber: byId("crowd-sim"),
+    overflow: byId("crowd-overflow"),
     selfLabel: byId("crowd-self"), videoMetric: byId("crowd-video-latency"), serverMetric: byId("crowd-server-latency"),
     stage: root.parentNode,
   }, { page, doc, audio: video ? new CrowdAudio(video, { doc }) : null, ...options });

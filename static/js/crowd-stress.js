@@ -253,41 +253,80 @@ export class SimPool {
 // ===== 圖表 =====
 
 const SVG = "http://www.w3.org/2000/svg";
+// 圖表（viewBox 640×210）：中間是畫圖的區域，左邊是模擬人數的刻度、右邊是 ms 的刻度，下方是時間。
+export const CHART = Object.freeze({ width: 640, height: 210, left: 52, right: 588, top: 18, bottom: 168 });
+export const CHART_DIVISIONS = 4;
+// p95 的刻度至少到門檻的 1.2 倍，門檻線不會貼著上緣。
+const P95_SCALE_MIN = P95_LIMIT_MS * 1.2;
 
-function points(values, width, height, top, max) {
-  const step = width / Math.max(1, HISTORY_SECONDS - 1);
-  const offset = HISTORY_SECONDS - values.length;
-  return values.map((value, index) => `${((offset + index) * step).toFixed(1)},${(top + height - (Math.min(value ?? 0, max) / max) * height).toFixed(1)}`).join(" ");
+/** 刻度：把 max 分成 divisions 格，每格是 1、2、2.5、5 乘以 10 的次方（不出現小數）；回傳刻度的最大值與每一格。 */
+export function axisScale(max, divisions = CHART_DIVISIONS) {
+  const raw = Math.max(1, Number(max) || 0) / divisions;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 2.5, 5, 10].map((factor) => factor * power)
+    .find((value) => value >= raw && Number.isInteger(value)) ?? 10 * power);
+  return { max: step * divisions, step, ticks: Array.from({ length: divisions + 1 }, (_, index) => index * step) };
 }
 
-/** 模擬人數（線）、p95（線）、每秒錯誤數（長條）。 */
+function svgNode(doc, tag, attributes, text = null) {
+  const node = doc.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (text !== null) node.textContent = text;
+  return node;
+}
+
+function points(values, max) {
+  const { left, right, top, bottom } = CHART;
+  const step = (right - left) / Math.max(1, HISTORY_SECONDS - 1);
+  const offset = HISTORY_SECONDS - values.length;
+  return values.map((value, index) => `${(left + (offset + index) * step).toFixed(1)},${(bottom - (Math.min(value ?? 0, max) / max) * (bottom - top)).toFixed(1)}`).join(" ");
+}
+
+/** 模擬人數（線，左邊的刻度：人）、p95（線，右邊的刻度：ms）、每秒錯誤數（長條，依最近兩分鐘的最大值縮放）、
+ *  「自動停止門檻 250 ms」（虛線）。刻度與單位都是 SVG 的 text，以 textContent 寫入。 */
 export function renderChart(svg, history, { maxSims = 1, doc = globalThis.document } = {}) {
   if (!svg || !doc?.createElementNS) return;
-  const width = 600;
-  const height = 150;
-  const top = 10;
-  const p95Max = Math.max(P95_LIMIT_MS * 1.5, ...history.map((item) => item.p95 ?? 0));
+  const { left, right, top, bottom } = CHART;
+  const plotHeight = bottom - top;
+  const sims = axisScale(Math.max(1, maxSims));
+  const p95 = axisScale(Math.max(P95_SCALE_MIN, ...history.map((item) => item.p95 ?? 0)));
   const errorMax = Math.max(5, ...history.map((item) => item.errors));
+  const yOf = (value, max) => bottom - (value / max) * plotHeight;
   const nodes = [];
-  const limitY = top + height - (P95_LIMIT_MS / p95Max) * height;
-  const limit = doc.createElementNS(SVG, "line");
-  for (const [name, value] of [["x1", 0], ["x2", width], ["y1", limitY], ["y2", limitY], ["class", "stress-limit"]]) limit.setAttribute(name, value);
-  nodes.push(limit);
-  const step = width / Math.max(1, HISTORY_SECONDS - 1);
+  // 格線與兩邊的刻度（兩個刻度都分成同樣的格數，格線對齊）。
+  sims.ticks.forEach((tick, index) => {
+    const y = yOf(tick, sims.max).toFixed(1);
+    nodes.push(svgNode(doc, "line", { x1: left, x2: right, y1: y, y2: y, class: "stress-grid" }));
+    nodes.push(svgNode(doc, "text", { x: left - 6, y, class: "stress-tick stress-tick-sims", "text-anchor": "end", "dominant-baseline": "middle" }, String(tick)));
+    nodes.push(svgNode(doc, "text", { x: right + 6, y, class: "stress-tick stress-tick-p95", "dominant-baseline": "middle" }, String(p95.ticks[index])));
+  });
+  nodes.push(svgNode(doc, "text", { x: left - 6, y: 9, class: "stress-unit stress-tick-sims", "text-anchor": "end" }, "人數"));
+  nodes.push(svgNode(doc, "text", { x: right + 6, y: 9, class: "stress-unit stress-tick-p95" }, "ms"));
+  // 時間：最近兩分鐘，右邊是現在。
+  for (const seconds of [120, 90, 60, 30, 0]) {
+    const x = (right - (seconds / (HISTORY_SECONDS - 1)) * (right - left)).toFixed(1);
+    const anchor = seconds === 120 ? "start" : (seconds === 0 ? "end" : "middle");
+    nodes.push(svgNode(doc, "text", { x: seconds === 120 ? left : x, y: bottom + 16, class: "stress-tick", "text-anchor": anchor },
+      seconds ? `−${seconds} 秒` : "現在"));
+  }
+  nodes.push(svgNode(doc, "line", { x1: left, x2: left, y1: top, y2: bottom, class: "stress-axis" }));
+  nodes.push(svgNode(doc, "line", { x1: right, x2: right, y1: top, y2: bottom, class: "stress-axis" }));
+  nodes.push(svgNode(doc, "line", { x1: left, x2: right, y1: bottom, y2: bottom, class: "stress-axis" }));
+  // 自動停止門檻（右邊的刻度）。
+  const limitY = yOf(P95_LIMIT_MS, p95.max).toFixed(1);
+  nodes.push(svgNode(doc, "line", { x1: left, x2: right, y1: limitY, y2: limitY, class: "stress-limit" }));
+  nodes.push(svgNode(doc, "text", { x: right - 6, y: Number(limitY) - 5, class: "stress-limit-label", "text-anchor": "end" },
+    `自動停止門檻 ${P95_LIMIT_MS} ms`));
+  const step = (right - left) / Math.max(1, HISTORY_SECONDS - 1);
   const offset = HISTORY_SECONDS - history.length;
   history.forEach((item, index) => {
     if (!item.errors) return;
-    const bar = doc.createElementNS(SVG, "rect");
-    const barHeight = (item.errors / errorMax) * height;
-    for (const [name, value] of [["x", (offset + index) * step - 1.5], ["y", top + height - barHeight], ["width", 3],
-      ["height", barHeight], ["class", "stress-errors"]]) bar.setAttribute(name, value);
-    nodes.push(bar);
+    const barHeight = (item.errors / errorMax) * plotHeight;
+    nodes.push(svgNode(doc, "rect", { x: left + (offset + index) * step - 1.5, y: bottom - barHeight, width: 3, height: barHeight,
+      class: "stress-errors" }));
   });
-  for (const [field, max, className] of [["sims", Math.max(1, maxSims), "stress-sims"], ["p95", p95Max, "stress-p95"]]) {
-    const line = doc.createElementNS(SVG, "polyline");
-    line.setAttribute("points", points(history.map((item) => item[field]), width, height, top, max));
-    line.setAttribute("class", className);
-    nodes.push(line);
+  for (const [field, max, className] of [["sims", sims.max, "stress-sims"], ["p95", p95.max, "stress-p95"]]) {
+    nodes.push(svgNode(doc, "polyline", { points: points(history.map((item) => item[field]), max), class: className }));
   }
   svg.replaceChildren(...nodes);
 }

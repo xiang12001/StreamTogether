@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  ACK_TIMEOUT_MS, CHEER_MAX_MS, CHEER_MIN_MS, LatencyWindow, P95_LIMIT_MS, P95_STRIKES, STEP, STOP_CODES, SimPool,
-  percentile, renderChart,
+  ACK_TIMEOUT_MS, CHART, CHEER_MAX_MS, CHEER_MIN_MS, LatencyWindow, P95_LIMIT_MS, P95_STRIKES, STEP, STOP_CODES, SimPool,
+  axisScale, percentile, renderChart,
 } from "../static/js/crowd-stress.js";
 
 const flush = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -215,22 +215,48 @@ test("伺服器移除（主播關掉人海、停播）：全部斷開並說明�
   assert.equal(pool.sims.size, 0);
 });
 
-test("圖表：模擬人數與 p95 的線、門檻虛線、每秒錯誤的長條（只設定屬性）", () => {
+test("刻度：分成 4 格，每格是 1、2、2.5、5 乘以 10 的次方，不出現小數", () => {
+  assert.deepEqual(axisScale(200), { max: 200, step: 50, ticks: [0, 50, 100, 150, 200] });
+  assert.deepEqual([axisScale(60).max, axisScale(60).step], [80, 20]);
+  assert.deepEqual([axisScale(300).max, axisScale(300).step], [400, 100]);
+  assert.deepEqual([axisScale(1000).max, axisScale(1000).step], [1000, 250]);
+  assert.deepEqual([axisScale(1).max, axisScale(1).step], [4, 1], "人數不會出現 0.25 人");
+  assert.deepEqual([axisScale(0).max, axisScale(Number.NaN).max], [4, 4]);
+});
+
+test("圖表：左右兩個座標軸的刻度與單位（人數、ms）、時間、門檻虛線與「自動停止門檻 250 ms」、線與長條（只設定屬性與 textContent）", () => {
   const created = [];
   const doc = {
     createElementNS: (namespace, tag) => {
-      const node = { namespace, tag, attributes: new Map(), setAttribute(name, value) { this.attributes.set(name, String(value)); } };
+      const node = { namespace, tag, textContent: "", attributes: new Map(), setAttribute(name, value) { this.attributes.set(name, String(value)); } };
       created.push(node);
       return node;
     },
   };
   let children = [];
   const svg = { replaceChildren: (...nodes) => { children = nodes; } };
-  renderChart(svg, [{ sims: 0, p95: null, errors: 0 }, { sims: 5, p95: 40, errors: 2 }, { sims: 10, p95: 80, errors: 0 }], { maxSims: 10, doc });
-  assert.deepEqual(children.map((node) => node.tag), ["line", "rect", "polyline", "polyline"]);
-  assert.equal(children[0].attributes.get("class"), "stress-limit");
-  assert.equal(children[2].attributes.get("class"), "stress-sims");
-  assert.equal(children[2].attributes.get("points").split(" ").length, 3);
+  renderChart(svg, [{ sims: 0, p95: null, errors: 0 }, { sims: 5, p95: 40, errors: 2 }, { sims: 10, p95: 80, errors: 0 }], { maxSims: 200, doc });
+  const withClass = (name) => children.filter((node) => (node.attributes.get("class") ?? "").split(" ").includes(name));
+  const ticks = (name) => withClass(name).filter((node) => !withClass("stress-unit").includes(node)).map((node) => node.textContent);
+  assert.deepEqual(ticks("stress-tick-sims"), ["0", "50", "100", "150", "200"], "左邊：模擬人數");
+  assert.deepEqual(ticks("stress-tick-p95"), ["0", "100", "200", "300", "400"], "右邊：ms（至少到門檻的 1.2 倍）");
+  assert.deepEqual(withClass("stress-unit").map((node) => node.textContent), ["人數", "ms"]);
+  assert.deepEqual(withClass("stress-grid").length, 5, "格線對齊兩邊的刻度");
+  const times = children.filter((node) => node.tag === "text" && /秒|現在/.test(node.textContent)).map((node) => node.textContent);
+  assert.deepEqual(times, ["−120 秒", "−90 秒", "−60 秒", "−30 秒", "現在"]);
+  const [limit] = withClass("stress-limit");
+  const limitY = Number(limit.attributes.get("y1"));
+  assert.ok(Math.abs(limitY - (CHART.bottom - (P95_LIMIT_MS / 400) * (CHART.bottom - CHART.top))) < 0.06, "門檻畫在右邊刻度的 250 ms");
+  assert.deepEqual(withClass("stress-limit-label").map((node) => node.textContent), ["自動停止門檻 250 ms"]);
+  assert.equal(withClass("stress-errors").length, 1);
+  assert.equal(withClass("stress-sims")[0].attributes.get("points").split(" ").length, 3);
+  assert.equal(withClass("stress-p95")[0].tag, "polyline");
+  assert.equal(withClass("stress-axis").length, 3);
   assert.ok(created.every((node) => node.namespace === "http://www.w3.org/2000/svg"));
+  // p95 很高時右邊的刻度跟著放大，門檻線往下。
+  renderChart(svg, [{ sims: 10, p95: 900, errors: 0 }], { maxSims: 60, doc });
+  assert.deepEqual(ticks("stress-tick-p95"), ["0", "250", "500", "750", "1000"]);
+  assert.deepEqual(ticks("stress-tick-sims"), ["0", "20", "40", "60", "80"]);
+  assert.ok(Number(withClass("stress-limit")[0].attributes.get("y1")) > limitY);
   assert.doesNotThrow(() => renderChart(null, []));
 });

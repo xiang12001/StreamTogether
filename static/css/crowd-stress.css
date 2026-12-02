@@ -120,8 +120,42 @@
 }
 
 .stress-chart .stress-limit {
-  stroke: rgba(251, 191, 36, 0.45);
-  stroke-dasharray: 4 4;
+  stroke: rgba(251, 191, 36, 0.75);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+/* 刻度與單位：左邊是模擬人數（紫）、右邊是 ms（黃），和兩條線同色；格線與座標軸很淡。 */
+.stress-chart .stress-grid {
+  stroke: rgba(148, 163, 184, 0.16);
+}
+
+.stress-chart .stress-axis {
+  stroke: rgba(148, 163, 184, 0.45);
+}
+
+.stress-chart text {
+  fill: var(--text-muted, #94a3b8);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stress-chart .stress-tick-sims {
+  fill: #c4b5fd;
+}
+
+.stress-chart .stress-tick-p95 {
+  fill: #fcd34d;
+}
+
+.stress-chart .stress-unit {
+  font-weight: 700;
+}
+
+.stress-chart .stress-limit-label {
+  fill: #fcd34d;
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .stress-legend {

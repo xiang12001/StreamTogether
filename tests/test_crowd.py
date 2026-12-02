@@ -133,9 +133,12 @@ class CrowdWatchPageTests(unittest.TestCase):
                 self.assertIn('<div id="crowd-layer" class="crowd-layer" role="group" aria-label="應援棒人海" hidden>', stage)
                 for later in ("danmaku-layer", "caption-layer", "reaction-layer", "gift-layer", "hype-layer", "quality-badge"):
                     self.assertLess(stage.index('id="crowd-layer"'), stage.index(f'id="{later}"'), f"{later} 疊在人海上面")
-                for name in ("crowd-canvas", "crowd-self", "crowd-counter", "crowd-overflow", "crowd-video-latency",
-                             "crowd-server-latency"):
+                for name in ("crowd-canvas", "crowd-self", "crowd-counter", "crowd-real", "crowd-sim", "crowd-overflow",
+                             "crowd-video-latency", "crowd-server-latency"):
                     self.assertEqual(stage.count(f'id="{name}"'), 1)
+                # 「真人 N＋模擬 M」的兩個數字各自是一個元素（人數增加時往上跳）。
+                self.assertIn('真人 <strong id="crowd-real" class="crowd-number">0</strong>＋模擬 '
+                              '<strong id="crowd-sim" class="crowd-number">0</strong>', stage)
 
     def test_personal_switch_is_in_the_settings_menu(self):
         for role, page in self.pages.items():
@@ -155,7 +158,12 @@ class CrowdWatchPageTests(unittest.TestCase):
     def test_captions_and_danmaku_make_room(self):
         css = self.read("static/css/crowd-lightsticks.css")
         self.assertIn('.video-stage[data-crowd="on"] > :is(.caption-layer, .danmaku-layer) {\n  bottom: var(--crowd-height);', css)
-        self.assertIn("--crowd-height: max(3.5rem, 18%);", css)
+        self.assertIn("--crowd-height: max(4rem, 28%);", css)
+        # 觀眾席：由下往上從約 85% 的黑到透明（.crowd-layer 的背景），canvas 不再每格畫暗影。
+        self.assertIn("background: linear-gradient(to top, rgba(4, 2, 10, 0.85) 0%,", css)
+        module = self.read("static/js/crowd-lightsticks.js")
+        self.assertFalse(".shadowBlur" in module, "光暈用預先畫好的圖，不用 shadowBlur")
+        self.assertTrue('globalCompositeOperation = "lighter"' in module, "光暈相加混色")
         self.assertIn("#watch-page .video-stage > .crowd-layer {\n  right: var(--chat-cover, 0px);", css, "疊加的聊天欄讓位")
         rules = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
         self.assertNotIn("z-index", rules, "人海不設 z-index：其他圖層都在它上面")
@@ -196,6 +204,7 @@ class CrowdStudioPageTests(unittest.TestCase):
         self.assertLess(stage.index('id="filter-canvas"'), stage.index('id="crowd-layer"'), "疊在送出的畫面預覽上面")
         self.assertLess(stage.index('id="crowd-layer"'), stage.index('id="danmaku-layer"'))
         self.assertNotIn('id="crowd-self"', stage, "主播不是成員")
+        self.assertIn('<strong id="crowd-sim" class="crowd-number">0</strong>', stage, "人數的數字和觀看頁一樣會跳")
         self.assertNotIn('id="crowd-toggle"', self.page, "主播預覽沒有個人開關")
         broadcast = (self.base / "static/js/broadcast.js").read_text(encoding="utf-8")
         self.assertEqual(broadcast.count("StreamTogetherCrowd"), 1)

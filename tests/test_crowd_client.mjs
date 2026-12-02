@@ -1,13 +1,16 @@
-// 應援棒人海（CROWD-LIGHTSTICKS.md，#114）觀看頁：位置與前後排、動作動畫、節拍偵測與沒聲音時的退路、
-// 300 根上限與 +N、三個開關、背景暫停、減少動態效果、字幕讓位、伺服器回應與影像延遲。只用假的 DOM／音訊。
+// 應援棒人海（CROWD-LIGHTSTICKS.md，#114）觀看頁：位置與前後排、「你」在前排中間、應援棒的大小、動作動畫、
+// 節拍偵測與脈衝、人浪、升起淡入、人數跳動、預先畫好的光暈（不用 shadowBlur）、300 根上限與 +N、三個開關、
+// 背景暫停、減少動態效果、字幕讓位、伺服器回應與影像延遲。只用假的 DOM／音訊／canvas。
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
   BeatDetector, COLOR_MODES, CROWD_PREFERENCE_KEY, CrowdAudio, CrowdController, CrowdEffects, CrowdHostControls, CrowdView,
-  FLASH_MS, FRAME_MS, GOLD_MS, IDLE_SWAY_HZ, JUMP_MS, MAX_STICKS, ROWS, ROW_STYLES, STUDIO_PREFERENCE_KEY, SYNC_INTERVAL_MS,
-  Sway, crowdMembers, crowdVisible, flashBoost, isGold, jumpLift, layoutCrowd, loadCrowdEnabled, loadHostPreference, median,
-  stickColor, storeCrowdEnabled, storeHostPreference,
+  FLASH_MS, FRAME_MS, GOLD_MS, GRIP_RATIO, HEAD_RATIO, HUE_STEP, IDLE_SWAY_HZ, JUMP_MS, MAX_STICKS, PULSE_MS, RISE_MS, ROWS,
+  ROW_STYLES, SELF_SCALE, STUDIO_PREFERENCE_KEY, SYNC_INTERVAL_MS, StickSprites, Sway, WAVE_EVERY_MS, WAVE_GAP_MS,
+  WAVE_GIFT_PRICE, WAVE_MS, beatPulse, crowdMembers, crowdVisible, flashBoost, hueBucket, isGold, jumpLift, layoutCrowd,
+  loadCrowdEnabled, loadHostPreference, median, riseProgress, stickColor, stickSize, storeCrowdEnabled, storeHostPreference,
+  waveLift,
 } from "../static/js/crowd-lightsticks.js";
 
 // ===== 假的 DOM =====
@@ -34,21 +37,43 @@ function makeStorage(values = {}) {
   return { data, getItem: (key) => (data.has(key) ? data.get(key) : null), setItem: (key, value) => data.set(key, String(value)) };
 }
 
-function makeView({ hidden = false, reducedMotion = false, audio = null, canvasSize = { clientWidth: 800, clientHeight: 120 } } = {}) {
+function makeView({ hidden = false, reducedMotion = false, audio = null, canvasSize = { clientWidth: 800, clientHeight: 120 },
+  createCanvas = undefined } = {}) {
   const doc = new FakeNode();
   doc.hidden = hidden;
   const frames = [];
   const elements = {
-    root: new FakeNode(), canvas: Object.assign(new FakeNode(), canvasSize), counter: new FakeNode(), overflow: new FakeNode(),
-    selfLabel: new FakeNode(), videoMetric: new FakeNode(), serverMetric: new FakeNode(), stage: new FakeNode(),
+    root: new FakeNode(), canvas: Object.assign(new FakeNode(), canvasSize), counter: new FakeNode(), realNumber: new FakeNode(),
+    simNumber: new FakeNode(), overflow: new FakeNode(), selfLabel: new FakeNode(), videoMetric: new FakeNode(),
+    serverMetric: new FakeNode(), stage: new FakeNode(),
   };
   let time = 0;
   const view = new CrowdView(elements, {
-    doc, reducedMotion, audio, now: () => time, random: () => 0.5, pixelRatio: () => 1,
+    doc, reducedMotion, audio, now: () => time, random: () => 0.5, pixelRatio: () => 1, createCanvas,
     requestFrame: (callback) => { frames.push(callback); return frames.length; },
     cancelFrame: (id) => { frames[id - 1] = null; },
   });
   return { view, elements, doc, frames, setTime: (value) => { time = value; } };
+}
+
+// 假的 2D context：記下呼叫的方法、混色方式與有沒有設定 shadowBlur。
+function fakeContext() {
+  const record = { calls: [], ops: [], shadow: false };
+  const gradient = { addColorStop() {} };
+  const context = new Proxy(record, {
+    get(target, name) {
+      if (name in target) return target[name];
+      if (name === "createRadialGradient" || name === "createLinearGradient") return () => gradient;
+      return (...args) => { target.calls.push([name, ...args]); };
+    },
+    set(target, name, value) {
+      if (name === "globalCompositeOperation") target.ops.push(value);
+      if (name === "shadowBlur" || name === "shadowColor") target.shadow = true;
+      target[name] = value;
+      return true;
+    },
+  });
+  return { context, record };
 }
 
 function runFrame(frames, time) {
@@ -84,7 +109,7 @@ test("300 根上限：只畫最前面的 300 個位置，其餘算進 +N（含�
   assert.equal(mixed.overflow, 102);
   const { view, elements } = makeView();
   view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 350 });
-  assert.equal(elements.counter.textContent, "真人 1＋模擬 350");
+  assert.deepEqual([elements.realNumber.textContent, elements.simNumber.textContent], ["1", "350"]);
   assert.deepEqual([elements.overflow.textContent, elements.overflow.hidden], ["+51", false]);
   view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 3 });
   assert.deepEqual([elements.overflow.textContent, elements.overflow.hidden], ["", true]);
@@ -116,6 +141,11 @@ test("位置配置：編號輪流放到前後五排，前排大、亮、在下�
   const pair = layoutCrowd(crowdMembers({ real: [0, 1], real_count: 2 }).members, 600, 80);
   const middle = pair.reduce((sum, member) => sum + member.x, 0) / pair.length;
   assert.ok(middle > 200 && middle < 400, `兩個人的中心在 ${middle}`);
+  // 五排在欄裡交錯鋪滿：50 根（10 欄）左右相鄰的兩根都不到半欄，不會五根擠成一叢。
+  const spread = layoutCrowd(crowdMembers({ real: [0], sim: 49 }).members, 1277, 200);
+  const xs = spread.map((member) => member.x).sort((a, b) => a - b);
+  const widest = Math.max(...xs.slice(1).map((x, index) => x - xs[index]));
+  assert.ok(widest < spread[0].spacing * 0.5, `最大的空隙 ${widest.toFixed(1)} px（欄距 ${spread[0].spacing.toFixed(1)}）`);
   const sims = layoutCrowd(crowdMembers({ real: [0], sim: 1 }).members, 500, 80);
   assert.ok(sims.find((member) => member.sim).alpha < ROW_STYLES[1].alpha, "模擬觀眾較暗");
   assert.deepEqual(layoutCrowd([], 500, 80), []);
@@ -432,6 +462,241 @@ test("減少動態效果：不搖擺、不跳", () => {
   runFrame(frames, 300);
   assert.equal(view.sway.angle(0), 0);
   assert.equal(view.effects.style(0, 0, true).lift, 0);
+});
+
+// ===== 加強的外觀：應援棒的大小、「你」、脈衝、人浪、升起、人數跳動、預先畫好的光暈 =====
+
+test("應援棒：發光頭約是原本粗細的 2～3 倍（原本是欄距的 0.34 倍、3～9 px）；頭比握把長，握把比頭細", () => {
+  const before = (spacing) => Math.min(9, Math.max(3, spacing * 0.34));
+  // 觀看頁 1920×1080（播放器約 1500×845，人海約 237 px）：0、50、200、300 人；主播預覽約 700×394。
+  for (const [spacing, height] of [[250, 237], [150, 237], [36.6, 237], [25, 237], [17, 110]]) {
+    const size = stickSize(spacing, height);
+    const ratio = size.width / before(spacing);
+    assert.ok(ratio >= 1.9 && ratio <= 3, `欄距 ${spacing}、高 ${height}：${size.width.toFixed(1)} px 是原本的 ${ratio.toFixed(2)} 倍`);
+    assert.equal(size.head, size.width * HEAD_RATIO);
+    assert.equal(size.grip, size.width * GRIP_RATIO);
+    assert.ok(size.head > size.grip);
+  }
+  assert.ok(stickSize(1000, 1000).width <= 24 && stickSize(1, 1).width >= 5, "有上下限");
+  assert.ok(ROWS >= 3, "至少 3 排");
+});
+
+test("「你」：固定在前排靠中間、比前排大、最亮、最後畫；和原本在那裡的人交換畫面上的位置，其他人不動", () => {
+  const stats = { real: [3, 17], real_count: 2, sim: 40 };
+  const before = new Map(layoutCrowd(crowdMembers(stats).members, 900, 200).map((member) => [member.slot, member]));
+  const placed = layoutCrowd(crowdMembers(stats, 17).members, 900, 200);
+  const own = placed.at(-1);
+  assert.equal(own.self, true, "最後畫（疊在最上面）");
+  assert.equal(own.row, 0, "前排");
+  assert.ok(Math.abs(own.x - 450) < own.spacing, `靠中間（x = ${own.x.toFixed(1)}）`);
+  assert.equal(own.scale, SELF_SCALE);
+  assert.equal(own.alpha, 1);
+  assert.ok(own.length > before.get(0).length, "比前排的其他人大");
+  // 42 個位置、9 欄：中間是第 4 欄的前排（位置 20）；位置 20 的人換到「你」原本的位置 17。
+  const moved = placed.find((member) => member.slot === 20);
+  assert.deepEqual([moved.row, moved.x, moved.y], [before.get(17).row, before.get(17).x, before.get(17).y]);
+  for (const slot of [0, 3, 19, 21, 41]) assert.equal(placed.find((member) => member.slot === slot).x, before.get(slot).x);
+  // 標籤跟著自己那根舉高（跳、人浪、升起），不跟著搖。
+  const { view, elements } = makeView({ canvasSize: { clientWidth: 900, clientHeight: 200 } });
+  view.setSlot(17);
+  view.setStats({ stream_id: "s1", ...stats });
+  view.measure();
+  const self = view.placed.at(-1);
+  view.placeLabel(900, 200);
+  const resting = parseFloat(elements.selfLabel.style.bottom);
+  view.placeLabel(900, 200, { member: self, handY: self.y - 20 });
+  assert.ok(Math.abs(parseFloat(elements.selfLabel.style.bottom) - resting - 10) < 0.11, "舉高 20 px（人海高 200）：標籤高 10%");
+  // 「你」原本就在中間：不交換。
+  const centered = layoutCrowd(crowdMembers(stats, 20).members.map((member) => ({ ...member, self: member.slot === 20 })), 900, 200);
+  assert.equal(centered.find((member) => member.slot === 0).x, before.get(0).x);
+});
+
+test("節拍脈衝：這一拍最亮、很快退回；減少動態效果時沒有脈衝", () => {
+  assert.equal(beatPulse(0), 1);
+  assert.ok(beatPulse(PULSE_MS / 2) > 0 && beatPulse(PULSE_MS / 2) < 0.5);
+  assert.equal(beatPulse(PULSE_MS), 0);
+  assert.equal(beatPulse(-1), 0);
+  assert.equal(beatPulse(Number.NaN), 0);
+  const detector = { beatsAt: new Set([100]), update(now) { return this.beatsAt.has(now); }, active: () => true, interval: 500 };
+  const { view, frames } = makeView({ audio: { detectorFor: () => detector } });
+  view.setStats(STATS);
+  view.setVisible(true);
+  runFrame(frames, 100);
+  assert.equal(view.lastBeat, 100, "偵測到一拍");
+  view.measure();
+  const member = view.placed[0];
+  const calm = view.pose(member, 2000, 800, 120, 0);
+  const pulsing = view.pose(member, 2000, 800, 120, 1);
+  assert.ok(pulsing.glow > calm.glow && pulsing.swell > calm.swell, "發光頭的光暈變亮變大");
+  assert.equal(pulsing.handX, calm.handX, "只有亮度，不動位置");
+});
+
+test("人浪：由左到右掃過；熱度升級、火箭以上的禮物與每 30 秒；兩波至少隔一段時間；別場、小禮物、關閉時不做", () => {
+  assert.equal(waveLift(500, 1000, -1), 0);
+  assert.equal(waveLift(500, 1000, WAVE_MS), 0);
+  assert.ok(waveLift(100, 1000, WAVE_MS * 0.2) > waveLift(900, 1000, WAVE_MS * 0.2), "先到左邊");
+  assert.ok(waveLift(900, 1000, WAVE_MS * 0.85) > waveLift(100, 1000, WAVE_MS * 0.85), "再到右邊");
+  assert.ok(Math.max(...Array.from({ length: 50 }, (_, step) => waveLift(500, 1000, (WAVE_MS * step) / 50))) > 0.95, "波峰舉到最高");
+  assert.equal(WAVE_GIFT_PRICE, 200, "火箭的價格（gifts.py）");
+  const { socket, view, setTime } = makeController();
+  socket.fire("stream:state", LIVE);
+  setTime(1000);
+  socket.fire("hype:state", { stream_id: "s1", level: 2, levelled_up: 2 });
+  assert.deepEqual(view.waves, [1000], "熱度升級");
+  setTime(1000 + WAVE_GAP_MS - 1);
+  socket.fire("gift:show", { stream_id: "s1", gift: { code: "rocket", price: 200 } });
+  assert.equal(view.waves.length, 1, "剛有一波：連續送禮不會疊成一片");
+  setTime(2000);
+  socket.fire("gift:show", { stream_id: "s1", gift: { code: "small", price: 50 } });
+  socket.fire("gift:show", { stream_id: "other", gift: { code: "crown", price: 500 } });
+  socket.fire("hype:state", { stream_id: "s1", level: 2, levelled_up: null });
+  socket.fire("hype:state", { stream_id: "other", level: 3, levelled_up: 3 });
+  assert.equal(view.waves.length, 1, "小禮物、別場、沒有升級都不算");
+  socket.fire("gift:show", { stream_id: "s1", gift: { code: "rocket", price: 200 } });
+  assert.deepEqual(view.waves, [1000, 2000], "火箭以上的禮物");
+  // 每 30 秒一波（從打開時算）。
+  const periodic = makeView();
+  periodic.view.setStats(STATS);
+  periodic.view.setVisible(true);
+  runFrame(periodic.frames, 100);
+  assert.equal(periodic.view.waves.length, 0);
+  runFrame(periodic.frames, WAVE_EVERY_MS + 10);
+  assert.deepEqual(periodic.view.waves, [WAVE_EVERY_MS + 10]);
+  // 觀眾關掉人海時不做。
+  const off = makeController({ storage: makeStorage({ [CROWD_PREFERENCE_KEY]: "off" }) });
+  off.socket.fire("stream:state", LIVE);
+  off.setTime(5000);
+  off.socket.fire("gift:show", { stream_id: "s1", gift: { price: 500 } });
+  assert.equal(off.view.waves.length, 0);
+});
+
+test("新加入的應援棒：從下方升起並淡入（先快後慢）；已經在的不重來；打開時整片升起", () => {
+  assert.equal(riseProgress(0), 0);
+  assert.equal(riseProgress(-5), 0, "時間差一點點（還沒到）也從 0 開始");
+  assert.ok(riseProgress(RISE_MS / 2) > 0.5, "先快後慢");
+  assert.equal(riseProgress(RISE_MS), 1);
+  assert.equal(riseProgress(Infinity), 1, "不是新加入的");
+  const { view, setTime } = makeView();
+  view.setVisible(true);
+  view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 2 });
+  assert.deepEqual([...view.born.keys()].sort(), [0, 1, 2]);
+  setTime(2000);
+  view.prune(2000);
+  assert.equal(view.born.size, 0, "升起之後就不再記");
+  view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 4 });
+  assert.deepEqual([...view.born.entries()], [[3, 2000], [4, 2000]], "只有新的兩根");
+  view.measure();
+  const rising = view.placed.find((member) => member.slot === 3);
+  const start = view.pose(rising, 2000, 800, 120, 0);
+  const done = view.pose(rising, 2000 + RISE_MS, 800, 120, 0);
+  assert.ok(start.handY > done.handY && start.alpha === 0 && done.alpha > 0, "從下方升起、淡入");
+  view.setVisible(false);
+  setTime(9000);
+  view.setVisible(true);
+  assert.equal(view.born.size, 5, "重新打開時整片升起");
+  const calm = makeView({ reducedMotion: true });
+  calm.view.setVisible(true);
+  calm.view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 2 });
+  calm.view.measure();
+  const member = calm.view.placed[0];
+  const first = calm.view.pose(member, 0, 800, 120, 1);
+  const later = calm.view.pose(member, RISE_MS, 800, 120, 1);
+  assert.equal(first.handY, later.handY, "減少動態效果：不升起，只淡入");
+  assert.ok(first.alpha < later.alpha);
+  assert.equal(calm.view.wave(5000), false, "減少動態效果：沒有人浪");
+});
+
+test("人數：「真人 N＋模擬 M」的兩個數字以 textContent 寫入；增加時往上跳一下，減少、不變或減少動態效果時不跳", () => {
+  const bumps = [];
+  const spy = (elements) => {
+    for (const [name, node] of [["real", elements.realNumber], ["sim", elements.simNumber]]) {
+      node.animate = (keyframes, options) => bumps.push([name, keyframes[1].transform, options.duration]);
+    }
+  };
+  const { view, elements } = makeView();
+  spy(elements);
+  view.setVisible(true);
+  view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 5 });
+  assert.deepEqual([elements.realNumber.textContent, elements.simNumber.textContent], ["1", "5"]);
+  assert.deepEqual(bumps.map(([name]) => name), ["real", "sim"]);
+  assert.match(bumps[1][1], /translateY\(-/, "往上跳");
+  view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 5 });
+  view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 3 });
+  assert.equal(bumps.length, 2, "不變、減少都不跳");
+  view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 8 });
+  assert.deepEqual(bumps.at(-1)[0], "sim");
+  bumps.length = 0;
+  const calm = makeView({ reducedMotion: true });
+  spy(calm.elements);
+  calm.view.setVisible(true);
+  calm.view.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 9 });
+  assert.equal(calm.elements.simNumber.textContent, "9");
+  assert.equal(bumps.length, 0, "減少動態效果時不跳");
+  // 沒有兩個數字元素時，整句寫進 counter。
+  const plain = new CrowdView({ counter: new FakeNode() }, { doc: new FakeNode(), now: () => 0 });
+  plain.setStats({ stream_id: "s1", real: [0], real_count: 1, sim: 4 });
+  assert.equal(plain.el.counter.textContent, "真人 1＋模擬 4");
+});
+
+test("預先畫好的光暈與發光頭：每種、每個色相只畫一次；沒有 canvas 時不畫；色相每 10 度一組", () => {
+  assert.equal(HUE_STEP, 10);
+  assert.deepEqual([hueBucket(274), hueBucket(356), hueBucket(-3), hueBucket(Number.NaN)], [270, 0, 0, 0]);
+  const created = [];
+  const sprites = new StickSprites((width, height) => {
+    const canvas = { width, height, getContext: () => fakeContext().context };
+    created.push(canvas);
+    return canvas;
+  });
+  const glow = sprites.get("glow", 270);
+  assert.equal(sprites.get("glow", 270), glow);
+  sprites.get("real", 270);
+  sprites.get("sim", 270);
+  sprites.get("self", 270);
+  sprites.get("white", 0);
+  assert.equal(created.length, 5);
+  assert.deepEqual([created[0].width, created[0].height], [64, 64], "光暈");
+  assert.deepEqual([created[1].width, created[1].height], [48, Math.round(48 * HEAD_RATIO)], "膠囊形的發光頭");
+  assert.equal(new StickSprites(() => null).get("glow", 0), null);
+  assert.equal(new StickSprites(() => { throw new Error("no canvas"); }).get("glow", 0), null);
+});
+
+test("每一格：光暈用預先畫好的圖以 'lighter' 疊上去，不設定 shadowBlur；同一排的手臂與握把合成一條路徑畫", () => {
+  const { context, record } = fakeContext();
+  const spriteCanvases = [];
+  const { view, frames } = makeView({
+    canvasSize: { clientWidth: 900, clientHeight: 220, getContext: () => context },
+    createCanvas: (width, height) => {
+      const canvas = { width, height, getContext: () => fakeContext().context };
+      spriteCanvases.push(canvas);
+      return canvas;
+    },
+  });
+  view.setSlot(17);
+  view.setStats({ stream_id: "s1", real: [3, 17], real_count: 2, sim: 40 });
+  view.setVisible(true);
+  runFrame(frames, RISE_MS + 50);
+  assert.equal(record.shadow, false, "不用 shadowBlur");
+  assert.ok(record.ops.includes("lighter"), "光暈相加混色");
+  assert.equal(record.ops.at(-1), "source-over", "畫完恢復一般混色");
+  const images = record.calls.filter(([name]) => name === "drawImage");
+  assert.equal(images.length, 42 + 42 + 1, "每根一個發光頭、一個光暈；「你」多一層白光");
+  const strokes = record.calls.filter(([name]) => name === "stroke").length;
+  assert.ok(strokes <= (ROWS + 1) * 3, `手臂與握把一排畫一次（${strokes} 次 stroke）`);
+  assert.deepEqual([...view.sprites.cache.keys()].sort(), ["glow:270", "real:270", "self:270", "sim:270", "white:0"]);
+  record.calls.length = 0;
+  runFrame(frames, RISE_MS + 100);
+  assert.equal(spriteCanvases.length, 5, "下一格不重畫光暈圖");
+});
+
+test("搖擺：每根有自己的相位與幅度；跟著節拍時相位差縮小", () => {
+  const sway = new Sway();
+  sway.advance(0);
+  sway.advance(100);
+  const angles = Array.from({ length: 12 }, (_, slot) => sway.angle(slot));
+  assert.ok(angles.some((angle) => angle > 0) && angles.some((angle) => angle < 0), "同一時間有的往左、有的往右");
+  assert.ok(new Set(angles.map((angle) => angle.toFixed(4))).size === angles.length, "每根不一樣");
+  for (let time = 200; time <= 3000; time += 33) sway.advance(time, { beatActive: true, interval: 500 });
+  assert.ok(sway.spread < 0.35, "跟著節拍：大家比較整齊");
 });
 
 // ===== 主播後台（第 3 階段） =====
