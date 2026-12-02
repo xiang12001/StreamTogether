@@ -1707,7 +1707,6 @@ test("聊天室與首頁程式使用的 DOM id、class 都存在於實際 templa
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
   for (const [script, templates] of [
     ["static/js/chat.js", ["templates/_chat_panel.html", "templates/broadcast.html"]],
-    ["static/js/app.js", ["templates/index.html"]],
     ["static/js/home.js", ["templates/index.html"]],
   ]) {
     const source = await read(script);

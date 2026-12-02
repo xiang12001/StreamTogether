@@ -251,3 +251,68 @@ class PremiumPlayerStyleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StudioPreviewToggleTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.app = create_app({
+            "TESTING": True, "SECRET_KEY": "premium-player-test-only-key", "DATABASE_BACKEND": "sqlite",
+            "SQLITE_PATH": str(Path(directory.name) / "premium-player-studio.sqlite3"),
+        })
+        self.page = login_user(self.app, username="premium_host").get("/broadcast").get_data(as_text=True)
+
+    def test_danmaku_and_voice_are_icon_toggles(self):
+        tools = self.page.split('<div class="preview-tools"', 1)[1].split("</div>", 1)[0]
+        for name, label, icon in (("danmaku-toggle", "彈幕：開", "control-icon"), ("tts-toggle", "語音：開", "control-icon")):
+            with self.subTest(button=name):
+                button = tools.split(f'<button id="{name}"', 1)[1].split("</button>", 1)[0]
+                self.assertIn(f'aria-label="{label}"', button)
+                self.assertIn(f'title="{label}"', button)
+                self.assertIn('aria-pressed="true"', button)
+                self.assertIn(f'class="section-icon {icon}"', button)
+                self.assertIn(f'<span class="control-label visually-hidden">{label}</span>', button)
+
+    def test_studio_loads_the_toggle_styles_and_helper(self):
+        head = self.page.split("</head>", 1)[0]
+        self.assertEqual(head.count("css/premium-player.css"), 1)
+        self.assertLess(head.index("css/premium-player.css"), head.index("css/premium.css"))
+        broadcast = read("static/js/broadcast.js")
+        # 不 import 新檔案（Codex 的頁面測試只認得原本的 import）：輔助函式放在原本就 import 的 danmaku.js。
+        self.assertIn('import { DanmakuLayer, loadDanmakuPreference, renderToggleLabel, storeDanmakuPreference } from "./danmaku.js";',
+                      broadcast)
+        self.assertIn('renderToggleLabel(danmakuToggle, danmakuEnabled ? "彈幕：開" : "彈幕：關");', broadcast)
+        css = read("static/css/premium-player.css")
+        self.assertIn('.studio-page .preview-tools .control-button[aria-pressed="true"]::after', css)
+        self.assertIn('.studio-page .preview-tools .control-button[aria-pressed="false"]::after', css)
+        self.assertIn(".studio-page .preview-tools .control-button:is(:hover, :focus-visible)::before", css)
+
+
+class HomeCleanupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.app = create_app({
+            "TESTING": True, "SECRET_KEY": "premium-player-test-only-key", "DATABASE_BACKEND": "sqlite",
+            "SQLITE_PATH": str(Path(directory.name) / "premium-player-home.sqlite3"),
+        })
+
+    def test_home_drops_the_course_line_subtitle_features_and_footer(self):
+        page = self.app.test_client().get("/").get_data(as_text=True)
+        for removed in ("電子工程綜整課程專題", "低延遲 WebRTC 直播，邊看邊聊", "平台功能", "home-features", "home-footer",
+                        "service-status", "正在檢查本機服務", "查看健康檢查結果", "js/app.js"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, page)
+        # 主標與精選直播、瀏覽分類照舊。
+        intro = page.split('<section class="home-intro"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('<h1 id="home-heading">Stream<span>Together</span></h1>', intro)
+        for kept in ('id="live-card"', 'id="category-browser"'):
+            self.assertIn(kept, page)
+        self.assertFalse((BASE_DIR / "static/js/app.js").exists(), "只為首頁服務狀態存在的 app.js 一起移除")
+        self.assertNotIn('"static/js/app.js"', read("deploy/package_release.py"))
+
+    def test_health_route_is_unchanged(self):
+        response = self.app.test_client().get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json().get("status"), "ok")

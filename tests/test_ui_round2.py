@@ -191,8 +191,11 @@ class HomeAndAuthTests(unittest.TestCase):
     def test_home_uses_line_icons(self):
         page = self.app.test_client().get("/").get_data(as_text=True)
         self.assertEqual(emoji_outside_allowed(page), [])
-        features = page.split('class="feature-grid"', 1)[1].split("</ul>", 1)[0]
-        self.assertEqual(features.count('class="section-icon"'), 3)
+        # 首頁整理（PREMIUM-PLAYER.md）後「平台功能」三張卡片拿掉了：改檢查留下來的區塊標題（精選直播、瀏覽分類）都是線條圖示。
+        titles = re.findall(r'<h2[^>]*class="home-section-title"[^>]*>(.*?)</h2>', page, re.S)
+        self.assertEqual(len(titles), 2)
+        for title in titles:
+            self.assertIn('class="section-icon"', title)
 
     def test_home_default_title_uses_host_name(self):
         room = self.app.extensions["webrtc_room"]

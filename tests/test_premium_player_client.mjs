@@ -574,3 +574,20 @@ test("環境光：減少動態時只取一次、不更新", () => {
     f.restore();
   }
 });
+
+// ===== 主播預覽的圖示開關 =====
+const { renderToggleLabel } = await import("../static/js/danmaku.js");
+
+test("主播預覽的圖示開關：文字寫進隱藏文字，名稱與滑鼠提示跟著狀態；沒有隱藏文字時照舊寫進按鈕", () => {
+  const { button, text } = iconButton("彈幕：開");
+  renderToggleLabel(button, "彈幕：關");
+  assert.equal(text.textContent, "彈幕：關");
+  assert.equal(button.children.length, 2, "圖示還在");
+  assert.equal(button.getAttribute("aria-label"), "彈幕：關");
+  assert.equal(button.title, "彈幕：關");
+  const plain = { textContent: "", attributes: new Map(), setAttribute(name, value) { this.attributes.set(name, value); } };
+  renderToggleLabel(plain, "語音：不支援");
+  assert.equal(plain.textContent, "語音：不支援");
+  assert.equal(plain.attributes.get("aria-label"), "語音：不支援");
+  assert.doesNotThrow(() => renderToggleLabel(null, "x"));
+});

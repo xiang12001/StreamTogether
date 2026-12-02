@@ -767,6 +767,107 @@
   }
 }
 
+/* ===== 主播預覽的圖示開關（彈幕、語音）：和觀眾的控制列一樣的開與關、滑過顯示名稱與狀態 =====
+   這一列在頁面底色上（不是疊在影片上），所以顏色跟著主題：開是主文字色＋下方 2px 紫線，關是淡色＋斜線。 */
+.studio-page .preview-tools .control-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--secondary-bg);
+  box-shadow: none;
+}
+
+.studio-page .preview-tools .control-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--secondary-bg-hover);
+}
+
+.studio-page .preview-tools .control-icon {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+
+.studio-page .preview-tools .control-button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  bottom: 4px;
+  left: 11px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* 開與關只用紫線與斜線分辨（和觀眾的控制列一樣）：蓋過 media.css 開著時的紫框淡紫底。 */
+.studio-page .preview-tools .control-button[aria-pressed]:not(:disabled) {
+  border-color: var(--border);
+  background: var(--secondary-bg);
+}
+
+.studio-page .preview-tools .control-button[aria-pressed]:not(:disabled):hover {
+  background: var(--secondary-bg-hover);
+}
+
+.studio-page .preview-tools .control-button[aria-pressed="true"]:not(:disabled) {
+  color: var(--text);
+}
+
+.studio-page .preview-tools .control-button[aria-pressed="false"],
+.studio-page .preview-tools .control-button[aria-pressed="false"]:not(:disabled) {
+  color: var(--text-faint);
+}
+
+.studio-page .preview-tools .control-button[aria-pressed="false"]::after {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(-45deg);
+}
+
+.studio-page .preview-tools .control-button:disabled {
+  opacity: 0.55;
+}
+
+.studio-page .preview-tools .control-button::before {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 2;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: #f4f4f6;
+  background: rgba(18, 14, 28, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition: opacity var(--ease-duration) ease-out, transform var(--ease-duration) ease-out;
+  pointer-events: none;
+}
+
+.studio-page .preview-tools .control-button:is(:hover, :focus-visible)::before {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   #watch-player .player-bar,
   #watch-player .player-bar .control-button,
@@ -775,7 +876,8 @@
   #watch-player .quality-panel .gear-switch::before,
   #watch-player .quality-panel .gear-row > input[type="checkbox"],
   #watch-player .quality-panel .gear-row > input[type="checkbox"]::before,
-  #watch-player .crowd-canvas {
+  #watch-player .crowd-canvas,
+  .studio-page .preview-tools .control-button::before {
     transition: none;
   }
 }

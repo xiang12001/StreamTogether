@@ -78,7 +78,7 @@ PRODUCTION_ASSET_FILES = (
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
     "static/js/directory.js", "static/js/channel-settings.js", "static/js/platform.js",
     "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",
-    "static/js/app.js", "static/js/chat.js", "static/js/broadcast.js", "static/js/watch.js",
+    "static/js/chat.js", "static/js/broadcast.js", "static/js/watch.js",
     "static/js/webrtc-common.js", "static/js/gifts.js", "static/js/danmaku.js", "static/js/studio-effects.js",
     "static/js/pip.js",
     "static/js/speech.js",

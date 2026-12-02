@@ -4,7 +4,7 @@ import {
   DEGRADATION_PREFERENCE, SCREEN_DEGRADATION_PREFERENCE,
 } from "./webrtc-common.js";
 import { GiftAlerts, Leaderboard, SuperchatQueue } from "./gifts.js";
-import { DanmakuLayer, loadDanmakuPreference, storeDanmakuPreference } from "./danmaku.js";
+import { DanmakuLayer, loadDanmakuPreference, renderToggleLabel, storeDanmakuPreference } from "./danmaku.js";
 import { GiftSpeaker } from "./speech.js";
 import {
   FILTERS, ORIGINAL_FILTER, findFilter, FilterPipeline, AudioMixer, audioMixingSupported,
@@ -323,8 +323,9 @@ function updateControls() {
   renderThumbnail();
 }
 
+// 預覽下方的「彈幕」「語音」是圖示開關（PREMIUM-PLAYER.md）：文字、名稱與滑鼠提示由 danmaku.js 的 renderToggleLabel 寫入。
 function renderDanmakuToggle() {
-  danmakuToggle.textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";
+  renderToggleLabel(danmakuToggle, danmakuEnabled ? "彈幕：開" : "彈幕：關");
   danmakuToggle.setAttribute("aria-pressed", String(danmakuEnabled));
 }
 
@@ -356,7 +357,7 @@ renderGiftFxToggle();
 function renderTtsToggle() {
   // 不支援語音的瀏覽器停用開關並說明，避免以為開了卻沒聲音。
   ttsToggle.disabled = !speaker.supported;
-  ttsToggle.textContent = !speaker.supported ? "語音：不支援" : ttsEnabled ? "語音：開" : "語音：關";
+  renderToggleLabel(ttsToggle, !speaker.supported ? "語音：不支援" : ttsEnabled ? "語音：開" : "語音：關");
   ttsToggle.setAttribute("aria-pressed", String(ttsEnabled && speaker.supported));
   ttsUnlock.hidden = !(ttsEnabled && speaker.blocked);
 }

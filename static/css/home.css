@@ -1,4 +1,4 @@
-/* 首頁（單房間）與頻道目錄（多房間）：左側欄｜精選直播、功能介紹或頻道卡片。 */
+/* 首頁（單房間）與頻道目錄（多房間）：左側欄｜精選直播與瀏覽分類，或頻道卡片。 */
 .home-page,
 .directory-page {
   max-width: none;
@@ -33,11 +33,6 @@
 
 .home-intro h1 span {
   color: var(--accent-text);
-}
-
-.home-intro .home-lead {
-  margin: var(--space-2) 0 0;
-  font-size: var(--fs-base);
 }
 
 .home-section-title {
@@ -113,16 +108,6 @@
 
 .live-card:focus-visible {
   border-color: var(--accent);
-}
-
-.home-features .feature-grid .card {
-  padding: var(--space-4);
-}
-
-.home-footer a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
 }
 
 /* ===== 頻道目錄 ===== */

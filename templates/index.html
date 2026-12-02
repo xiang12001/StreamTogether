@@ -6,7 +6,6 @@
     <title>StreamTogether | 一起看直播</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
-    <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
     <script type="module" src="{{ url_for('static', filename='js/home.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/category-browser.js') }}"></script>
@@ -23,11 +22,10 @@
     <div class="app-shell">
     {% include '_sidebar.html' %}
     <main class="home-page">
+      {# 首頁整理（PREMIUM-PLAYER.md）：主標上方的課程說明、主標下方的副標、「平台功能」與頁尾的服務狀態都拿掉了。 #}
       <section class="home-intro" aria-labelledby="home-heading">
         <div>
-          <p class="eyebrow">電子工程綜整課程專題</p>
           <h1 id="home-heading">Stream<span>Together</span></h1>
-          <p class="home-lead">低延遲 WebRTC 直播，邊看邊聊，送出表情與禮物替主播加油。</p>
         </div>
         <div class="home-actions">
           <a class="button large" href="{{ url_for('watch', channel=socket_channel or none) }}">{{ icon('play') }}進入直播間</a>
@@ -73,32 +71,6 @@
       </section>
 
       {% include '_category_browser.html' %}
-
-      <section class="home-features" aria-label="平台功能">
-        <h2 class="home-section-title">{{ icon('sparkle') }}平台功能</h2>
-        <ul class="feature-grid">
-          <li class="card">
-            <span class="feature-icon" aria-hidden="true">{{ icon('bolt', 22) }}</span>
-            <h3>低延遲影音</h3>
-            <p>主播與觀眾以 WebRTC 直接連線，顯示延遲、解析度與位元率等連線數據。</p>
-          </li>
-          <li class="card">
-            <span class="feature-icon" aria-hidden="true">{{ icon('chat', 22) }}</span>
-            <h3>即時聊天室</h3>
-            <p>訪客也能閱讀最近 50 則與即時訊息，登入後以帳號名稱發言，訊息同時化為彈幕飄過畫面。</p>
-          </li>
-          <li class="card">
-            <span class="feature-icon" aria-hidden="true">{{ icon('smile', 22) }}</span>
-            <h3>表情與禮物</h3>
-            <p>送出表情反應，或用 Demo 模擬金額送禮，登上本場斗內排行榜。</p>
-          </li>
-        </ul>
-      </section>
-
-      <footer class="home-footer">
-        <p id="service-status" role="status">正在檢查本機服務…</p>
-        <p><a href="{{ url_for('chat', channel=socket_channel or none) }}">聊天室</a> · <a href="{{ url_for('health') }}">查看健康檢查結果</a></p>
-      </footer>
     </main>
     </div>
   </body>
