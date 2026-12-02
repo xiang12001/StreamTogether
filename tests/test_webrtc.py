@@ -113,6 +113,8 @@ class WebRTCTests(unittest.TestCase):
             "category": "chatting",
             # #80：直播延遲模式，沒有直播時是預設「低延遲」。
             "latency_mode": "low",
+            # #108：AR 禮物特效，沒有直播時是關。
+            "ar_effects": False,
         })
         state = self.start(host)
         result = self.send(other, "broadcast:start", {"camera_enabled": True, "mic_enabled": True})

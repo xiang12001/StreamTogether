@@ -119,3 +119,43 @@
   font-size: var(--fs-sm);
   font-weight: 600;
 }
+
+/* AR 禮物特效（AR-GIFTS.md）開著時的精簡演出：寄件人與 ×N 是平面橫幅，這裡是橫幅後面的一圈粒子（不播 3D 模型）。
+   粒子是空白的 span，方向與延遲由 gift-fx.js 以 CSS 變數給；約 1.1 秒後由 gift-fx.js 移除。 */
+.live-page .gift-fx-burst {
+  --burst-color: #fb7185;
+  position: absolute;
+  top: 2.25rem;
+  left: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.live-page .gift-fx-burst-crown { --burst-color: #ffc94d; }
+.live-page .gift-fx-burst-rocket { --burst-color: #ffa53b; }
+.live-page .gift-fx-burst-cake { --burst-color: #f9a8d4; }
+
+.live-page .gift-fx-particle {
+  position: absolute;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: -0.25rem;
+  border-radius: 50%;
+  background: var(--burst-color);
+  box-shadow: 0 0 0.5rem var(--burst-color);
+  opacity: 0;
+  animation: gift-fx-burst 1s ease-out var(--delay, 0ms) forwards;
+}
+
+@keyframes gift-fx-burst {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.2); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-page .gift-fx-burst {
+    display: none;
+  }
+}

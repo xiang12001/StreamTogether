@@ -109,6 +109,8 @@ const STATS_INTERVAL_MS = 1000;
 const socket = io("/webrtc", { autoConnect: false,
   ...(document.body?.dataset?.channel ? { auth: { channel: document.body.dataset.channel } } : {}),
 });
+// AR 禮物特效（AR-GIFTS.md）：主播開 AR 時（stream:state 的 ar_effects）gift-fx.js 改成精簡演出；沒載入時不動作。
+giftFx?.listen?.(socket);
 let configuration;
 let roomState = { live: false };
 let peer = null;

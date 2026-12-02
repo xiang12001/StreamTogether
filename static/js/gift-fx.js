@@ -74,6 +74,11 @@ const PREVIEW_SENDER = "預覽";
 // 與 gifts.js 的 GiftAlerts 相同：伺服器算出的名字顏色，格式不符就不套用。
 const NAME_COLOR_PATTERN = /^#[0-9a-f]{6}$/;
 
+// AR 禮物特效（AR-GIFTS.md）：主播開著 AR 時禮物已經畫在影片裡，觀看頁改成精簡演出——平面橫幅的寄件人與 ×N，
+// 加一圈粒子，不播大型 3D 模型，避免重複。粒子數依等級；動畫約 1.1 秒，之後移除。
+export const COMPACT_PARTICLES = Object.freeze({ crown: 18, rocket: 14, cake: 12, rose: 10 });
+export const COMPACT_BURST_MS = 1300;
+
 export function giftTier(price) {
   const value = Number.isFinite(price) ? price : 0;
   return GIFT_3D_TIERS.find((tier) => value >= tier.minPrice) || GIFT_3D_TIERS.at(-1);
@@ -319,7 +324,7 @@ export class GiftFx {
     setTimeout = (callback, delay) => globalThis.setTimeout(callback, delay),
     clearTimeout = (id) => globalThis.clearTimeout(id),
     webgl = () => webglAvailable(doc), reducedMotion = () => prefersReducedMotion(win),
-    sessions = null,
+    sessions = null, random = Math.random,
   }) {
     this.page = page;
     this.alerts = alerts;
@@ -335,6 +340,9 @@ export class GiftFx {
     this.clearTimer = clearTimeout;
     this.hasWebgl = webgl;
     this.reducedMotion = reducedMotion;
+    this.random = random;
+    // 主播是否開著 AR 禮物（觀看頁來自 stream:state 的 ar_effects；主播頁由 ar-studio.js 設定）。
+    this.arEffects = false;
     this.monitor = new FrameMonitor();
     this.queue = [];
     this.current = null;
@@ -432,16 +440,57 @@ export class GiftFx {
     return !this.reducedMotion();
   }
 
-  // 回傳 "shown"、"queued"、"combo"、"dropped"、"off" 或 "flat"（交給平面特效），方便測試與除錯。
+  // 回傳 "shown"、"queued"、"combo"、"dropped"、"off"、"flat"（交給平面特效）或 "compact"，方便測試與除錯。
   // 暖機還沒完成的禮物直接用平面特效，不等（送禮那一刻不卡）；之後的禮物才用 3D。
   show(data) {
     const event = giftEvent(data);
     if (!event) return "dropped";
     if (this.mode === "off") return "off";
+    // 主播開著 AR（AR-GIFTS.md）：禮物已經畫在影片裡，這裡只顯示寄件人、×N 與粒子，不播大型 3D 模型。
+    if (this.arEffects && this.mode === "3d") return this.showCompact(data, event);
     if (this.mode === "3d" && this.isReady() && this.can3D()) return this.enqueue(event);
     if (this.mode === "3d" && !this.isReady()) this.scheduleWarmUp();
     this.alerts.show(data);
     return "flat";
+  }
+
+  // AR 禮物特效：觀看頁收到 stream:state 時更新主播是否開著 AR（ar_effects）；停播時一律關。
+  listen(socket) {
+    socket?.on?.("stream:state", (state) => this.setArEffects(state?.live === true && state?.ar_effects === true));
+  }
+
+  setArEffects(enabled) {
+    this.arEffects = !!enabled;
+  }
+
+  // 精簡演出：寄件人與 ×N 用平面橫幅（GiftAlerts 照常合併連送），加一圈粒子；減少動態時只有橫幅。
+  showCompact(data, event) {
+    this.alerts.show(data);
+    if (!this.reducedMotion()) this.burst(giftTier(event.price));
+    return "compact";
+  }
+
+  burst(tier) {
+    const layer = this.doc?.getElementById?.("gift-layer");
+    if (!layer?.append || !this.doc?.createElement) return null;
+    const burst = this.doc.createElement("div");
+    burst.className = `gift-fx-burst gift-fx-burst-${tier.name}`;
+    burst.setAttribute?.("aria-hidden", "true");
+    const count = COMPACT_PARTICLES[tier.name] ?? COMPACT_PARTICLES.rose;
+    for (let index = 0; index < count; index += 1) {
+      const particle = this.doc.createElement("span");
+      particle.className = "gift-fx-particle";
+      const angle = (index / count) * Math.PI * 2 + (this.random() - 0.5) * 0.5;
+      const distance = 50 + this.random() * 70;
+      particle.style?.setProperty?.("--dx", `${Math.round(Math.cos(angle) * distance)}px`);
+      particle.style?.setProperty?.("--dy", `${Math.round(Math.sin(angle) * distance * 0.7)}px`);
+      particle.style?.setProperty?.("--delay", `${Math.round(this.random() * 120)}ms`);
+      burst.append(particle);
+    }
+    layer.append(burst);
+    // 分頁在背景時 animationend 可能不觸發：用計時器移除。
+    this.setTimer(() => burst.remove?.(), COMPACT_BURST_MS);
+    return burst;
   }
 
   // 主播後台「預覽特效」：只在這一頁播放，不送任何 socket 事件、不扣點。不論目前模式，能用 3D 就用 3D；
@@ -947,7 +996,13 @@ export function giftFxStats() {
     history: attached.history.map((item) => ({ ...item })),
     // 主播頁的保險看到的：取樣次數、最低比例、受 CPU 限制的次數、觸發原因；觀看頁是 null。
     outbound: attached.outbound ? { ...attached.outbound } : null,
+    // 主播是否開著 AR 禮物（開著時禮物用精簡演出）。
+    ar: attached.arEffects,
   };
 }
 
-globalThis.StreamTogetherGiftFx = Object.freeze({ attach: (options) => attachGiftFx(options), stats: giftFxStats });
+globalThis.StreamTogetherGiftFx = Object.freeze({
+  attach: (options) => attachGiftFx(options), stats: giftFxStats,
+  // 主播頁的 ar-studio.js：AR 真的畫在送出的畫面時，本機預覽上的禮物也改成精簡演出。
+  setArEffects: (enabled) => attached?.setArEffects(enabled),
+});

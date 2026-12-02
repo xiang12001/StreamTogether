@@ -186,21 +186,24 @@ function fakeCanvas() {
   const clips = [];
   const saved = [];
   let offset = [0, 0];
+  let pathRect = null;
+  let clipRect = null;
   const destination = ([x, y, width, height]) => [offset[0] + x, offset[1] + y, width, height];
   const context = {
     filter: "none", globalAlpha: 1, globalCompositeOperation: "source-over", fillStyle: "",
     drawImage(source, ...args) {
-      draws.push({ source, args, destination: destination(args.slice(-4)) });
+      draws.push({ source, args, destination: destination(args.slice(-4)), clip: clipRect });
     },
     fillRect(...rect) { fills.push(destination(rect)); },
     fillText() {},
-    save() { saved.push(offset); },
-    restore() { offset = saved.pop(); },
+    save() { saved.push({ offset, clipRect }); },
+    restore() { ({ offset, clipRect } = saved.pop()); },
     translate(x, y) { offset = [offset[0] + x, offset[1] + y]; },
-    beginPath() {},
+    beginPath() { pathRect = null; },
+    rect(...rect) { pathRect = destination(rect); },
     arc() {},
     closePath() {},
-    clip() { clips.push(true); },
+    clip() { clipRect = pathRect; clips.push(clipRect); },
   };
   return {
     width: 0, height: 0, draws, fills, clips,
@@ -261,6 +264,38 @@ test("送出的左右並排皆保留完整畫面，直式來賓維持比例置�
     [guest, [858.75, 180, 202.5, 360]],
   ]);
   assert.equal(canvas.draws[1].args.length, 4, "完整模式不裁切直式來賓");
+});
+
+test("同台 AR 禮物只疊在主播格，來賓及全畫面標記的繪製不受裁切", async (t) => {
+  const canvas = fakeCanvas();
+  const camera = { videoWidth: 1280, videoHeight: 720 };
+  const guest = { videoWidth: 640, videoHeight: 360 };
+  const gift = {};
+  const marker = {};
+  const info = [];
+  const measurements = [];
+  const pipeline = new FilterPipeline(camera, canvas, { createWorker: () => null, now: () => 10 });
+  t.after(() => pipeline.stop());
+  pipeline.setGuest(guest, null, { split: true });
+  pipeline.setAugment({
+    draw(context, width, height, sourceInfo) {
+      info.push(sourceInfo);
+      context.drawImage(gift, 0, 0, width, height);
+    },
+    measured(ms) { measurements.push(ms); },
+  });
+  pipeline.setMarker((context, width, height) => context.drawImage(marker, 0, 0, width, height));
+
+  await pipeline.start("original");
+
+  assert.deepEqual(canvas.draws.map(({ source, destination, clip }) => [source, destination, clip]), [
+    [camera, [0, 180, 640, 360], [0, 180, 640, 360]],
+    [gift, [0, 180, 640, 360], [0, 180, 640, 360]],
+    [guest, [640, 180, 640, 360], null],
+    [marker, [0, 0, 1280, 720], null],
+  ]);
+  assert.deepEqual(info, [{ source: camera, frame: null, sourceWidth: 1280, sourceHeight: 720 }]);
+  assert.deepEqual(measurements, [0], "每格只回報一次處理時間");
 });
 
 test("來賓關鏡頭時保留右側，離開後主播恢復滿版", async (t) => {

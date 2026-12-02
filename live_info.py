@@ -36,11 +36,15 @@ CATEGORY_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
 # 改直播延遲模式（#80）：規則與標題相同，額度分開計算。
 LATENCY_MODE_LIMIT = TITLE_LIMIT
 LATENCY_MODE_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
+# AR 禮物特效（AR-GIFTS.md）的 arfx:state：規則與標題相同（每次登入任意 30 秒內最多 5 次），額度分開計算。
+AR_STATE_LIMIT = TITLE_LIMIT
+AR_STATE_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
 MAX_ID_LENGTH = 128
 
 HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播標題。"
 CATEGORY_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播分類。"
 LATENCY_MODE_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播延遲。"
+AR_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以切換 AR 禮物特效。"
 
 
 class LiveInfoState:
@@ -50,6 +54,7 @@ class LiveInfoState:
         self.title_limiter = SlidingWindowLimiter(TITLE_LIMIT, TITLE_WINDOW_SECONDS)
         self.category_limiter = SlidingWindowLimiter(CATEGORY_LIMIT, CATEGORY_WINDOW_SECONDS)
         self.latency_mode_limiter = SlidingWindowLimiter(LATENCY_MODE_LIMIT, LATENCY_MODE_WINDOW_SECONDS)
+        self.ar_state_limiter = SlidingWindowLimiter(AR_STATE_LIMIT, AR_STATE_WINDOW_SECONDS)
 
 
 def format_elapsed(milliseconds):
@@ -205,6 +210,34 @@ def register_live_info_handlers(socketio):
                 socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
             return {"ok": True, "latency_mode": mode, "changed": changed}
 
+    def set_ar_state(data=None):
+        # AR 禮物特效（AR-GIFTS.md）：主播的 AR 是否正畫在送出的畫面上。偵測與繪製都在主播的瀏覽器，
+        # 伺服器只記在房間狀態，放進 stream:state 給觀眾（加入時的同步與之後的廣播）；觀眾頁據此把禮物改成精簡演出。
+        # 檢查與限流和改標題相同；不記錄任何影像或臉部資料。
+        if not isinstance(data, dict) or not _identifier(data.get("stream_id")):
+            return _failure("INVALID_INPUT", "直播場次格式不正確。")
+        enabled = data.get("enabled")
+        if type(enabled) is not bool:
+            return _failure("INVALID_INPUT", "AR 禮物特效的狀態不正確。")
+        try:
+            user, token_hash = get_current_user(), session_token_hash()
+        except StorageError:
+            current_app.logger.error("切換 AR 禮物特效時無法驗證主播登入。")
+            return _failure("STORAGE_ERROR", "暫時無法驗證登入，請稍後再試。")
+        live_room = room()
+        with live_room.lock:
+            if not is_current_host(live_room, user, token_hash, data["stream_id"]):
+                return _failure("HOST_REQUIRED", AR_HOST_REQUIRED_MESSAGE)
+            if not state().ar_state_limiter.allow(token_hash):
+                return _failure("RATE_LIMITED",
+                                f"AR 禮物特效切換太頻繁，請稍候再試（每 {int(AR_STATE_WINDOW_SECONDS)} 秒最多 {AR_STATE_LIMIT} 次）。")
+            changed = enabled != live_room.ar_effects
+            if changed:
+                live_room.ar_effects = enabled
+                socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
+            return {"ok": True, "enabled": enabled, "changed": changed}
+
     socketio.on_event("broadcast:title", set_title, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("broadcast:category", set_category, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("broadcast:latency_mode", set_latency_mode, namespace=WEBRTC_NAMESPACE)
+    socketio.on_event("arfx:state", set_ar_state, namespace=WEBRTC_NAMESPACE)

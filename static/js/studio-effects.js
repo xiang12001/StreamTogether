@@ -287,6 +287,10 @@ export class FilterPipeline {
     this.guest = null;
     this.guestPip = null;
     this.splitGuest = false;
+    // AR 禮物特效（ar-studio.js，AR-GIFTS.md）：{ draw(context, width, height, info), measured(ms) }；null 代表不畫。
+    this.augment = null;
+    // 最近一格的處理時間（ms，從開始畫到送出）；AR 開著時交給 augment.measured 判斷要不要自動關閉。
+    this.lastDrawMs = null;
     this.intervalMs = frameIntervalMs(frameRate);
     this.frameRate = Math.round(1000 / this.intervalMs);
     this.createWorker = createWorker;
@@ -457,6 +461,12 @@ export class FilterPipeline {
     this.marker = typeof callback === "function" ? callback : null;
   }
 
+  // AR 禮物特效：畫在主畫面（含濾鏡）之上、鏡頭小視窗與連麥來賓之下，只疊在主播自己的畫面上。
+  // 同一條輸出軌持續送出，開關 AR 不換軌道。
+  setAugment(augment) {
+    this.augment = augment && typeof augment.draw === "function" ? augment : null;
+  }
+
   get width() { return this.canvas?.width || 0; }
   get height() { return this.canvas?.height || 0; }
   // 瀏覽器沒有 ctx.filter，濾鏡以混合模式近似（主播「連線數據」會標示）。
@@ -526,6 +536,7 @@ export class FilterPipeline {
   draw() {
     const { canvas, context, current } = this;
     if (this.stopped || !context || !current) return false;
+    const drawStartedAt = this.now();
     this.resumePaused(this.source);
     this.resumePaused(this.overlay);
     this.resumePaused(this.guest);
@@ -554,12 +565,15 @@ export class FilterPipeline {
         context.save();
         try {
           context.translate(0, panel.y);
-          this.drawPrimary(source, panel.width, panel.height);
+          context.beginPath();
+          context.rect(0, 0, panel.width, panel.height);
+          context.clip();
+          this.drawPrimary(source, panel.width, panel.height, sourceWidth, sourceHeight);
         } finally {
           context.restore();
         }
       } else {
-        this.drawPrimary(source, width, height);
+        this.drawPrimary(source, width, height, sourceWidth, sourceHeight);
       }
     } catch {
       // 來源暫時無法繪製（例如裝置切換中）時略過這一格，下一次再畫。
@@ -596,10 +610,14 @@ export class FilterPipeline {
       }
     }
     this.emit();
+    this.lastDrawMs = this.now() - drawStartedAt;
+    if (this.augment?.measured) {
+      try { this.augment.measured(this.lastDrawMs); } catch { /* 只是量測 */ }
+    }
     return true;
   }
 
-  drawPrimary(source, width, height) {
+  drawPrimary(source, width, height, sourceWidth, sourceHeight) {
     const { context, current } = this;
     context.globalCompositeOperation = "source-over";
     context.globalAlpha = 1;
@@ -615,6 +633,18 @@ export class FilterPipeline {
       context.globalCompositeOperation = "source-over";
     }
     if (current.effects?.length) this.drawEffects(source, current.effects, width, height);
+    if (!this.augment) return;
+    context.save();
+    try {
+      if (this.contextFilter) context.filter = "none";
+      context.globalCompositeOperation = "source-over";
+      context.globalAlpha = 1;
+      this.augment.draw(context, width, height, { source: this.source, frame: this.frameInput, sourceWidth, sourceHeight });
+    } catch {
+      // AR errors must not interrupt the video frame.
+    } finally {
+      context.restore();
+    }
   }
 
   drawGuestPanel({ width, height, y }) {
