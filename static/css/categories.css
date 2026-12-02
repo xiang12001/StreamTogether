@@ -1,42 +1,48 @@
 /* 直播分類（#72）：分類標籤、首頁「瀏覽分類」卡片與分類直播清單。
-   每個分類一個顏色（--cat），只用在圖示、框線與淡底色；文字一律用 --text／--text-muted，深淺主題的對比都夠。 */
+   每個分類一個顏色（--cat），只用在圖示、框線與淡底色；文字一律用 --text／--text-muted，深淺主題的對比都夠。
+   質感主題（PREMIUM-THEME.md）：每個分類有一張封面插畫（static/img/categories/<代號>.svg，300×400，深色底 #0F0A1C）
+   與封面光色（--cat-glow，兩套主題相同，因為封面永遠是深色）。 */
 
 :root {
-  --cat-singing: #f472b6;
-  --cat-instrument: #fbbf24;
-  --cat-chatting: #60a5fa;
-  --cat-gaming: #4ade80;
-  --cat-learning: #22d3ee;
-  --cat-other: #cbd5e1;
+  --cat-singing: #e879f9;
+  --cat-instrument: #f59e0b;
+  --cat-chatting: #2dd4bf;
+  --cat-gaming: #60a5fa;
+  --cat-learning: #34d399;
+  --cat-other: #a78bfa;
+  /* 封面卡片與封面小圖示的底色（設計稿 Home.dc.html） */
+  --cover-bg: #0f0a1c;
 }
 
 /* 淺色主題：顏色加深，圖示與框線在白底上的對比至少 3:1。 */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
-    --cat-singing: #be185d;
+    --cat-singing: #a21caf;
     --cat-instrument: #b45309;
-    --cat-chatting: #1d4ed8;
-    --cat-gaming: #15803d;
-    --cat-learning: #0e7490;
-    --cat-other: #475569;
+    --cat-chatting: #0f766e;
+    --cat-gaming: #1d4ed8;
+    --cat-learning: #047857;
+    --cat-other: #6d28d9;
   }
 }
 
 :root[data-theme="light"] {
-  --cat-singing: #be185d;
+  --cat-singing: #a21caf;
   --cat-instrument: #b45309;
-  --cat-chatting: #1d4ed8;
-  --cat-gaming: #15803d;
-  --cat-learning: #0e7490;
-  --cat-other: #475569;
+  --cat-chatting: #0f766e;
+  --cat-gaming: #1d4ed8;
+  --cat-learning: #047857;
+  --cat-other: #6d28d9;
 }
 
-[data-category="singing"] { --cat: var(--cat-singing); }
-[data-category="instrument"] { --cat: var(--cat-instrument); }
-[data-category="chatting"] { --cat: var(--cat-chatting); }
-[data-category="gaming"] { --cat: var(--cat-gaming); }
-[data-category="learning"] { --cat: var(--cat-learning); }
-[data-category="other"] { --cat: var(--cat-other); }
+/* 封面與光色：唱歌（麥克風與音波）、樂器演奏（吉他與音符）、聊天（兩個對話泡泡）、
+   遊戲（手把與像素）、學習（打開的書與星光）、其他（四角星）。 */
+[data-category="singing"] { --cat: var(--cat-singing); --cat-glow: #e879f9; --cat-cover: url("../img/categories/singing.svg"); }
+[data-category="instrument"] { --cat: var(--cat-instrument); --cat-glow: #f59e0b; --cat-cover: url("../img/categories/instrument.svg"); }
+[data-category="chatting"] { --cat: var(--cat-chatting); --cat-glow: #2dd4bf; --cat-cover: url("../img/categories/chatting.svg"); }
+[data-category="gaming"] { --cat: var(--cat-gaming); --cat-glow: #60a5fa; --cat-cover: url("../img/categories/gaming.svg"); }
+[data-category="learning"] { --cat: var(--cat-learning); --cat-glow: #34d399; --cat-cover: url("../img/categories/learning.svg"); }
+[data-category="other"] { --cat: var(--cat-other); --cat-glow: #a78bfa; --cat-cover: url("../img/categories/other.svg"); }
 
 /* 沒有分類（或還沒載入）時用淡色。 */
 .category-tag:not([data-category]),
@@ -48,9 +54,9 @@
 .category-tag {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   max-width: 100%;
-  padding: 2px 8px 2px 6px;
+  padding: 2px 8px 2px 2px;
   border: 1px solid color-mix(in srgb, var(--cat) 45%, transparent);
   border-radius: var(--radius-pill);
   color: var(--text);
@@ -62,9 +68,16 @@
   vertical-align: middle;
 }
 
+/* 分類的小圖示：封面縮成一個小圓（深色底＋分類光色＋白色線條圖示），和首頁的封面卡片同一套樣子。 */
 .category-tag .category-icon {
   flex: none;
-  color: var(--cat);
+  box-sizing: content-box;
+  width: 12px;
+  height: 12px;
+  padding: 3px;
+  border-radius: 999px;
+  color: #fff;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--cat-glow, var(--accent)) 80%, transparent), var(--cover-bg) 85%);
 }
 
 .category-tag[hidden] {
@@ -94,88 +107,134 @@
   display: none;
 }
 
-/* ===== 首頁「瀏覽分類」 ===== */
+/* ===== 精選直播：主播沒有縮圖（或讀不到）時，用這一場分類的封面當背景（home.js 標上 data-category） ===== */
+/* 直式封面放在 16:9 的預覽框正中央（高度貼齊，約佔寬度 29%～71%）；最上層的漸層把封面左右兩緣淡進底色，看不出接縫。 */
+.live-card-preview[data-category]:has(> .live-card-thumb[hidden]) {
+  background:
+    linear-gradient(90deg, var(--cover-bg) 28%, transparent 37%, transparent 63%, var(--cover-bg) 72%),
+    var(--cat-cover) center / auto 100% no-repeat,
+    var(--cover-bg);
+}
+
+.live-card-preview[data-category]:has(> .live-card-thumb[hidden]) > #live-card-dot {
+  display: none;
+}
+
+/* ===== 首頁「瀏覽分類」：直式封面卡（寬版 6 欄、平板 3 欄、手機 2 欄，依區塊寬度） ===== */
 .category-browser {
   margin-top: var(--space-6);
+  container-type: inline-size;
 }
 
 .category-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
   margin: 0;
-  padding: 0;
+  padding: var(--space-2) 0 0;
   list-style: none;
 }
 
+@container (min-width: 34rem) {
+  .category-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 52rem) {
+  .category-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* 封面在兩套主題都是深色，所以卡片上的文字固定用淺色（對比由 tests/test_premium_theme.py 檢查）。 */
 .category-card {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-items: center;
-  column-gap: var(--space-3);
-  row-gap: 2px;
+  --cover-fill:
+    linear-gradient(transparent 45%, rgba(8, 5, 16, 0.92)),
+    var(--cat-cover, none) center / cover no-repeat,
+    var(--cover-bg);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 4px;
   width: 100%;
-  min-height: 4.75rem;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  color: var(--text);
-  background: var(--surface);
+  min-height: 0;
+  aspect-ratio: 3 / 4;
+  padding: 2.5rem var(--space-4) var(--space-4);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-xl);
+  color: #fff;
+  background: var(--cover-fill);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+  transition: transform var(--ease-duration) ease-out, box-shadow var(--ease-duration) ease-out,
+    border-color var(--ease-duration) ease-out;
 }
 
 .category-card:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--cat);
-  background: var(--surface-2);
+  color: #fff;
+  border-color: color-mix(in srgb, var(--cat-glow, #ffffff) 45%, transparent);
+  background: var(--cover-fill);
+  transform: translateY(-3px);
 }
 
 .category-card:active:not(:disabled) {
   transform: translateY(1px);
 }
 
-.category-card[aria-expanded="true"] {
-  border-color: var(--cat);
-  background: color-mix(in srgb, var(--cat) 10%, var(--surface));
-  box-shadow: inset 0 0 0 1px var(--cat);
+/* 有直播的分類浮起，並發出該分類顏色的光。 */
+.category-card.is-live {
+  border-color: color-mix(in srgb, var(--cat-glow) 55%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cat-glow) 55%, transparent),
+    0 24px 60px color-mix(in srgb, var(--cat-glow) 25%, transparent);
+  transform: translateY(-6px);
 }
 
+.category-card.is-live:hover:not(:disabled) {
+  transform: translateY(-8px);
+}
+
+.category-card[aria-expanded="true"] {
+  border-color: var(--cat-glow);
+  box-shadow: 0 0 0 2px var(--cat-glow), 0 24px 60px color-mix(in srgb, var(--cat-glow) 30%, transparent);
+}
+
+.category-card:focus-visible {
+  outline: 3px solid var(--cat-glow, var(--accent-text));
+  outline-offset: 3px;
+}
+
+/* 線條圖示仍由 category-browser.js 補上（給沒有封面的情況與測試），封面卡片上用插畫代替。 */
 .category-card-icon {
-  grid-row: 1 / span 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: var(--radius);
-  color: var(--cat);
-  background: color-mix(in srgb, var(--cat) 16%, transparent);
+  display: none;
 }
 
 .category-card-name {
-  font-size: var(--fs-base);
-  font-weight: 700;
-  line-height: 1.3;
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.25;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 .category-card-count {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
+  color: #aaa4bd;
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
 .category-card .live-dot {
   display: none;
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--live);
+  background: var(--live-glow, var(--live));
 }
 
 .category-card.is-live .live-dot {
@@ -183,14 +242,13 @@
 }
 
 .category-card.is-live .category-card-count {
-  color: var(--text);
-  font-weight: 600;
+  color: #ffb3c4;
 }
 
 .category-panel {
   display: grid;
   gap: var(--space-3);
-  margin-top: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .category-panel[hidden] {
@@ -284,12 +342,94 @@
   min-height: 2.75rem;
 }
 
+/* ===== 主播後台：可點選的封面小圖（radio 群組，stream-category.js 產生並和原本的 select 同步） ===== */
+/* 封面小圖出現後，原本的 select 只留在 DOM 裡（JavaScript 與測試照常用它），畫面上不重複顯示。 */
+.stream-category-field.has-cover-picker select {
+  display: none;
+}
+
+.category-cover-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.category-cover-option {
+  position: relative;
+  display: block;
+  min-width: 0;
+  cursor: pointer;
+}
+
+/* 真的 radio 按鈕：看不到但可以用 Tab 與方向鍵操作，螢幕閱讀器念出名稱與選取狀態。 */
+.category-cover-option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.category-cover-thumb {
+  display: flex;
+  align-items: flex-end;
+  aspect-ratio: 4 / 5;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius);
+  color: #fff;
+  background:
+    linear-gradient(transparent 40%, rgba(8, 5, 16, 0.9)),
+    var(--cat-cover, none) center 35% / cover no-repeat,
+    var(--cover-bg);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1.3;
+  transition: box-shadow var(--ease-duration) ease-out, transform var(--ease-duration) ease-out,
+    opacity var(--ease-duration) ease-out;
+}
+
+.category-cover-option:hover .category-cover-thumb {
+  transform: translateY(-2px);
+}
+
+.category-cover-option input:checked + .category-cover-thumb {
+  border-color: var(--cat-glow);
+  box-shadow: 0 0 0 2px var(--cat-glow), 0 10px 24px color-mix(in srgb, var(--cat-glow) 30%, transparent);
+}
+
+.category-cover-option input:focus-visible + .category-cover-thumb {
+  outline: 3px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* 忙碌（開播中、送出中）：stream-category.js 標上 aria-disabled，radio 仍可聚焦，選擇不採用。 */
+.category-cover-option input[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.category-cover-option input[aria-disabled="true"] + .category-cover-thumb {
+  opacity: 0.55;
+  transform: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .category-card {
+  .category-card,
+  .category-cover-thumb {
     transition: none;
   }
 
-  .category-card:active:not(:disabled) {
+  .category-card.is-live,
+  .category-card:hover:not(:disabled),
+  .category-card.is-live:hover:not(:disabled),
+  .category-card:active:not(:disabled),
+  .category-cover-option:hover .category-cover-thumb {
     transform: none;
   }
 }

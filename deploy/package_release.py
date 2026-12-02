@@ -70,6 +70,9 @@ PRODUCTION_ASSET_FILES = (
     "static/css/chat-compact.css",
     # 質感主題（PREMIUM-THEME.md）：細節樣式與 Inter 4.1 可變字型（OFL，授權一起附上；雜湊由 tests/test_premium_theme.py 鎖定）。
     "static/css/premium.css", "static/fonts/InterVariable.woff2", "static/fonts/Inter-LICENSE.txt",
+    # 直播分類的封面插畫（300×400 SVG，不含 script、外部連結或嵌入圖片；tests/test_premium_theme.py 檢查）。
+    "static/img/categories/singing.svg", "static/img/categories/instrument.svg", "static/img/categories/chatting.svg",
+    "static/img/categories/gaming.svg", "static/img/categories/learning.svg", "static/img/categories/other.svg",
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
     "static/js/directory.js", "static/js/channel-settings.js", "static/js/platform.js",
     "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",

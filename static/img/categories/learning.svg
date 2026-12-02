@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
+<!-- 直播分類封面（PREMIUM-THEME.md）：學習：打開的書與星光。照 docs/design/premium/Home.dc.html，深色底 #0F0A1C、分類光色 #34D399。 -->
+<rect width="300" height="400" fill="#0F0A1C"/>
+<defs>
+<radialGradient id="glow" cx="50%" cy="40%" r="60%">
+<stop offset="0" stop-color="#34D399" stop-opacity="0.45"/>
+<stop offset="1" stop-color="#0F0A1C" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="300" height="400" fill="url(#glow)"/>
+<path d="M150 138c-26-16-58-16-84-8v124c26-8 58-8 84 8 26-16 58-16 84-8V130c-26-8-58-8-84 8zM150 138v124" fill="none" stroke="#ECFDF5" stroke-width="7" stroke-linejoin="round"/>
+<path d="M218 72l6 18 18 6-18 6-6 18-6-18-18-6 18-6zM84 86l4 12 12 4-12 4-4 12-4-12-12-4 12-4z" fill="#6EE7B7"/>
+</svg>

@@ -42,7 +42,8 @@
         <a id="live-card" class="live-card card{% if live.live %} is-live{% endif %}" href="{{ url_for('watch', channel=socket_channel or none) }}" aria-labelledby="live-card-heading"{% if live.live %} aria-describedby="live-card-meta"{% endif %}>
           {# 縮圖：主播在後台選的首頁縮圖（自動／固定畫面／上傳圖片），只在這一場有效；沒有縮圖或讀不到時顯示圓點。
              網址帶目前的版本，換圖或停播後舊網址就讀不到。 #}
-          <div id="live-card-preview" class="live-card-preview" aria-hidden="true">
+          {# 質感主題：沒有縮圖時以這一場分類的封面當背景（categories.css；home.js 跟著更新）。 #}
+          <div id="live-card-preview" class="live-card-preview" aria-hidden="true"{% if live.live and live.category in stream_category_labels %} data-category="{{ live.category }}"{% endif %}>
             <img id="live-card-thumb" class="live-card-thumb" alt=""{% if live.thumbnail %} src="{{ url_for('live_thumbnail', v=live.thumbnail, channel=socket_channel or none) }}"{% else %} hidden{% endif %}>
             <span id="live-card-dot"{% if live.thumbnail %} hidden{% endif %}>{% if live.live %}●{% else %}◌{% endif %}</span>
           </div>

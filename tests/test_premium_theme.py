@@ -167,6 +167,85 @@ class PremiumFontTests(unittest.TestCase):
             self.assertIn(fact, guide)
 
 
+CATEGORY_COVERS = {"singing": "#e879f9", "instrument": "#f59e0b", "chatting": "#2dd4bf", "gaming": "#60a5fa",
+                   "learning": "#34d399", "other": "#a78bfa"}
+
+
+class PremiumCategoryCoverTests(unittest.TestCase):
+    def test_six_cover_svgs_are_safe_and_follow_the_design(self):
+        import xml.etree.ElementTree as ElementTree
+
+        folder = BASE_DIR / "static/img/categories"
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), sorted(f"{code}.svg" for code in CATEGORY_COVERS))
+        for code, glow in CATEGORY_COVERS.items():
+            with self.subTest(code=code):
+                text = (folder / f"{code}.svg").read_text(encoding="utf-8")
+                root = ElementTree.fromstring(text)
+                self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+                self.assertEqual(root.get("viewBox"), "0 0 300 400")
+                # 深色底 #0F0A1C 在最下層，分類光色是放射漸層的中心。
+                first = next(iter(root))
+                self.assertEqual((first.tag.split("}")[1], first.get("fill").lower()), ("rect", "#0f0a1c"))
+                self.assertIn(f'stop offset="0" stop-color="{glow.upper()}"', text)
+                self.assertIn('fill="url(#glow)"', text)
+                # 不含 script、事件、外部連結或嵌入圖片（xmlns 只是命名空間，不會載入）。
+                lowered = text.lower()
+                for forbidden in ("<script", "href", "<image", "<foreignobject", "javascript:", " on", "@import"):
+                    self.assertNotIn(forbidden, lowered.replace("xmlns=", ""))
+                self.assertEqual(re.findall(r"https?://", text), ["http://"])
+                self.assertIn('xmlns="http://www.w3.org/2000/svg"', text)
+
+    def test_categories_css_maps_each_cover_and_glow(self):
+        css = read("static/css/categories.css")
+        for code, glow in CATEGORY_COVERS.items():
+            with self.subTest(code=code):
+                rule = re.search(rf'\[data-category="{code}"\]\s*\{{([^}}]*)\}}', css).group(1)
+                self.assertIn(f"--cat-glow: {glow};", rule)
+                self.assertIn(f'--cat-cover: url("../img/categories/{code}.svg");', rule)
+        # 寬版 6 欄、平板 3 欄、手機 2 欄（依區塊寬度）。
+        self.assertIn("container-type: inline-size;", css.split(".category-browser {", 1)[1].split("}", 1)[0])
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", css.split(".category-grid {", 1)[1].split("}", 1)[0])
+        self.assertRegex(css, r"@container \(min-width: 34rem\)\s*\{\s*\.category-grid\s*\{\s*grid-template-columns: repeat\(3,")
+        self.assertRegex(css, r"@container \(min-width: 52rem\)\s*\{\s*\.category-grid\s*\{\s*grid-template-columns: repeat\(6,")
+        # 有直播的分類浮起並發光；減少動態時不位移。
+        live = css.split(".category-card.is-live {", 1)[1].split("}", 1)[0]
+        self.assertIn("transform: translateY(-6px);", live)
+        self.assertIn("var(--cat-glow)", live)
+        motion = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+        self.assertIn(".category-card.is-live", motion)
+        self.assertIn("transform: none;", motion)
+
+    def test_cover_text_contrast(self):
+        # 封面在兩套主題都是深色：卡片底部的字疊在 rgba(8,5,16,0.92) 的漸層上（下面是 #0F0A1C 的封面）。
+        css = read("static/css/categories.css")
+        bottom = "#" + "".join(f"{round(value * 0.92 + base * 0.08):02x}" for value, base in zip((8, 5, 16), (15, 10, 28)))
+        for color in ("#ffffff", "#aaa4bd", "#ffb3c4"):
+            with self.subTest(color=color):
+                self.assertIn(color, css)
+                self.assertGreaterEqual(contrast(color, bottom), 4.5)
+        # 淺色主題的分類色只用在圖示與框線：在白底與珍珠灰底上至少 3:1。
+        light = hex_variables(re.search(r':root\[data-theme="light"\]\s*\{(.*?)\}', css, re.S).group(1))
+        for name, color in light.items():
+            for background in ("#ffffff", "#f3f1f7"):
+                with self.subTest(theme="light", token=name, background=background):
+                    self.assertGreaterEqual(contrast(color, background), 3)
+
+    def test_covers_are_wired_into_pages_and_packaged(self):
+        index = read("templates/index.html")
+        self.assertIn('{% if live.live and live.category in stream_category_labels %} data-category="{{ live.category }}"{% endif %}',
+                      index.split('id="live-card-preview"', 1)[1].split(">", 1)[0])
+        studio = read("templates/broadcast.html")
+        self.assertIn('<label id="stream-category-label" for="stream-category">分類</label>', studio)
+        self.assertIn('<div id="stream-category-covers" class="category-cover-picker" role="radiogroup" '
+                      'aria-labelledby="stream-category-label" aria-describedby="stream-category-status" hidden></div>', studio)
+        # 原本的 select 保留在 DOM 裡（tests/test_stream_category.py 也檢查）。
+        self.assertIn('<select id="stream-category"', studio)
+        package = read("deploy/package_release.py")
+        for code in CATEGORY_COVERS:
+            with self.subTest(code=code):
+                self.assertIn(f'"static/img/categories/{code}.svg"', package)
+
+
 class PremiumWiringTests(unittest.TestCase):
     def test_every_page_loads_premium_right_before_polish(self):
         for name in PAGES:

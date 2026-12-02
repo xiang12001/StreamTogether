@@ -5,7 +5,7 @@
  * 縮圖：主播在後台設定（自動每 30 秒、固定畫面或上傳圖片），版本改變時才換圖；沒有縮圖或讀不到時顯示圓點。
  */
 import { UptimeClock, formatViewers, hostNameOf, streamTitleOf } from "./live-info.js";
-import { fillCategoryTag } from "./stream-categories.js";
+import { fillCategoryTag, normalizeCategory } from "./stream-categories.js";
 
 // 頁面在前景時每 15 秒更新一次；切到背景時暫停，回到前景立即更新。
 export const REFRESH_MS = 15000;
@@ -85,9 +85,19 @@ export class LiveCard {
     summary.textContent = info.live ? LIVE_SUMMARY : IDLE_SUMMARY;
     // 直播分類標籤（#72）：直播中才顯示；不認得的代號不顯示。
     if (this.elements.category) fillCategoryTag(this.elements.category, info.live ? value?.category : null);
+    this.setCover(info.live ? normalizeCategory(value?.category) : null);
     if (info.live && info.elapsed !== null) this.uptime.start(info.elapsed);
     else this.uptime.stop();
     return info;
+  }
+
+  // 質感主題（PREMIUM-THEME.md）：主播沒有縮圖（或讀不到）時，預覽框用這一場分類的封面當背景。
+  // 只標上認得的分類代號，封面圖與顯示條件都在 categories.css。
+  setCover(code) {
+    const preview = this.elements.preview;
+    if (!preview?.dataset) return;
+    if (code) preview.dataset.category = code;
+    else delete preview.dataset.category;
   }
 }
 
@@ -145,7 +155,7 @@ if (cardElement) {
   const byId = (id) => document.getElementById(id);
   const card = new LiveCard({
     card: cardElement, badge: byId("live-card-badge"),
-    thumb: byId("live-card-thumb"), dot: byId("live-card-dot"),
+    preview: byId("live-card-preview"), thumb: byId("live-card-thumb"), dot: byId("live-card-dot"),
     heading: byId("live-card-heading"), meta: byId("live-card-meta"), host: byId("live-card-host"),
     viewers: byId("live-card-viewers"), uptime: byId("live-card-uptime"), summary: byId("live-card-summary"),
     category: byId("live-card-category"),

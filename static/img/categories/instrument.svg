@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
+<!-- 直播分類封面（PREMIUM-THEME.md）：樂器演奏：吉他與音符。照 docs/design/premium/Home.dc.html，深色底 #0F0A1C、分類光色 #F59E0B。 -->
+<rect width="300" height="400" fill="#0F0A1C"/>
+<defs>
+<radialGradient id="glow" cx="50%" cy="40%" r="60%">
+<stop offset="0" stop-color="#F59E0B" stop-opacity="0.45"/>
+<stop offset="1" stop-color="#0F0A1C" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="300" height="400" fill="url(#glow)"/>
+<g fill="none" stroke="#FFF7ED" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+<rect x="143" y="56" width="14" height="112" rx="5"/>
+<path d="M150 168c-30 0-44 18-36 38-26 6-34 34-22 56 14 24 54 30 58 30s44-6 58-30c12-22 4-50-22-56 8-20-6-38-36-38z"/>
+<circle cx="150" cy="232" r="13"/>
+</g>
+<path d="M206 92v-34l34-9v34M206 92a9 9 0 1 1-1-1M240 83a9 9 0 1 1-1-1" fill="none" stroke="#FCD34D" stroke-width="5" stroke-linecap="round"/>
+</svg>
