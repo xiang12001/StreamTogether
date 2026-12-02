@@ -594,6 +594,7 @@ async function syncVideo() {
   setVideoPreference(sharing ? SCREEN_DEGRADATION_PREFERENCE : DEGRADATION_PREFERENCE);
   // 連麥中（#24）的來賓畫面：{ element, pip }；沒有連麥時為 null。
   const guest = globalThis.StreamTogetherCohost?.layer() ?? null;
+  const guestLayout = { split: !!guest && !sharing };
   // 音樂頻譜（music-extras.js，#63）：開著時畫進送出畫面的底部，所以也要經 canvas。
   const visualizer = globalThis.StreamTogetherMusic?.visualizer() ?? null;
   // AR 禮物特效（ar-studio.js，AR-GIFTS.md）：開著時禮物畫進送出的畫面，所以也要經 canvas；只在畫面來源是鏡頭時。
@@ -645,7 +646,7 @@ async function syncVideo() {
       });
       // 第一格就帶標記：排程從第一次畫上標記起算。
       pipeline.setMarker(latencyMarker());
-      if (guest) pipeline.setGuest(guest.element, guest.pip);
+      if (guest) pipeline.setGuest(guest.element, guest.pip, guestLayout);
       if (visualizer) pipeline.setVisualizer(visualizer);
       if (ar) pipeline.setAugment(ar);
       pipelineReady = pipeline.start(filter);
@@ -655,7 +656,7 @@ async function syncVideo() {
       pipeline.setFilter(filter);
       pipeline.setOverlay(overlay);
       pipeline.setMarker(latencyMarker());
-      if (guest || pipeline.guest) pipeline.setGuest(guest?.element ?? null, guest?.pip);
+      pipeline.setGuest(guest?.element ?? null, guest?.pip, guestLayout);
       if (visualizer || pipeline.visualizer) pipeline.setVisualizer(visualizer);
       if (ar || pipeline.augment) pipeline.setAugment(ar);
     }
@@ -664,7 +665,7 @@ async function syncVideo() {
     if (stale() || pipeline !== current) return;
     setContentHint(track, sharing ? SCREEN_CONTENT_HINT : CAMERA_CONTENT_HINT);
     // 濾鏡輸出跟著攝影機開關，觀眾看到的黑畫面與沒開濾鏡時相同；螢幕畫面不受攝影機開關影響。
-    // 連麥中主播關鏡頭時主畫面是黑的，來賓照常畫在上面，所以輸出軌保持啟用。
+    // 連麥中主播關鏡頭時主畫面是黑的，來賓仍可上鏡，所以輸出軌保持啟用。
     track.enabled = sharing || guest ? true : cameraEnabled();
     if (outgoingVideo !== track) {
       outgoingVideo = track;
@@ -1356,8 +1357,9 @@ globalThis.StreamTogetherCohost?.attach({
   canvasSize: () => ({ width: pipeline?.width || 0, height: pipeline?.height || 0 }),
   canvasActive: () => canvasActive(),
   cameraEnabled: () => cameraEnabled(),
-  // 拖曳或改大小時只改來賓小視窗的繪製參數，下一格就套用。
-  applyGuestPip: (pip) => { if (pipeline?.guest) pipeline.setGuest(pipeline.guest, pip); },
+  isSharing: () => !!screen,
+  // 分享螢幕時可拖曳或調整來賓小視窗。
+  applyGuestPip: (pip) => { if (screen && pipeline?.guest) pipeline.setGuest(pipeline.guest, pip); },
 });
 
 musicFile.addEventListener("change", () => {

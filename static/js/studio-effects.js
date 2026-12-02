@@ -283,9 +283,10 @@ export class FilterPipeline {
     this.lastTimestamp = 0;
     this.overlay = overlay;
     this.setPip(pip);
-    // 連麥來賓的畫面（#24）；null 代表不畫。
+    // 連麥可保留右側畫面，即使來賓暫時關閉鏡頭。
     this.guest = null;
     this.guestPip = null;
+    this.splitGuest = false;
     // AR 禮物特效（ar-studio.js，AR-GIFTS.md）：{ draw(context, width, height, info), measured(ms) }；null 代表不畫。
     this.augment = null;
     // 最近一格的處理時間（ms，從開始畫到送出）；AR 開著時交給 augment.measured 判斷要不要自動關閉。
@@ -443,11 +444,11 @@ export class FilterPipeline {
     this.overlay = overlay || null;
   }
 
-  // 連麥來賓（#24）：來源 <video>（主播端隱藏、靜音播放的來賓畫面）與小視窗設定；null 代表不畫。
-  // 畫在我的鏡頭小視窗之上、延遲測試標記之下；同一條輸出軌持續送出。
-  setGuest(element, pip = null) {
+  // 鏡頭直播時左右並排；分享螢幕時將來賓畫在小視窗內。
+  setGuest(element, pip = null, { split = false } = {}) {
     this.guest = element || null;
-    this.guestPip = this.guest ? normalizePip(pip, DEFAULT_GUEST_PIP) : null;
+    this.guestPip = this.guest && !split ? normalizePip(pip, DEFAULT_GUEST_PIP) : null;
+    this.splitGuest = split;
   }
 
   // 延遲測試標記：callback(context, width, height) 在每格最後呼叫，畫在濾鏡與小視窗之上；null 代表不畫。
@@ -552,43 +553,38 @@ export class FilterPipeline {
       canvas.height = height;
       this.onResize?.({ width, height });
     }
+    const panel = this.splitGuest ? { width: width / 2, height: height / 2, y: height / 4 } : null;
     try {
-      context.globalCompositeOperation = "source-over";
-      // 上一格若在相容步驟中失敗，不透明度可能沒還原；每格開始時重設。
-      context.globalAlpha = 1;
-      // 相容模式不碰 filter 屬性，避免在沒有這個屬性的 context 上留下無效的設定。
-      if (this.contextFilter) context.filter = current.filter || "none";
-      if (!current.base || !this.drawBase(source, current.base, width, height)) context.drawImage(source, 0, 0, width, height);
-      if (!this.contextFilter) this.drawCompat(source, current.compat, width, height);
-      if (current.tint) {
+      if (panel) {
+        // 送出保留完整鏡頭的兩格，供各個觀眾自選版面。
         if (this.contextFilter) context.filter = "none";
-        context.globalCompositeOperation = "soft-light";
-        context.fillStyle = current.tint;
-        context.fillRect(0, 0, width, height);
         context.globalCompositeOperation = "source-over";
+        context.globalAlpha = 1;
+        context.fillStyle = "#171820";
+        context.fillRect(0, 0, width, height);
+        context.save();
+        try {
+          context.translate(0, panel.y);
+          context.beginPath();
+          context.rect(0, 0, panel.width, panel.height);
+          context.clip();
+          this.drawPrimary(source, panel.width, panel.height, sourceWidth, sourceHeight);
+        } finally {
+          context.restore();
+        }
+      } else {
+        this.drawPrimary(source, width, height, sourceWidth, sourceHeight);
       }
-      if (current.effects?.length) this.drawEffects(source, current.effects, width, height);
     } catch {
       // 來源暫時無法繪製（例如裝置切換中）時略過這一格，下一次再畫。
       return false;
     }
-    if (this.augment) {
-      try {
-        if (this.contextFilter) context.filter = "none";
-        context.globalCompositeOperation = "source-over";
-        context.globalAlpha = 1;
-        // source 是來源 <video>（偵測用的縮圖從這裡取，畫完這一格後仍然有效）；frame 是直接讀到的影格。
-        this.augment.draw(context, width, height, { source: this.source, frame: this.frameInput, sourceWidth, sourceHeight });
-      } catch {
-        // AR 畫失敗只略過 AR，主畫面這一格照常送出。
-      } finally {
-        context.globalAlpha = 1;
-        context.globalCompositeOperation = "source-over";
-      }
+    if (panel) {
+      try { this.drawGuestPanel(panel); } catch { /* 下一格再試 */ }
+    } else {
+      try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
+      try { this.drawGuest(width, height); } catch { /* 下一格再試 */ }
     }
-    // 小視窗畫失敗只略過小視窗，主畫面這一格照常送出。
-    try { this.drawOverlay(width, height); } catch { /* 下一格再試 */ }
-    try { this.drawGuest(width, height); } catch { /* 下一格再試 */ }
     if (this.visualizer) {
       try {
         if (this.contextFilter) context.filter = "none";
@@ -619,6 +615,66 @@ export class FilterPipeline {
       try { this.augment.measured(this.lastDrawMs); } catch { /* 只是量測 */ }
     }
     return true;
+  }
+
+  drawPrimary(source, width, height, sourceWidth, sourceHeight) {
+    const { context, current } = this;
+    context.globalCompositeOperation = "source-over";
+    context.globalAlpha = 1;
+    // 相容模式不碰 filter 屬性。
+    if (this.contextFilter) context.filter = current.filter || "none";
+    if (!current.base || !this.drawBase(source, current.base, width, height)) context.drawImage(source, 0, 0, width, height);
+    if (!this.contextFilter) this.drawCompat(source, current.compat, width, height);
+    if (current.tint) {
+      if (this.contextFilter) context.filter = "none";
+      context.globalCompositeOperation = "soft-light";
+      context.fillStyle = current.tint;
+      context.fillRect(0, 0, width, height);
+      context.globalCompositeOperation = "source-over";
+    }
+    if (current.effects?.length) this.drawEffects(source, current.effects, width, height);
+    if (!this.augment) return;
+    context.save();
+    try {
+      if (this.contextFilter) context.filter = "none";
+      context.globalCompositeOperation = "source-over";
+      context.globalAlpha = 1;
+      this.augment.draw(context, width, height, { source: this.source, frame: this.frameInput, sourceWidth, sourceHeight });
+    } catch {
+      // AR errors must not interrupt the video frame.
+    } finally {
+      context.restore();
+    }
+  }
+
+  drawGuestPanel({ width, height, y }) {
+    const { context, guest } = this;
+    context.save();
+    try {
+      if (this.contextFilter) context.filter = "none";
+      context.globalCompositeOperation = "source-over";
+      context.globalAlpha = 1;
+      context.fillStyle = "#252632";
+      context.fillRect(width, y, width, height);
+      if (guest?.videoWidth > 0 && guest.videoHeight > 0) {
+        const scale = Math.min(width / guest.videoWidth, height / guest.videoHeight);
+        const guestWidth = guest.videoWidth * scale;
+        const guestHeight = guest.videoHeight * scale;
+        const guestX = width + (width - guestWidth) / 2;
+        const guestY = y + (height - guestHeight) / 2;
+        context.drawImage(guest, guestX, guestY, guestWidth, guestHeight);
+      } else {
+        context.fillStyle = "#d6d7e1";
+        context.font = `${Math.min(22, width / 15)}px sans-serif`;
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.fillText(guest ? "正在等待來賓畫面" : "來賓鏡頭已關閉", width * 1.5, y + height / 2, width * 0.9);
+      }
+      context.fillStyle = "#171820";
+      context.fillRect(width - 1, y, 2, height);
+    } finally {
+      context.restore();
+    }
   }
 
   // ===== 進階濾鏡 =====
