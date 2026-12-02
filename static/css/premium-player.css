@@ -695,6 +695,36 @@
   }
 }
 
+/* ===== 環境光：播放器後方一圈柔和光暈（ambient-light.js 每 250 ms 把影片畫到 16×9 的小 canvas） =====
+   這裡把它放大到比播放器大一圈、模糊 60px；在播放器的圖層後面（z-index: -1，#watch-player 自己是一個堆疊）。 */
+#watch-player .ambient-light {
+  position: absolute;
+  top: -6%;
+  left: -4%;
+  z-index: -1;
+  width: 108%;
+  height: 112%;
+  border-radius: 40px;
+  filter: blur(60px) saturate(1.25);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+:root[data-theme="light"] #watch-player .ambient-light {
+  opacity: 0.45;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) #watch-player .ambient-light {
+    opacity: 0.45;
+  }
+}
+
+/* 全螢幕時看不到播放器外面，不需要光暈（ambient-light.js 也停止更新）。 */
+#watch-player.is-fullscreen .ambient-light {
+  display: none;
+}
+
 /* ===== 控制列出現時 ===== */
 /* 應援棒開著時人海變暗，控制列的圖示看得清楚；字幕往上讓位。 */
 #watch-player .crowd-canvas {

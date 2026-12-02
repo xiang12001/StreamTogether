@@ -73,6 +73,7 @@
     {# 質感播放器（PREMIUM-PLAYER.md）：自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理。
        player-controls.js 只處理播放器的控制與顯示，不碰連線、Socket.IO 與送禮；樣式在 watch-layout.css、crowd-lightsticks.css 之後。 #}
     <script type="module" src="{{ url_for('static', filename='js/player-controls.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/ambient-light.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium-player.css') }}">
     {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
@@ -90,6 +91,9 @@
       <div class="watch-layout">
         <section id="watch-player" class="watch-player" aria-labelledby="watch-heading">
           <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
+          {# 環境光（ambient-light.js，PREMIUM-PLAYER.md）：播放器後方一圈柔和光暈，取影片本身的顏色；只是裝飾。
+             齒輪選單可以關掉；有畫面後才顯示。 #}
+          <canvas id="ambient-light" class="ambient-light" width="16" height="9" aria-hidden="true" hidden></canvas>
           <div class="video-stage">
             {% if channel_profile %}<div id="channel-offline" class="offline-banner" role="status"{% if channel_profile.live %} hidden{% endif %}><strong>主播目前未開播</strong><span>可以先聊天或探索其他頻道；開播後會自動連線。</span><a href="{{ url_for('index') }}">探索直播</a></div>{% endif %}
             {% if config.COHOST_ENABLED %}
@@ -259,6 +263,11 @@
                   <label class="monitor-field crowd-toggle-field gear-row" for="crowd-toggle">
                     <input id="crowd-toggle" type="checkbox" checked>
                     <span>顯示應援棒</span>
+                  </label>
+                  {# 環境光（ambient-light.js）：預設開，記在這個瀏覽器。 #}
+                  <label class="monitor-field gear-row" for="ambient-toggle">
+                    <input id="ambient-toggle" type="checkbox" checked>
+                    <span>環境光</span>
                   </label>
                   {# 詳細統計資料（player-controls.js）：打開時顯示播放器左上角的統計面板、右上角的畫質與延遲徽章，以及應援棒旁的延遲數字。
                      記在這個瀏覽器，預設關。 #}

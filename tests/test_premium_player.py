@@ -101,12 +101,13 @@ class PremiumPlayerPageTests(unittest.TestCase):
                 self.assertNotIn("<section", menu)
 
     def test_gear_menu_holds_every_player_setting(self):
-        # 齒輪選單：畫質、低延遲播放、語音朗讀、提示音、顯示應援棒、詳細統計資料（環境光在第三階段加入）。
+        # 齒輪選單：畫質、低延遲播放、語音朗讀、提示音、顯示應援棒、環境光、詳細統計資料。
         for role, page in self.pages.items():
             with self.subTest(role=role):
                 menu = page.split('id="quality-menu"', 1)[1].split("</details>", 1)[0]
                 order = [menu.index(marker) for marker in ('id="quality-select"', 'id="low-latency"', 'id="tts-toggle"',
-                                                         'id="notify-sound"', 'id="crowd-toggle"', 'id="stats-toggle"')]
+                                                         'id="notify-sound"', 'id="crowd-toggle"', 'id="ambient-toggle"',
+                                                         'id="stats-toggle"')]
                 self.assertEqual(order, sorted(order))
                 for marker in ('id="low-latency"', 'id="low-latency-note"', 'id="stats-toggle"'):
                     self.assertEqual(page.count(marker), 1, f"{marker} 只在齒輪選單裡")
@@ -175,9 +176,26 @@ class PremiumPlayerPageTests(unittest.TestCase):
         self.assertIn('part("gift-line-amount"', chat)
         self.assertIn('icon.setAttribute?.("aria-hidden", "true");', chat)
 
+    def test_ambient_light_hooks(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                head = page.split("</head>", 1)[0]
+                self.assertEqual(head.count("js/ambient-light.js"), 1)
+                player = page.split('id="watch-player"', 1)[1].split('<div class="video-stage">', 1)[0]
+                # 在影片區外面（影片區會裁切），有畫面後才顯示。
+                self.assertIn('<canvas id="ambient-light" class="ambient-light" width="16" height="9" aria-hidden="true" hidden></canvas>',
+                              player)
+                menu = page.split('id="quality-menu"', 1)[1].split("</details>", 1)[0]
+                self.assertRegex(menu, r'<input id="ambient-toggle" type="checkbox" checked>\s*<span>環境光</span>')
+        source = read("static/js/ambient-light.js")
+        self.assertIn("export const AMBIENT_INTERVAL_MS = 250;", source)
+        self.assertIn("this.context.drawImage(this.video, 0, 0, AMBIENT_WIDTH, AMBIENT_HEIGHT);", source)
+        self.assertNotIn("getImageData", source, "只畫、不讀像素")
+
     def test_release_package_includes_new_files(self):
         package = read("deploy/package_release.py")
-        for name in ("static/js/player-controls.js", "static/css/premium-player.css", "PREMIUM-PLAYER.md"):
+        for name in ("static/js/player-controls.js", "static/js/ambient-light.js", "static/css/premium-player.css",
+                     "PREMIUM-PLAYER.md"):
             with self.subTest(name=name):
                 self.assertIn(f'"{name}"', package)
 
@@ -215,6 +233,14 @@ class PremiumPlayerStyleTests(unittest.TestCase):
         premium = read("static/css/premium.css")
         self.assertRegex(premium, r"\.chat-gift \.gift-line-icon \{\s*display: none;")
         self.assertRegex(premium, r"\.chat-gift \.gift-line-amount \{\s*white-space: nowrap;")
+
+    def test_ambient_light_style(self):
+        light = self.css.split("#watch-player .ambient-light {", 1)[1].split("}", 1)[0]
+        self.assertIn("filter: blur(60px)", light)
+        self.assertIn("opacity: 0.7;", light)
+        self.assertIn("z-index: -1;", light)
+        self.assertRegex(self.css, r':root\[data-theme="light"\] #watch-player \.ambient-light \{\s*opacity: 0\.45;')
+        self.assertRegex(self.css, r"#watch-player\.is-fullscreen \.ambient-light \{\s*display: none;")
 
     def test_watch_css_no_longer_floats_the_old_bar(self):
         watch = read("static/css/watch.css")

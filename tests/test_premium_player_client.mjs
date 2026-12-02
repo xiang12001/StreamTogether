@@ -461,3 +461,116 @@ test("禮物行：文字不變，畫面上拆成三段（🎁 只是裝飾、禮
   ]);
   assert.equal(body.children[0].attributes.get("aria-hidden"), "true", "🎁 不給螢幕閱讀器重複念");
 });
+
+// ===== 環境光 =====
+const { AMBIENT_INTERVAL_MS, AMBIENT_KEY, AmbientLight, loadAmbientEnabled, shouldRun } = await import("../static/js/ambient-light.js");
+
+function ambientFixture({ storage = memoryStorage(), reducedMotion = false } = {}) {
+  const intervals = new Map();
+  let next = 0;
+  const saved = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+  globalThis.setInterval = (callback, delay) => { const id = ++next; intervals.set(id, { callback, delay }); return id; };
+  globalThis.clearInterval = (id) => { intervals.delete(id); };
+  const video = fakeElement("video");
+  Object.assign(video, { paused: true, ended: false, readyState: 0 });
+  const draws = [];
+  const canvas = fakeElement("canvas");
+  canvas.hidden = true;
+  canvas.getContext = () => ({ drawImage: (...args) => draws.push(args) });
+  const doc = fakeElement();
+  doc.visibilityState = "visible";
+  doc.fullscreenElement = null;
+  const player = fakeElement();
+  const toggle = fakeElement("input");
+  const light = new AmbientLight({ video, canvas, player, toggle }, { doc, storage, reducedMotion: () => reducedMotion });
+  const play = () => { video.paused = false; video.readyState = 4; video.fire("playing"); };
+  const restore = () => Object.assign(globalThis, saved);
+  return { light, video, canvas, doc, player, toggle, draws, intervals, play, storage, restore };
+}
+
+test("環境光：開著、分頁在前景、影片在播、不是全螢幕時才持續更新", () => {
+  assert.equal(shouldRun({ enabled: true, playing: true }), true);
+  for (const off of [{ enabled: false }, { hidden: true }, { playing: false }, { fullscreen: true }]) {
+    assert.equal(shouldRun({ enabled: true, playing: true, ...off }), false, JSON.stringify(off));
+  }
+});
+
+test("環境光：影片開始播放後每 250 ms 畫一次 16×9；暫停、背景、全螢幕時停止，回來時繼續", () => {
+  const f = ambientFixture();
+  try {
+    assert.equal(f.canvas.width, 16);
+    assert.equal(f.canvas.height, 9);
+    assert.equal(f.intervals.size, 0, "還沒播放：不更新");
+    assert.equal(f.canvas.hidden, true, "還沒有畫面：不顯示");
+    f.play();
+    assert.equal(f.intervals.size, 1);
+    assert.equal([...f.intervals.values()][0].delay, AMBIENT_INTERVAL_MS);
+    assert.deepEqual(f.draws[0].slice(1), [0, 0, 16, 9]);
+    assert.equal(f.canvas.hidden, false);
+    f.video.paused = true;
+    f.video.fire("pause");
+    assert.equal(f.intervals.size, 0, "暫停：停止更新");
+    assert.equal(f.canvas.hidden, false, "最後一張留著");
+    f.video.paused = false;
+    f.video.fire("play");
+    assert.equal(f.intervals.size, 1);
+    f.doc.visibilityState = "hidden";
+    f.doc.fire("visibilitychange");
+    assert.equal(f.intervals.size, 0, "分頁在背景：停止");
+    f.doc.visibilityState = "visible";
+    f.doc.fire("visibilitychange");
+    assert.equal(f.intervals.size, 1);
+    f.doc.fullscreenElement = f.player;
+    f.doc.fire("fullscreenchange");
+    assert.equal(f.intervals.size, 0, "全螢幕：停止");
+    f.doc.fullscreenElement = null;
+    f.doc.fire("fullscreenchange");
+    assert.equal(f.intervals.size, 1);
+    f.video.fire("emptied");
+    f.video.paused = true;
+    f.video.fire("pause");
+    assert.equal(f.canvas.hidden, true, "沒有影音（停播、換場）：收起光暈");
+  } finally {
+    f.restore();
+  }
+});
+
+test("環境光：齒輪選單可以關閉，偏好記在這個瀏覽器；讀不到儲存時照常開著", () => {
+  const f = ambientFixture();
+  try {
+    f.play();
+    assert.equal(f.toggle.checked, true, "預設開");
+    f.toggle.checked = false;
+    f.toggle.fire("change");
+    assert.equal(f.intervals.size, 0);
+    assert.equal(f.canvas.hidden, true);
+    assert.equal(f.storage.data.get(AMBIENT_KEY), "off");
+  } finally {
+    f.restore();
+  }
+  const g = ambientFixture({ storage: memoryStorage({ [AMBIENT_KEY]: "off" }) });
+  try {
+    g.play();
+    assert.equal(g.toggle.checked, false);
+    assert.equal(g.intervals.size, 0);
+    assert.equal(g.draws.length, 0);
+  } finally {
+    g.restore();
+  }
+  assert.equal(loadAmbientEnabled({ getItem() { throw new Error("blocked"); } }), true);
+});
+
+test("環境光：減少動態時只取一次、不更新", () => {
+  const f = ambientFixture({ reducedMotion: true });
+  try {
+    f.play();
+    assert.equal(f.draws.length, 1);
+    assert.equal(f.intervals.size, 0);
+    f.video.fire("playing");
+    f.video.fire("loadeddata");
+    assert.equal(f.draws.length, 1, "之後不再畫");
+    assert.equal(f.canvas.hidden, false);
+  } finally {
+    f.restore();
+  }
+});
