@@ -1,0 +1,206 @@
+"""質感主題（PREMIUM-THEME.md）：深淺兩套主題的文字對比、Inter 字型的來源與雜湊、載入順序與打包清單。"""
+
+import hashlib
+import re
+import unittest
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+PAGES = ("broadcast", "channel_settings", "chat", "directory", "index", "login", "logout", "register",
+         "stress_crowd", "watch")
+
+# Inter 4.1（https://github.com/rsms/inter/releases/tag/v4.1，Inter-4.1.zip 裡的 web/InterVariable.woff2，OFL 1.1）。
+INTER_SHA256 = "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+INTER_LICENSE_SHA256 = "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+
+TEXT_TOKENS = ("text", "text-muted", "text-faint", "accent-text")
+BACKGROUND_TOKENS = ("bg", "surface", "surface-2", "surface-3")
+
+
+def read(path):
+    return (BASE_DIR / path).read_text(encoding="utf-8")
+
+
+def hex_variables(block):
+    return {name: value.lower() for name, value in re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6})\b", block)}
+
+
+def luminance(color):
+    channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(first, second):
+    high, low = sorted((luminance(first), luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def dark_tokens():
+    css = read("static/css/style.css")
+    return hex_variables(css[css.index(":root {"):].split("}", 1)[0])
+
+
+def light_blocks():
+    css = read("static/css/platform.css")
+    selected = re.search(r':root\[data-theme="light"\]\s*\{(.*?)\}', css, re.S).group(1)
+    system = re.search(r'@media \(prefers-color-scheme: light\)\s*\{\s*:root:not\(\[data-theme="dark"\]\)\s*\{(.*?)\}',
+                       css, re.S).group(1)
+    return selected, system
+
+
+class PremiumPaletteTests(unittest.TestCase):
+    def test_palettes_match_the_design(self):
+        dark = dark_tokens()
+        self.assertEqual({name: dark[name] for name in ("bg", "surface", "surface-2", "surface-3", "text", "text-muted",
+                                                        "text-faint", "accent", "accent-text", "live-badge", "gold")},
+                         {"bg": "#07070a", "surface": "#0f0f14", "surface-2": "#16151d", "surface-3": "#1e1b2e",
+                          "text": "#f4f4f6", "text-muted": "#a3a3b2", "text-faint": "#85859a", "accent": "#7c3aed",
+                          "accent-text": "#c4b5fd", "live-badge": "#e11d48", "gold": "#e9c77b"})
+        light = hex_variables(light_blocks()[0])
+        self.assertEqual({name: light[name] for name in ("bg", "surface", "surface-2", "surface-3", "text", "text-muted",
+                                                         "text-faint", "accent-text", "gold-ink", "gold-icon")},
+                         {"bg": "#f3f1f7", "surface": "#ffffff", "surface-2": "#f3f1f7", "surface-3": "#ede9fe",
+                          "text": "#120e1c", "text-muted": "#5e5870", "text-faint": "#6b6480", "accent-text": "#6d28d9",
+                          "gold-ink": "#8a5a12", "gold-icon": "#a86b12"})
+
+    def test_light_theme_blocks_are_identical(self):
+        # 依系統主題與使用者選擇的淺色主題必須相同，切換時才不會跳色。
+        selected, system = light_blocks()
+        normalize = lambda block: sorted(re.findall(r"(--[\w-]+):\s*([^;]+);", block))
+        self.assertEqual(normalize(selected), normalize(system))
+
+    def test_text_contrast_on_backgrounds_and_cards(self):
+        # 一般文字至少 4.5:1：每個文字色在頁面底色、卡片與兩層凸起的底色上都要夠。
+        light = hex_variables(light_blocks()[0])
+        for theme, tokens in (("dark", dark_tokens()), ("light", {**dark_tokens(), **light})):
+            for text in TEXT_TOKENS:
+                for background in BACKGROUND_TOKENS:
+                    with self.subTest(theme=theme, text=text, background=background):
+                        self.assertGreaterEqual(contrast(tokens[text], tokens[background]), 4.5)
+
+    def test_gold_amounts_and_fixed_white_text(self):
+        dark = dark_tokens()
+        light = {**dark, **hex_variables(light_blocks()[0])}
+        # 金額文字：黑色主題用香檳金，淺色主題用深金；兩者在卡片上都至少 4.5:1。
+        for background in BACKGROUND_TOKENS:
+            with self.subTest(theme="dark", background=background):
+                self.assertGreaterEqual(contrast(dark["gold"], dark[background]), 4.5)
+            with self.subTest(theme="light", background=background):
+                self.assertGreaterEqual(contrast(light["gold-ink"], light[background]), 4.5)
+                # #a86b12 只用在圖示與邊框：非文字元素至少 3:1。
+                self.assertGreaterEqual(contrast(light["gold-icon"], light[background]), 3)
+        # 白字：LIVE 標籤（兩套主題相同）與主要按鈕漸層的兩端。
+        self.assertGreaterEqual(contrast("#ffffff", dark["live-badge"]), 4.5)
+        gradient = re.search(r"--primary-gradient:\s*linear-gradient\(135deg,\s*(#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)",
+                             read("static/css/style.css"))
+        self.assertEqual(gradient.groups(), ("#7c3aed", "#c026d3"))
+        for stop in gradient.groups():
+            self.assertGreaterEqual(contrast("#ffffff", stop), 4.5)
+
+    def test_large_text_on_video_overlays(self):
+        # 大字（禮物名稱卡的金色漸層、×N）浮在影片的玻璃底上：底色取最亮的情況（玻璃 0.7 不透明疊在白色畫面上）。
+        glass = (18, 14, 28)
+        brightest = "#" + "".join(f"{round(channel * 0.7 + 255 * 0.3):02x}" for channel in glass)
+        for color in ("#f7e3b5", "#d4a651", "#e9c77b"):
+            with self.subTest(color=color):
+                self.assertGreaterEqual(contrast(color, brightest), 3)
+
+
+class PremiumFontTests(unittest.TestCase):
+    def test_inter_is_served_locally_with_a_pinned_hash(self):
+        font = (BASE_DIR / "static/fonts/InterVariable.woff2").read_bytes()
+        self.assertEqual(font[:4], b"wOF2")
+        self.assertEqual(hashlib.sha256(font).hexdigest(), INTER_SHA256)
+        license_text = (BASE_DIR / "static/fonts/Inter-LICENSE.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(license_text).hexdigest(), INTER_LICENSE_SHA256)
+        self.assertIn(b"SIL Open Font License, Version 1.1", license_text)
+
+    def test_font_face_and_stacks(self):
+        style = read("static/css/style.css")
+        face = re.search(r"@font-face\s*\{(.*?)\}", style, re.S).group(1)
+        self.assertIn('font-family: "Inter"', face)
+        self.assertIn('url("../fonts/InterVariable.woff2") format("woff2")', face)
+        self.assertIn("font-weight: 100 900", face)
+        self.assertIn("font-display: swap", face)
+        self.assertIn('--font-sans: "Inter", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;', style)
+        # 不從外部網站載入字型或圖片。
+        for path in ("static/css/style.css", "static/css/platform.css", "static/css/premium.css",
+                     "static/css/categories.css"):
+            with self.subTest(path=path):
+                css = read(path)
+                self.assertNotRegex(css, r"url\(\s*[\"']?(https?:)?//")
+                self.assertNotIn("@import", css)
+
+    def test_inter_version_is_documented(self):
+        guide = read("PREMIUM-THEME.md")
+        for fact in ("Inter 4.1", "https://github.com/rsms/inter/releases/tag/v4.1", INTER_SHA256, "OFL"):
+            self.assertIn(fact, guide)
+
+
+class PremiumWiringTests(unittest.TestCase):
+    def test_every_page_loads_premium_right_before_polish(self):
+        for name in PAGES:
+            with self.subTest(page=name):
+                head = read(f"templates/{name}.html").split("</head>", 1)[0]
+                links = re.findall(r'<link rel="stylesheet" href="[^"]*css/([\w-]+)\.css', head)
+                # polish.css 仍是最後一個（tests/test_ui_polish.py）；premium.css 在它前面、其他樣式之後。
+                self.assertEqual(links[-2:], ["premium", "polish"])
+                self.assertLess(head.index("_platform_head.html"), head.index("css/premium.css"))
+
+    def test_release_package(self):
+        package = read("deploy/package_release.py")
+        for name in ("static/css/premium.css", "static/fonts/InterVariable.woff2", "static/fonts/Inter-LICENSE.txt",
+                     "PREMIUM-THEME.md"):
+            with self.subTest(name=name):
+                self.assertIn(f'"{name}"', package)
+        self.assertIn('".woff2"', package)
+        # 設計稿只是參考，不打包上線：開發與正式兩種封裝都不含 docs/。
+        from deploy.package_release import release_files
+        for production in (False, True):
+            with self.subTest(production=production):
+                names = [name for _path, name in release_files(BASE_DIR, production=production)]
+                self.assertIn("static/fonts/InterVariable.woff2", names)
+                self.assertFalse([name for name in names if name.startswith("docs/")])
+
+    def test_design_references_are_kept_as_documents(self):
+        folder = BASE_DIR / "docs/design/premium"
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         ["Home.dc.html", "Light.dc.html", "Main.dc.html", "README.md"])
+        self.assertIn("不打包上線", (folder / "README.md").read_text(encoding="utf-8"))
+
+    def test_primary_buttons_use_the_gradient(self):
+        premium = read("static/css/premium.css")
+        block = premium.split("background: var(--primary-gradient);", 1)[0].rsplit("}", 1)[-1]
+        for selector in (".nav-golive", "#start-broadcast", "#gift-open", "#send-button", ".live-card-cta",
+                         '.auth-form button[type="submit"]'):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, block)
+        # 主播後台只有「開始直播」一個主按鈕（STUDIO-DASHBOARD.md）：聊天的「送出」不套漸層。
+        self.assertNotIn(".studio-page #send-button", block)
+        self.assertNotIn(".host-chat #send-button", block)
+
+    def test_reduced_motion_turns_transitions_off(self):
+        premium = read("static/css/premium.css")
+        self.assertIn("--ease-duration: 180ms;", read("static/css/style.css"))
+        motion = premium.split("@media (prefers-reduced-motion: reduce)", 1)
+        self.assertEqual(len(motion), 2)
+        self.assertIn("transition: none", motion[1])
+
+    def test_glass_has_a_solid_fallback(self):
+        premium = read("static/css/premium.css")
+        self.assertIn("backdrop-filter: var(--glass-blur);", premium)
+        fallback = premium.split("@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))", 1)
+        self.assertEqual(len(fallback), 2)
+        self.assertIn("background: var(--glass-solid);", fallback[1].split("\n}\n", 1)[0])
+
+    def test_gift_button_uses_a_line_icon(self):
+        # 不用 emoji 當圖示：資訊列的「送禮」改用網站的線條圖示。
+        page = read("templates/watch.html")
+        button = page.split('<button id="gift-open"', 1)[1].split("</button>", 1)[0]
+        self.assertIn("{{ icon('gift') }}送禮", button)
+        self.assertNotIn("🎁", button)
+
+
+if __name__ == "__main__":
+    unittest.main()

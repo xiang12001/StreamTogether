@@ -1,0 +1,291 @@
+/* 質感主題（PREMIUM-THEME.md，設計稿在 docs/design/premium/）：每一頁在 polish.css 之前、其他樣式之後載入。
+   顏色只用 style.css／platform.css 的變數，深淺主題自動一致；不改 id、不改 JavaScript 行為、不載入外部資源。
+   動畫統一 150～200ms ease-out（--ease-duration），prefers-reduced-motion 時關閉。 */
+
+/* ===== 全站：字型、數字、動畫 ===== */
+body {
+  font-family: var(--font-sans);
+}
+
+/* 時間、人數、金額用等寬數字，每秒更新時不跳動。 */
+time,
+#stream-uptime,
+#viewer-count,
+#stage-viewers,
+#live-card-viewers,
+#live-card-uptime,
+#gift-balance,
+.gift-rank-total,
+.category-count-text,
+.crowd-number,
+.stat-value,
+.chat-message time {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(a, button, .button, summary, input, select, textarea, .card, .category-card, .live-card) {
+  transition-duration: var(--ease-duration);
+  transition-timing-function: ease-out;
+}
+
+/* ===== 字級：區塊標題 26px/800、小標籤 12px/600 字距 0.12em ===== */
+.home-section-title,
+.directory-heading h2 {
+  font-size: 1.625rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.eyebrow,
+.sidebar-title,
+.live-card-meta dt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+/* ===== 卡片：一般 16px，大卡片 18px；淺色主題用陰影撐出層次 ===== */
+.card {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-shadow);
+}
+
+.live-card,
+.stream-info.card,
+.auth-card {
+  border-radius: var(--radius-xl);
+}
+
+/* ===== 按鈕 ===== */
+/* 主要按鈕（開始直播、送禮、立即觀看、送出）：紫到洋紅的漸層＋發光陰影。
+   主播後台依 STUDIO-DASHBOARD.md 只有「開始直播」一個主按鈕，聊天的「送出」仍是次要外觀。 */
+.account-nav .nav-golive,
+.studio-page .studio-golive #start-broadcast:not(:disabled),
+.stream-info #gift-open,
+.watch-chat #send-button:not(:disabled),
+.chat-page #send-button:not(:disabled),
+.home-actions .button:not(.secondary),
+.home-featured .live-card-cta,
+.category-empty .button,
+.auth-form button[type="submit"]:not(:disabled) {
+  border-color: transparent;
+  color: #fff;
+  background: var(--primary-gradient);
+  box-shadow: var(--primary-shadow);
+}
+
+.account-nav .nav-golive:hover,
+.studio-page .studio-golive #start-broadcast:not(:disabled):hover,
+.stream-info #gift-open:hover,
+.watch-chat #send-button:not(:disabled):hover,
+.chat-page #send-button:not(:disabled):hover,
+.home-actions .button:not(.secondary):hover,
+.live-card:hover .live-card-cta,
+.category-empty .button:hover,
+.auth-form button[type="submit"]:not(:disabled):hover {
+  color: #fff;
+  background: var(--primary-gradient-hover);
+}
+
+/* 次要按鈕：透明（淺色主題是白底）加細邊線。 */
+button.secondary-button,
+.button.secondary {
+  border-color: var(--border-strong);
+  background: var(--secondary-bg);
+}
+
+button.secondary-button:hover:not(:disabled),
+.button.secondary:hover {
+  background: var(--secondary-bg-hover);
+}
+
+:root[data-theme="light"] :is(button.secondary-button, .button.secondary):not(:disabled) {
+  box-shadow: 0 1px 2px rgba(30, 16, 60, 0.06);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) :is(button.secondary-button, .button.secondary):not(:disabled) {
+    box-shadow: 0 1px 2px rgba(30, 16, 60, 0.06);
+  }
+}
+
+/* ===== 頂部導覽：半透明玻璃 ===== */
+.account-nav {
+  border-bottom: 1px solid var(--border);
+  background: var(--nav-bg);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+
+.account-nav .brand-mark {
+  border-radius: 9px;
+  background: linear-gradient(135deg, #8b5cf6, #e879f9);
+  box-shadow: 0 0 24px rgba(139, 92, 246, 0.45);
+}
+
+.account-nav .brand-name {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.account-nav .nav-links a {
+  border-radius: 8px;
+}
+
+.account-nav .nav-links a[aria-current="page"] {
+  color: var(--text);
+  background: var(--secondary-bg-hover);
+}
+
+/* ===== 發光點：LIVE 標籤本身用 --live-badge（style.css、media.css），旁邊的紅點用 --live-glow ===== */
+.category-card .live-dot,
+.category-stream-live::before,
+.sidebar-viewers::before {
+  background: var(--live-glow);
+  box-shadow: 0 0 10px var(--live-glow);
+}
+
+/* ===== 播放器：圓角 18px，1px 細邊加深色陰影 ===== */
+.live-page .video-stage {
+  border-radius: var(--radius-xl);
+  box-shadow: var(--player-shadow);
+}
+
+.live-page .video-stage > :is(.reaction-layer, .danmaku-layer) {
+  border-radius: var(--radius-xl);
+}
+
+/* ===== 玻璃質感：聊天室與浮在影片上的元素 ===== */
+.watch-chat {
+  border-color: var(--glass-border);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.stage-viewers,
+.watch-page .quality-badge,
+.watch-page .chat-expand {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--overlay-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.stage-live .badge,
+.stage-viewers {
+  border-radius: 7px;
+  letter-spacing: 0.08em;
+}
+
+/* 不支援 backdrop-filter 的瀏覽器：改用不透明底，文字對比不變。 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .watch-chat {
+    background: var(--glass-solid);
+  }
+
+  .stage-viewers,
+  .watch-page .quality-badge,
+  .watch-page .chat-expand {
+    background: #120e1c;
+  }
+
+  .account-nav {
+    background: var(--bg);
+  }
+}
+
+/* ===== 觀看頁資訊列：標題 26px/800 ===== */
+.stream-info .streamer-title h1 {
+  font-size: 1.625rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.stream-info #gift-open {
+  font-weight: 700;
+}
+
+/* ===== 首頁：精選直播（左大圖、右標題）與區塊標題 ===== */
+.home-featured .live-card {
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+}
+
+.home-featured .live-card-preview {
+  border-radius: var(--radius-xl);
+  box-shadow: var(--player-shadow);
+}
+
+@media (min-width: 60rem) {
+  .home-featured .live-card {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: center;
+    gap: var(--space-6);
+  }
+
+  /* 首頁精選標題：44px/900，字距 -0.03em。 */
+  .home-featured .live-card h2 {
+    font-size: clamp(2rem, 3.4vw, 2.75rem);
+    font-weight: 900;
+    letter-spacing: -0.03em;
+    line-height: 1.12;
+  }
+}
+
+/* ===== 登入與註冊 ===== */
+.auth-card {
+  box-shadow: var(--card-shadow);
+}
+
+/* ===== 不用 emoji 當圖示：聊天輸入框旁的「送禮」與「表情」改用網站的線條圖示 =====
+   路徑和 templates/_icons.html 的 gift、smile 相同，內嵌在 CSS 裡（data URI，不是外部檔案），以 mask 用目前的文字顏色畫。
+   範本裡的 😊 仍在（aria-hidden，名稱在按鈕的 aria-label），只是畫面上換成線條圖示。 */
+:root {
+  --icon-gift: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8h17v4h-17z'/%3E%3Cpath d='M5 12v8h14v-8'/%3E%3Cpath d='M12 8v12'/%3E%3Cpath d='M12 8C10.5 5 7 4.5 7 6.5S10 8 12 8z'/%3E%3Cpath d='M12 8c1.5-3 5-3.5 5-1.5S14 8 12 8z'/%3E%3C/svg%3E");
+  --icon-smile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21a9 9 0 1 0 0-18a9 9 0 1 0 0 18z'/%3E%3Cpath d='M8.5 14a4 4 0 0 0 7 0'/%3E%3Cpath d='M9 9.5h.01'/%3E%3Cpath d='M15 9.5h.01'/%3E%3C/svg%3E");
+  --icon-crown: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8l4.5 3.5L12 5l4.5 6.5L21 8l-2 10H5z'/%3E%3C/svg%3E");
+}
+
+.watch-chat .gift-toggle::before,
+#chat-form .emoji-toggle::before {
+  content: "";
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  background: currentColor;
+  -webkit-mask: var(--icon-gift) center / contain no-repeat;
+  mask: var(--icon-gift) center / contain no-repeat;
+}
+
+#chat-form .emoji-toggle::before {
+  -webkit-mask-image: var(--icon-smile);
+  mask-image: var(--icon-smile);
+}
+
+#chat-form .emoji-toggle > span[aria-hidden="true"] {
+  display: none;
+}
+
+/* 送禮按鈕：金色細邊與金色圖示（淺色主題的圖示用 --gold-icon）。 */
+.watch-chat .gift-toggle {
+  border-color: var(--gold-line);
+  color: var(--gold-icon, var(--gold));
+  background: var(--gold-soft);
+}
+
+.watch-chat .gift-toggle:hover:not(:disabled) {
+  color: var(--gold-icon, var(--gold-light));
+  background: var(--gold-soft);
+}
+
+/* ===== 動畫：減少動態時關閉 ===== */
+@media (prefers-reduced-motion: reduce) {
+  :where(a, button, .button, summary, input, select, textarea, .card, .category-card, .live-card) {
+    transition: none;
+  }
+}

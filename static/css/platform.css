@@ -1,54 +1,75 @@
 /* PR19 共用介面層：保留原播放器、聊天與控制項的結構及事件 id。 */
 :root {
-  --nav-bg: rgba(15, 15, 20, 0.96);
+  --nav-bg: rgba(7, 7, 10, 0.85);
+  /* 金額文字：黑色主題用香檳金，淺色主題用深金（對比至少 4.5:1） */
   --gold-ink: var(--gold);
   --page-max: 94rem;
   --topbar-h: 64px;
 }
 
-/* 未執行 JavaScript 時也依照系統主題；使用者選擇後由 data-theme 固定。 */
+/* 淺色「珍珠灰紫」（PREMIUM-THEME.md）：卡片是白底，用 --card-shadow 撐出層次；文字對比由 tests/test_premium_theme.py 檢查。
+   未執行 JavaScript 時也依照系統主題；使用者選擇後由 data-theme 固定。兩段的值必須相同。 */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #f5f6fa;
+    --bg: #f3f1f7;
     --surface: #ffffff;
-    --surface-2: #eef0f6;
-    --surface-3: #e2e6ef;
-    --border: #d8dce6;
-    --border-strong: #bcc3d2;
-    --text: #171b29;
-    --text-muted: #505a70;
-    --text-faint: #5a6477;
-    --accent-text: #6328ca;
-    --accent-soft: rgba(104, 42, 202, 0.08);
+    --surface-2: #f3f1f7;
+    --surface-3: #ede9fe;
+    --border: rgba(30, 16, 60, 0.08);
+    --border-strong: rgba(30, 16, 60, 0.14);
+    --text: #120e1c;
+    --text-muted: #5e5870;
+    --text-faint: #6b6480;
+    --accent-text: #6d28d9;
+    --accent-soft: rgba(139, 92, 246, 0.1);
+    --secondary-bg: #ffffff;
+    --secondary-bg-hover: #f7f5fb;
     --success: #137342;
     --live: #c52c38;
     --danger: #b42332;
-    --gold-ink: #8b5b00;
-    --nav-bg: rgba(255, 255, 255, 0.96);
-    --shadow-card: 0 6px 24px rgba(31, 41, 66, 0.07);
+    /* 深金只用在文字；#a86b12 只用在圖示與邊框 */
+    --gold-ink: #8a5a12;
+    --gold-line: rgba(168, 107, 18, 0.35);
+    --gold-icon: #a86b12;
+    --nav-bg: rgba(243, 241, 247, 0.85);
+    --shadow-card: 0 6px 24px rgba(30, 16, 60, 0.08);
+    --card-shadow: 0 4px 16px rgba(30, 16, 60, 0.06);
+    --player-shadow: 0 0 0 1px rgba(30, 16, 60, 0.08), 0 30px 80px rgba(46, 16, 101, 0.28);
+    --glass-bg: rgba(251, 250, 253, 0.78);
+    --glass-solid: #fbfafd;
+    --glass-border: rgba(30, 16, 60, 0.08);
   }
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f5f6fa;
+  --bg: #f3f1f7;
   --surface: #ffffff;
-  --surface-2: #eef0f6;
-  --surface-3: #e2e6ef;
-  --border: #d8dce6;
-  --border-strong: #bcc3d2;
-  --text: #171b29;
-  --text-muted: #505a70;
-  --text-faint: #5a6477;
-  --accent-text: #6328ca;
-  --accent-soft: rgba(104, 42, 202, 0.08);
+  --surface-2: #f3f1f7;
+  --surface-3: #ede9fe;
+  --border: rgba(30, 16, 60, 0.08);
+  --border-strong: rgba(30, 16, 60, 0.14);
+  --text: #120e1c;
+  --text-muted: #5e5870;
+  --text-faint: #6b6480;
+  --accent-text: #6d28d9;
+  --accent-soft: rgba(139, 92, 246, 0.1);
+  --secondary-bg: #ffffff;
+  --secondary-bg-hover: #f7f5fb;
   --success: #137342;
   --live: #c52c38;
   --danger: #b42332;
-  --gold-ink: #8b5b00;
-  --nav-bg: rgba(255, 255, 255, 0.96);
-  --shadow-card: 0 6px 24px rgba(31, 41, 66, 0.07);
+  --gold-ink: #8a5a12;
+  --gold-line: rgba(168, 107, 18, 0.35);
+  --gold-icon: #a86b12;
+  --nav-bg: rgba(243, 241, 247, 0.85);
+  --shadow-card: 0 6px 24px rgba(30, 16, 60, 0.08);
+  --card-shadow: 0 4px 16px rgba(30, 16, 60, 0.06);
+  --player-shadow: 0 0 0 1px rgba(30, 16, 60, 0.08), 0 30px 80px rgba(46, 16, 101, 0.28);
+  --glass-bg: rgba(251, 250, 253, 0.78);
+  --glass-solid: #fbfafd;
+  --glass-border: rgba(30, 16, 60, 0.08);
 }
 
 .account-nav {
@@ -98,15 +119,15 @@ textarea { resize: vertical; }
 
 /* 深底影音疊加保持原配色。淺色聊天室改用深色名字，避免原深色主題色盤失去對比。 */
 :root[data-theme="light"] .chat-message .message-nickname {
-  color: #6328ca !important;
+  color: #6d28d9 !important;
 }
-:root[data-theme="light"] .chat-message .message-guest { color: #505a70 !important; }
+:root[data-theme="light"] .chat-message .message-guest { color: #5e5870 !important; }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .chat-message .message-nickname { color: #6328ca !important; }
-  :root:not([data-theme="dark"]) .chat-message .message-guest { color: #505a70 !important; }
+  :root:not([data-theme="dark"]) .chat-message .message-nickname { color: #6d28d9 !important; }
+  :root:not([data-theme="dark"]) .chat-message .message-guest { color: #5e5870 !important; }
 }
-.live-page .danmaku { color: #ececf1; }
-.live-page .gift-alert { color: #ececf1; --gold: #f5b942; }
+.live-page .danmaku { color: #f4f4f6; }
+.live-page .gift-alert { color: #f4f4f6; --gold: #e9c77b; --gold-ink: #e9c77b; }
 .live-page .gift-balance strong,
 .live-page .gift-rank-total,
 .chat-gift .message-content,

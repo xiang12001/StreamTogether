@@ -39,12 +39,13 @@ class MentionStyleTests(unittest.TestCase):
         base = Path(__file__).resolve().parents[1]
         style = (base / "static/css/style.css").read_text(encoding="utf-8")
         chat_css = (base / "static/css/chat.css").read_text(encoding="utf-8")
-        self.assertIn("--accent-soft: rgba(124, 58, 237, 0.16);", style, "提及底色改了，請同步更新這個對比測試")
+        # 質感主題（PREMIUM-THEME.md）把 --accent-soft 改成設計稿的 rgba(139, 92, 246, 0.12)。
+        self.assertIn("--accent-soft: rgba(139, 92, 246, 0.12);", style, "提及底色改了，請同步更新這個對比測試")
         mention_rule = chat_css.split(".chat-message.chat-mention {", 1)[1].split("}", 1)[0]
         self.assertIn("background: var(--accent-soft);", mention_rule)
         tokens = css_tokens()
         # 提及列：--accent-soft 疊在聊天區底色上（觀眾頁、/chat、主播後台的訊息區都是 --bg）。
-        background = blend((124, 58, 237, 0.16), tokens["--bg"])
+        background = blend((139, 92, 246, 0.12), tokens["--bg"])
         for color in (*NAME_COLORS, tokens["--text-muted"], tokens["--text"]):
             with self.subTest(color=color):
                 self.assertGreaterEqual(contrast(color, background), 5.0)

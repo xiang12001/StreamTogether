@@ -9,3 +9,5 @@
 # AR 禮物特效的 MediaPipe wasm 與模型（雜湊由 tests/test_ar_vendor.py 鎖定，不能做換行轉換）。
 *.wasm binary
 *.tflite binary
+# Inter 字型（雜湊由 tests/test_premium_theme.py 鎖定，不能做換行轉換）。
+*.woff2 binary

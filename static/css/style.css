@@ -1,45 +1,61 @@
-/* StreamTogether 全站設計變數與共用元件；各頁樣式只引用這裡的變數，不另寫顏色值。 */
+/* StreamTogether 全站設計變數與共用元件；各頁樣式只引用這裡的變數，不另寫顏色值。
+   質感主題（PREMIUM-THEME.md）：黑色「黑曜石」是預設，淺色「珍珠灰紫」在 platform.css；細節在 premium.css。 */
+
 :root {
   color-scheme: dark;
 
-  /* 底色：頁面 → 卡片 → 輸入框／次要按鈕 → hover */
-  --bg: #0f0f14;
-  --surface: #18181f;
-  --surface-2: #22222c;
-  --surface-3: #2c2c38;
-  --border: #2e2e3a;
-  --border-strong: #3d3d4c;
+  /* 底色：頁面 → 卡片 → 輸入框／次要按鈕 → hover（黑曜石） */
+  --bg: #07070a;
+  --surface: #0f0f14;
+  --surface-2: #16151d;
+  --surface-3: #1e1b2e;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
 
-  /* 文字 */
-  --text: #ececf1;
-  --text-muted: #a1a1b3;
-  --text-faint: #8a8a9a;
+  /* 文字：在四種底色上的對比都至少 4.5:1（tests/test_premium_theme.py） */
+  --text: #f4f4f6;
+  --text-muted: #a3a3b2;
+  --text-faint: #85859a;
 
   /* 品牌色：白字對比約 5.7:1 */
   --accent: #7c3aed;
   --accent-hover: #6d28d9;
-  --accent-text: #b79cff;
-  --accent-soft: rgba(124, 58, 237, 0.16);
+  --accent-text: #c4b5fd;
+  --accent-soft: rgba(139, 92, 246, 0.12);
+
+  /* 主要按鈕（開始直播、送禮、立即觀看、送出）：漸層兩端的白字對比都至少 4.5:1 */
+  --primary-gradient: linear-gradient(135deg, #7c3aed, #c026d3);
+  --primary-gradient-hover: linear-gradient(135deg, #8b5cf6, #d946ef);
+  --primary-shadow: 0 8px 28px rgba(168, 85, 247, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  /* 次要按鈕：透明底加細邊線 */
+  --secondary-bg: rgba(255, 255, 255, 0.04);
+  --secondary-bg-hover: rgba(255, 255, 255, 0.09);
 
   /* 狀態色 */
   --live: #ef4444;
   --live-soft: rgba(239, 68, 68, 0.16);
-  /* LIVE 標籤底色：白字對比約 5.4:1，深淺主題相同 */
-  --live-badge: #d11f2e;
+  /* LIVE 標籤底色：白字對比約 4.7:1，深淺主題相同；旁邊的發光點用 --live-glow */
+  --live-badge: #e11d48;
+  --live-glow: #ff375f;
   --success: #22c55e;
   --success-soft: rgba(34, 197, 94, 0.14);
   --danger: #f87171;
   --danger-strong: #dc2626;
   --danger-soft: rgba(248, 113, 113, 0.12);
-  --gold: #f5b942;
-  --gold-soft: rgba(245, 185, 66, 0.14);
+  /* 香檳金（禮物與金額）：--gold 是填色與黑色主題的文字，金額用 --gold-gradient */
+  --gold: #e9c77b;
+  --gold-light: #f7e3b5;
+  --gold-deep: #d4a651;
+  --gold-line: rgba(233, 199, 123, 0.35);
+  --gold-gradient: linear-gradient(90deg, #f7e3b5, #d4a651);
+  --gold-soft: rgba(233, 199, 123, 0.14);
   /* 聊天室「主播」徽章底色：白字對比約 6.5:1 */
   --broadcaster: #b91c1c;
   --silver: #c7cbd6;
   --bronze: #d08a5a;
 
-  /* 字體：只用系統字體，不載入外部字型 */
-  --font-sans: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* 字體：英數用 Inter（下方 @font-face），中文用系統字體；不載入外部字型 */
+  --font-sans: "Inter", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --fs-xs: 0.75rem;
   --fs-sm: 0.875rem;
@@ -48,10 +64,11 @@
   --fs-xl: 1.75rem;
   --fs-hero: clamp(2rem, 6vw, 3.25rem);
 
-  /* 圓角 */
+  /* 圓角：播放器與大卡片 18px、一般卡片 16px、按鈕與輸入框 12px、標籤 999px */
   --radius-sm: 6px;
-  --radius: 10px;
+  --radius: 12px;
   --radius-lg: 16px;
+  --radius-xl: 18px;
   --radius-pill: 999px;
 
   /* 間距：4px 基準 */
@@ -64,13 +81,38 @@
   --space-7: 48px;
 
   --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.35);
+  /* 一般卡片：黑色主題靠細邊線，淺色主題靠陰影撐出層次（platform.css） */
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  /* 播放器：1px 細邊加深色陰影 */
+  --player-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 30px 80px rgba(0, 0, 0, 0.6);
+  /* 玻璃質感：聊天室與浮在影片上的元素；不支援 backdrop-filter 時改用 --glass-solid（premium.css） */
+  --glass-bg: rgba(16, 15, 22, 0.72);
+  --glass-solid: #121119;
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-blur: blur(18px);
+  /* 影片上的玻璃元素（兩套主題相同，因為底下永遠是影片） */
+  --overlay-glass: rgba(18, 14, 28, 0.7);
+  /* 動畫：統一 150～200ms ease-out；prefers-reduced-motion 時關閉（premium.css） */
+  --ease-duration: 180ms;
   --focus-ring: 0 0 0 3px rgba(124, 58, 237, 0.55);
   --topbar-h: 56px;
   --page-max: 88rem;
 
   font-family: var(--font-sans);
+  /* Inter 的小寫 l 帶尾巴、大寫 I 加襯線，帳號名稱裡的 l 與 I 比較好分辨 */
+  font-feature-settings: "cv05", "cv08";
   color: var(--text);
   background: var(--bg);
+}
+
+/* 英數字型 Inter 4.1（OFL，static/fonts/Inter-LICENSE.txt）：網站自己提供，不從外部載入；
+   一個可變字型檔涵蓋 100～900 的粗細。中文沒有 Inter 的字形，自動改用 --font-sans 後面的系統字體。 */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/InterVariable.woff2") format("woff2");
 }
 
 *,
