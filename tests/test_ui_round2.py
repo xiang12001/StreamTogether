@@ -146,14 +146,21 @@ class WatchLayoutTests(unittest.TestCase):
                 self.assertNotIn("cohost-request", card)
 
     def test_card_order(self):
-        markers = ['class="interact-card card"', 'id="song-panel"', 'id="poll-panel"', 'id="gift-board-heading"',
-                   'id="playback-heading"', 'id="latency-card"', 'id="watch-stats"']
+        # 質感播放器（PREMIUM-PLAYER.md）：「播放狀態」卡片拿掉（狀態與重新連線在影片中央），
+        # 「實測延遲」與「連線數據」搬進播放器的「詳細統計資料」面板；影片下方其餘卡片的順序不變。
+        markers = ['class="interact-card card"', 'id="song-panel"', 'id="poll-panel"', 'id="gift-board-heading"']
         for role, page in self.pages.items():
             details = page.split('<div class="watch-details">', 1)[1]
             positions = [details.index(marker) for marker in markers]
             with self.subTest(role=role):
                 self.assertEqual(positions, sorted(positions))
                 self.assertLess(details.index('id="cohost-guest"'), positions[0], "連麥卡片（只在連麥時顯示）在最前面")
+                player = page.split('id="watch-player"', 1)[1].split('class="player-bar"', 1)[0]
+                self.assertIn('id="playback-heading"', player)
+                panel = player.split('id="stats-panel"', 1)[1]
+                self.assertLess(panel.index('id="latency-card"'), panel.index('id="watch-stats"'))
+                for moved in ('id="playback-heading"', 'id="latency-card"', 'id="watch-stats"'):
+                    self.assertNotIn(moved, details)
 
     def test_stats_collapsed_and_latency_help_folded(self):
         for role, page in self.pages.items():

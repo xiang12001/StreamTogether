@@ -468,6 +468,233 @@
   }
 }
 
+/* ===== 詳細統計資料：播放器左上角的玻璃面板（齒輪選單的開關，player-controls.js） =====
+   面板裡是原本的「實測延遲」與「連線數據」兩張卡片：在面板裡重新設定顏色變數，兩套主題都是深色玻璃上的淺色字。 */
+#watch-player .stats-panel {
+  --text: #f4f4f6;
+  --text-muted: #c9c3d9;
+  --text-faint: #b9b4c8;
+  --accent-text: #c4b5fd;
+  --surface: transparent;
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --surface-3: rgba(255, 255, 255, 0.1);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  z-index: 5;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  width: min(23rem, calc(100% - 24px));
+  max-height: calc(100% - 52px - 64px);
+  overflow: auto;
+  padding: 10px 12px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  color: var(--text);
+  background: rgba(18, 14, 28, 0.84);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+
+#watch-player .stats-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#watch-player .stats-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#watch-player .stats-panel .stats-close {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: #c9c3d9;
+  background: transparent;
+  box-shadow: none;
+}
+
+#watch-player .stats-panel .stats-close:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#watch-player .stats-panel .card {
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text);
+  background: transparent;
+  box-shadow: none;
+}
+
+#watch-player .stats-panel .card-title,
+#watch-player .stats-panel .media-stats > summary {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+#watch-player .stats-panel .media-status {
+  padding: 0;
+  background: transparent;
+}
+
+/* 畫質與延遲徽章：預設不顯示，「詳細統計資料」打開時才顯示（有沒有內容仍由 quality-badge.js 決定）。 */
+#watch-page:not([data-stats="on"]) .quality-badge {
+  display: none;
+}
+
+/* 應援棒旁的「影像延遲／伺服器回應」：只在有模擬觀眾（壓力測試）或「詳細統計資料」打開時顯示。 */
+#watch-page:not([data-stats="on"]) .crowd-layer:not([data-sims="on"]) .crowd-metrics {
+  display: none;
+}
+
+/* ===== 播放狀態：只在斷線時出現在影片中央（watch.js 的 data-link） =====
+   其他時候只留給螢幕閱讀器（狀態文字是 role="status"），「重新連線」收起來、不能聚焦。 */
+#watch-player .stage-alert {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(26rem, calc(100% - 32px));
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  color: #f4f4f6;
+  background: rgba(18, 14, 28, 0.86);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+#watch-player .stage-alert:not(:has(#watch-status[data-link="down"])) {
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  box-shadow: none;
+  transform: none;
+}
+
+#watch-player .stage-alert:not(:has(#watch-status[data-link="down"])) #retry-watch {
+  display: none;
+}
+
+#watch-player .stage-alert .media-status {
+  margin: 0;
+  padding: 0;
+  color: #f4f4f6;
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+#watch-player .stage-alert .media-error {
+  margin: 0;
+  color: #fca5a5;
+}
+
+#watch-player .stage-alert #retry-watch:not(:disabled) {
+  border-color: transparent;
+  color: #ffffff;
+  background: var(--primary-gradient);
+  box-shadow: var(--primary-shadow);
+}
+
+/* 主播關鏡頭或靜音：影片上方的小提示（watch.js 的 data-camera／data-mic）；兩個都開著時只留給螢幕閱讀器。 */
+#watch-player .stage-media-state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+#watch-player .stage-media-state:is([data-camera="false"], [data-mic="false"]) {
+  top: 14px;
+  left: 50%;
+  z-index: 3;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 5px 12px;
+  overflow: visible;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  color: #f4f4f6;
+  background: rgba(18, 14, 28, 0.8);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  clip: auto;
+  font-size: 12px;
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+/* ===== 觀看頁的聊天室與送禮選單（範本的 tidy_chat） ===== */
+/* 連線狀態只在沒連上時顯示（chat.js 的 data-connected）。 */
+.watch-chat #connection-status[data-connected="true"] {
+  display: none;
+}
+
+/* 字數只在超過 160 字時顯示（player-controls.js 的 data-show）；操作說明只留給螢幕閱讀器，整列跟著收起。 */
+.watch-chat .composer-footer:not(:has(#character-count[data-show="true"])) {
+  display: none;
+}
+
+.watch-chat .gift-demo-note {
+  margin: 2px 0 0;
+  color: var(--text-faint);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 影片下方只剩頻道資料時：單房間沒有頻道資料，整列不佔位置。 */
+.watch-page .details-top:not(:has(*)) {
+  display: none;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #watch-player .stats-panel,
+  #watch-player .stage-alert,
+  #watch-player .stage-media-state:is([data-camera="false"], [data-mic="false"]) {
+    background: #120e1c;
+  }
+}
+
 /* ===== 控制列出現時 ===== */
 /* 應援棒開著時人海變暗，控制列的圖示看得清楚；字幕往上讓位。 */
 #watch-player .crowd-canvas {

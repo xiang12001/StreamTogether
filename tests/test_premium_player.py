@@ -100,6 +100,81 @@ class PremiumPlayerPageTests(unittest.TestCase):
                 # 選單裡不能有 <section>：測試與版面都以控制列後的第一個 </section> 當作播放器的結尾。
                 self.assertNotIn("<section", menu)
 
+    def test_gear_menu_holds_every_player_setting(self):
+        # 齒輪選單：畫質、低延遲播放、語音朗讀、提示音、顯示應援棒、詳細統計資料（環境光在第三階段加入）。
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                menu = page.split('id="quality-menu"', 1)[1].split("</details>", 1)[0]
+                order = [menu.index(marker) for marker in ('id="quality-select"', 'id="low-latency"', 'id="tts-toggle"',
+                                                         'id="notify-sound"', 'id="crowd-toggle"', 'id="stats-toggle"')]
+                self.assertEqual(order, sorted(order))
+                for marker in ('id="low-latency"', 'id="low-latency-note"', 'id="stats-toggle"'):
+                    self.assertEqual(page.count(marker), 1, f"{marker} 只在齒輪選單裡")
+                self.assertRegex(menu, r'<input id="stats-toggle" type="checkbox" aria-controls="stats-panel">\s*<span>詳細統計資料</span>')
+
+    def test_stats_panel_holds_the_latency_and_connection_cards(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                stage = page.split('<div class="video-stage">', 1)[1].split('class="player-bar"', 1)[0]
+                panel = stage.split('<div id="stats-panel" class="stats-panel"', 1)[1]
+                self.assertTrue(panel.startswith(' role="group" aria-labelledby="stats-panel-heading" hidden>'), "預設關")
+                self.assertRegex(panel, r'<button id="stats-close"[^>]*aria-label="關閉詳細統計資料"[^>]*title="關閉詳細統計資料"')
+                for marker in ('id="latency-card"', 'id="latency-status"', 'id="latency-results"', 'id="watch-stats"',
+                               'id="stat-latency"', 'id="stat-rtt"', 'id="stat-buffer-target"'):
+                    self.assertIn(marker, panel)
+                    self.assertEqual(page.count(marker), 1, marker)
+
+    def test_playback_card_is_gone_and_its_parts_live_on_the_video(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                stage = page.split('<div class="video-stage">', 1)[1].split('class="player-bar"', 1)[0]
+                details = page.split('<div class="watch-details">', 1)[1]
+                self.assertNotIn("streamer-card", details)
+                self.assertNotIn("playback-note", page)
+                alert = stage.split('<div class="stage-alert"', 1)[1].split("</div>", 1)[0]
+                order = [alert.index(marker) for marker in ('id="playback-heading"', 'id="watch-status"', 'id="watch-error"',
+                                                          'id="retry-watch"')]
+                self.assertEqual(order, sorted(order))
+                self.assertIn('<p id="media-state" class="stage-media-state">', stage)
+                # 影片下方保留：資訊列、表情反應、點歌、投票、排行榜、頻道資料。
+                for marker in ('class="interact-card card"', 'id="song-panel"', 'id="poll-panel"', 'id="gift-leaderboard"',
+                               'class="details-top"'):
+                    self.assertIn(marker, details)
+
+    def test_watch_chat_is_tidied_but_other_pages_keep_their_chat(self):
+        user = self.pages["user"]
+        chat = user.split('id="watch-chat"', 1)[1].split('<div class="watch-details">', 1)[0]
+        self.assertNotIn("history-note", chat)
+        self.assertNotIn("chat-account", chat)
+        self.assertIn('placeholder="以 premium_viewer 的身分聊天…"', chat)
+        self.assertIn('<p id="message-help" class="visually-hidden">', chat, "操作說明只留給螢幕閱讀器")
+        self.assertIn('<output id="character-count" for="content">0 / 200 字</output>', chat)
+        # 送禮選單：底部說明縮成一行；餘額列不再重複。
+        popover = chat.split('id="gift-panel"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('<p class="stats-note gift-demo-note">Demo 模擬金額，不會真的付款</p>', popover)
+        self.assertNotIn("demo-money-note", popover)
+        self.assertNotIn("每個帳號預設", popover)
+        # 聊天室頁（/chat）沒有 tidy_chat：說明與發言帳號照舊。
+        page = login_user(self.app, username="chat_page_viewer").get("/chat").get_data(as_text=True)
+        self.assertIn("history-note", page)
+        self.assertIn("發言帳號", page)
+        self.assertIn("想說些什麼？輸入 @ 可以提及最近發言的人", page)
+
+    def test_page_scripts_only_gain_hooks(self):
+        watch = read("static/js/watch.js")
+        # data-link（影片中央的播放狀態只在斷線時出現）與 data-camera／data-mic（主播關鏡頭或靜音的小提示）。
+        self.assertIn("status.dataset.link = state;", watch)
+        self.assertIn("mediaState.dataset.camera = String(cameraOn);", watch)
+        self.assertEqual(watch.count('markLink("down")'), 7)
+        # Codex 的 tests/test_media_pages.mjs 把 watch.js 當成 data: 模組載入，只認得原本的 import。
+        self.assertNotIn("player-controls", watch)
+        self.assertNotIn("control-label.js", watch)
+        crowd = read("static/js/crowd-lightsticks.js")
+        self.assertIn('this.el.root.dataset.sims = simCount > 0 ? "on" : "off";', crowd)
+        chat = read("static/js/chat.js")
+        self.assertIn('part("gift-line-amount"', chat)
+        self.assertIn('icon.setAttribute?.("aria-hidden", "true");', chat)
+
     def test_release_package_includes_new_files(self):
         package = read("deploy/package_release.py")
         for name in ("static/js/player-controls.js", "static/css/premium-player.css", "PREMIUM-PLAYER.md"):
@@ -128,6 +203,18 @@ class PremiumPlayerStyleTests(unittest.TestCase):
 
     def test_crowd_dims_while_the_bar_is_visible(self):
         self.assertRegex(self.css, r"#watch-player:not\(\.is-idle\) \.crowd-canvas \{\s*opacity: 0\.45;")
+
+    def test_state_dependent_parts(self):
+        css = self.css
+        self.assertRegex(css, r'#watch-page:not\(\[data-stats="on"\]\) \.quality-badge \{\s*display: none;')
+        self.assertRegex(css, r'#watch-page:not\(\[data-stats="on"\]\) \.crowd-layer:not\(\[data-sims="on"\]\) \.crowd-metrics \{\s*display: none;')
+        self.assertIn('.stage-alert:not(:has(#watch-status[data-link="down"])) #retry-watch', css)
+        self.assertIn('.stage-media-state:is([data-camera="false"], [data-mic="false"])', css)
+        self.assertRegex(css, r'\.watch-chat #connection-status\[data-connected="true"\] \{\s*display: none;')
+        self.assertIn('.watch-chat .composer-footer:not(:has(#character-count[data-show="true"]))', css)
+        premium = read("static/css/premium.css")
+        self.assertRegex(premium, r"\.chat-gift \.gift-line-icon \{\s*display: none;")
+        self.assertRegex(premium, r"\.chat-gift \.gift-line-amount \{\s*white-space: nowrap;")
 
     def test_watch_css_no_longer_floats_the_old_bar(self):
         watch = read("static/css/watch.css")

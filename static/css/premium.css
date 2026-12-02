@@ -345,6 +345,16 @@ button.secondary-button:hover:not(:disabled),
   mask: var(--icon-crown) center / contain no-repeat;
 }
 
+/* 禮物行的三段（chat.js，PREMIUM-PLAYER.md）：開頭的 🎁 是裝飾（aria-hidden），畫面上收起，只留皇冠線條圖示與禮物本身；
+   金額「（NT$10）」不拆到兩行。 */
+.chat-gift .gift-line-icon {
+  display: none;
+}
+
+.chat-gift .gift-line-amount {
+  white-space: nowrap;
+}
+
 :root[data-theme="light"] .chat-message.chat-gift {
   background: linear-gradient(90deg, rgba(212, 166, 81, 0.18), rgba(212, 166, 81, 0.05));
 }

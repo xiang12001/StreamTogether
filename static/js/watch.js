@@ -41,6 +41,19 @@ const error = document.getElementById("watch-error");
 const mediaState = document.getElementById("media-state");
 const play = document.getElementById("play-media");
 const retry = document.getElementById("retry-watch");
+
+// 質感播放器（PREMIUM-PLAYER.md）：「播放狀態」卡片拿掉後，狀態文字與「重新連線」在影片中央，只在斷線時出現。
+// 由 #watch-status 的 data-link 決定（premium-player.css）："down" 斷線、失敗或正在重新連線；"ok" 已連上；
+// "connecting" 開播後第一次連線；"blocked" 自動播放被擋（由「播放影像與聲音」處理）；"idle" 沒在直播。
+function markLink(state) {
+  status.dataset.link = state;
+}
+
+// 主播關鏡頭或靜音時，影片上顯示 #media-state 的小提示；兩個都開著或狀態不明時不顯示。
+function markMedia(cameraOn, micOn) {
+  mediaState.dataset.camera = String(cameraOn);
+  mediaState.dataset.mic = String(micOn);
+}
 // 連線數據面板：每秒以 getStats 更新，收合由原生 <details> 處理。
 const statFields = {
   latency: document.getElementById("stat-latency"),
@@ -129,6 +142,7 @@ let recoveryTimer;
 function recoveryStatus() {
   const left = Math.max(0, Math.ceil((hostRecovering - (Date.now() + serverOffset)) / 1000));
   status.textContent = `主播連線不穩，正在恢復…（剩 ${left} 秒）。畫面若還在播放就不用重新整理。`;
+  markLink("down");
 }
 
 function endRecovery() {
@@ -691,11 +705,13 @@ async function resumePlayback() {
     if (isCurrent(current)) {
       play.hidden = true;
       status.textContent = "正在播放直播影像與聲音。";
+      markLink("ok");
     }
   } catch {
     if (isCurrent(current)) {
       play.hidden = false;
       status.textContent = "已收到影音；請按「播放影像與聲音」啟用播放。";
+      markLink("blocked");
     }
   }
 }
@@ -710,6 +726,7 @@ async function reconnect(manual = false) {
   retrying = true;
   error.textContent = "";
   status.textContent = "正在重新建立影音連線…";
+  markLink("down");
   closePeer();
   updateControls();
   try {
@@ -820,10 +837,12 @@ socket.on("stream:state", (state) => {
     automaticRetries = 0;
     error.textContent = "";
     status.textContent = state.live ? "主播已開播，正在建立影音連線…" : "主播尚未開播或已停止，請留在此頁等待。";
+    markLink(state.live ? "connecting" : "idle");
   }
   mediaState.textContent = state.live
     ? `攝影機：${state.camera_enabled ? "開啟" : "關閉"}｜麥克風：${state.mic_enabled ? "開啟" : "靜音"}`
     : "目前沒有直播影音。";
+  markMedia(!state.live || !!state.camera_enabled, !state.live || !!state.mic_enabled);
   renderHeading();
   updateControls();
 });
@@ -857,11 +876,14 @@ socket.on("peer:prepare", (info) => {
         clearTimeout(retryTimer);
         automaticRetries = 0;
         error.textContent = "";
+        if (status.dataset.link !== "blocked") markLink("ok");
       } else if (state === "disconnected") {
         status.textContent = "影音暫時中斷，正在等待恢復…";
+        markLink("down");
         scheduleRetry(value, 5000);
       } else if (state === "failed") {
         status.textContent = "影音連線失敗，正在嘗試重新連線…";
+        markLink("down");
         scheduleRetry(value, 300);
       }
     },
@@ -869,6 +891,7 @@ socket.on("peer:prepare", (info) => {
   } catch (failure) {
     error.textContent = mediaErrorMessage(failure);
     status.textContent = "無法建立影音連線，請檢查設定後重新連線。";
+    markLink("down");
     return;
   }
   peer = value;
@@ -930,6 +953,7 @@ socket.on("connect", async () => {
       // 觀眾已滿（#40）：15 秒後重新連線再試一次，有人離開就能加入。
       if (failure?.code === "ROOM_FULL") {
         status.textContent = "這場直播的觀眾已滿，15 秒後自動再試…";
+        markLink("down");
         clearTimeout(fullRetryTimer);
         fullRetryTimer = setTimeout(() => {
           if (pageActive && socket.connected && socket.id === sid) {
@@ -965,7 +989,9 @@ socket.on("disconnect", () => {
   quality.accepted = AUTO_QUALITY;
   quality.sending = false;
   status.textContent = "網站連線中斷，正在重新連線；聊天室有自己的連線狀態。";
+  markLink("down");
   mediaState.textContent = "等待重新取得主播狀態。";
+  markMedia(true, true);
   // 重新連線時伺服器會再送一次目前人數。
   renderViewerCount(null);
   renderHeading();

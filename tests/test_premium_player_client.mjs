@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { IDLE_DELAY_MS, IdleControls, mirrorLabel, shouldStayVisible } from "../static/js/watch-ui.js";
-import { GearMenu, PlaybackControls, VOLUME_KEY, loadVolume } from "../static/js/player-controls.js";
+import {
+  COUNT_THRESHOLD, GearMenu, PlaybackControls, STATS_KEY, StatsPanel, VOLUME_KEY, loadStatsEnabled, loadVolume, parseCount,
+  shouldShowCount, tidyCharacterCount,
+} from "../static/js/player-controls.js";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 import { TheaterMode } from "../static/js/theater.js";
 
 function fakeElement(tag = "div") {
@@ -324,4 +329,135 @@ test("齒輪選單：打開時限制高度，放在控制列與導覽列之間�
   fixture.panel.style.maxHeight = "";
   fixture.menu.fire("toggle");
   assert.equal(fixture.panel.style.maxHeight, "", "收起時不計算");
+});
+
+// ===== 詳細統計資料 =====
+function statsFixture(storage = memoryStorage()) {
+  const page = fakeElement("main");
+  const toggle = fakeElement("input");
+  toggle.checked = false;
+  const panel = fakeElement();
+  panel.hidden = true;
+  const close = fakeElement("button");
+  const details = fakeElement("details");
+  details.open = false;
+  const badgeToggle = fakeElement("input");
+  badgeToggle.checked = false;
+  badgeToggle.dispatchEvent = (event) => badgeToggle.fire(event.type);
+  const changes = [];
+  badgeToggle.addEventListener("change", () => changes.push(badgeToggle.checked));
+  let focused = null;
+  const gear = { focus() { focused = "gear"; } };
+  const stats = new StatsPanel({ page, toggle, panel, close, details, badgeToggle, gear }, { storage });
+  return { stats, page, toggle, panel, close, details, badgeToggle, changes, storage, focused: () => focused };
+}
+
+test("詳細統計資料：預設關；打開時面板、畫質徽章與延遲數字一起出現，連線數據展開，記在這個瀏覽器", () => {
+  const fixture = statsFixture();
+  assert.equal(fixture.toggle.checked, false);
+  assert.equal(fixture.panel.hidden, true);
+  assert.equal(fixture.page.dataset.stats, "off", "畫質徽章與應援棒旁的延遲數字由 CSS 依 data-stats 隱藏");
+  fixture.toggle.checked = true;
+  fixture.toggle.fire("change");
+  assert.equal(fixture.panel.hidden, false);
+  assert.equal(fixture.page.dataset.stats, "on");
+  assert.equal(fixture.details.open, true);
+  assert.deepEqual(fixture.changes, [true], "畫質徽章的舊開關勾回來，quality-badge.js 才會顯示徽章");
+  assert.equal(fixture.storage.data.get(STATS_KEY), "on");
+  assert.equal(statsFixture(fixture.storage).panel.hidden, false, "下次開頁沿用");
+});
+
+test("詳細統計資料：面板的「關閉」與 Esc 關掉開關，焦點回到齒輪", () => {
+  const fixture = statsFixture(memoryStorage({ [STATS_KEY]: "on" }));
+  assert.equal(fixture.panel.hidden, false);
+  fixture.close.fire("click");
+  assert.equal(fixture.panel.hidden, true);
+  assert.equal(fixture.toggle.checked, false);
+  assert.equal(fixture.page.dataset.stats, "off");
+  assert.equal(fixture.focused(), "gear");
+  fixture.stats.set(true);
+  const event = { key: "Escape", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  for (const listener of fixture.panel.listeners.get("keydown")) listener(event);
+  assert.equal(fixture.panel.hidden, true);
+  assert.equal(event.defaultPrevented, true, "這個 Esc 不再讓劇場模式離開");
+});
+
+test("詳細統計資料：讀不到儲存時當作關", () => {
+  assert.equal(loadStatsEnabled({ getItem() { throw new Error("blocked"); } }), false);
+  assert.equal(loadStatsEnabled(memoryStorage({ [STATS_KEY]: "yes" })), false);
+});
+
+// ===== 聊天室的字數 =====
+test("字數只在超過 160 字時顯示：讀 chat.js 寫的「N / 200 字」", () => {
+  assert.equal(COUNT_THRESHOLD, 160);
+  assert.equal(parseCount("0 / 200 字"), 0);
+  assert.equal(parseCount("161 / 200 字"), 161);
+  assert.equal(parseCount("—"), 0);
+  assert.equal(shouldShowCount(160), false);
+  assert.equal(shouldShowCount(161), true);
+  const output = fakeElement("output");
+  output.textContent = "12 / 200 字";
+  let notify;
+  class Observer { constructor(callback) { notify = callback; } observe(node, options) { this.options = options; } }
+  const observer = tidyCharacterCount(output, Observer);
+  assert.equal(observer.options.characterData, true);
+  assert.equal(output.dataset.show, "false");
+  output.textContent = "171 / 200 字";
+  notify();
+  assert.equal(output.dataset.show, "true");
+  output.textContent = "0 / 200 字";
+  notify();
+  assert.equal(output.dataset.show, "false", "送出後清空，字數又收起來");
+});
+
+// ===== 聊天室的禮物行 =====
+test("禮物行：文字不變，畫面上拆成三段（🎁 只是裝飾、禮物、金額不拆行）", async () => {
+  const source = await readFile(new URL("../static/js/chat.js", import.meta.url), "utf8");
+  const node = () => {
+    const element = {
+      textContent: "", className: "", hidden: false, dataset: {}, style: {}, children: [], attributes: new Map(),
+      scrollHeight: 0, scrollTop: 0, clientHeight: 0, listeners: new Map(),
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes.length === 1 && nodes[0]?.isFragment ? [...nodes[0].children] : nodes; },
+      setAttribute(name, value) { this.attributes.set(name, String(value)); },
+      removeAttribute(name) { this.attributes.delete(name); },
+      addEventListener(name, listener) { this.listeners.set(name, listener); },
+      classList: { toggle() {} },
+    };
+    return element;
+  };
+  const elements = new Map(["messages", "connection-status", "empty-chat", "chat-pinned"].map((id) => [id, node()]));
+  const handlers = new Map();
+  const socket = {
+    connected: false, id: "chat-1",
+    on(name, callback) { handlers.set(name, callback); return this; },
+    off() { return this; },
+    connect() { this.connected = true; handlers.get("connect")?.(); return this; },
+    disconnect() { this.connected = false; return this; },
+    timeout() { return { emit() {} }; },
+  };
+  const context = vm.createContext({
+    document: {
+      body: { dataset: {} },
+      getElementById: (id) => elements.get(id) ?? null,
+      querySelector: () => node(),
+      createElement: () => node(),
+      createDocumentFragment: () => ({ isFragment: true, children: [], append(...nodes) { this.children.push(...nodes); } }),
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    },
+    window: { addEventListener() {}, removeEventListener() {} },
+    io: () => socket,
+    setTimeout, clearTimeout, console,
+  });
+  vm.runInContext(source, context);
+  handlers.get("chat:history")({ messages: [{ id: 1, nickname: "甲", content: "嗨", created_at: "2026-12-01T00:00:00.000+00:00" }] });
+  handlers.get("chat:gift")({ id: 7, nickname: "乙", gift_code: "rocket", gift_name: "火箭", emoji: "🚀", price: 200,
+    created_at: "2026-12-01T00:00:01.000+00:00" });
+  const row = elements.get("messages").children.find((item) => item.dataset.giftId === "7");
+  const body = row.children[1];
+  assert.equal(body.textContent, "🎁 送了 🚀 火箭（NT$200）", "整行文字不變（Codex 的測試也檢查）");
+  assert.deepEqual(body.children.map((part) => [part.className, part.textContent]), [
+    ["gift-line-icon", "🎁 "], ["gift-line-name", "送了 🚀 火箭"], ["gift-line-amount", "（NT$200）"],
+  ]);
+  assert.equal(body.children[0].attributes.get("aria-hidden"), "true", "🎁 不給螢幕閱讀器重複念");
 });

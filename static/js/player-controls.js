@@ -1,6 +1,7 @@
-/** 觀看頁的自訂控制列（PREMIUM-PLAYER.md）：播放／暫停、靜音與音量、直播中與已直播時間。
+/** 觀看頁的自訂控制列（PREMIUM-PLAYER.md）：播放／暫停、靜音與音量、直播中與已直播時間、齒輪選單的鍵盤操作、
+ * 詳細統計資料，以及觀看頁聊天室的字數顯示。
  *
- * 只處理播放器本身（<video> 的播放、音量）與顯示，不碰連線、Socket.IO、送禮與聊天室。
+ * 只處理播放器本身（<video> 的播放、音量）與顯示，不碰連線、Socket.IO 與送禮；聊天室只讀 chat.js 寫好的字數。
  * - 取代原生控制：這個檔案載入後才關掉 <video controls>；沒有 JavaScript 時仍有原生控制。
  * - 自動播放被擋時仍由 watch.js 的「播放影像與聲音」處理；這裡的播放鍵被擋時不另外顯示錯誤。
  * - 按鈕的文字寫進按鈕內的隱藏文字 .control-label（以 textContent），aria-label 與 title 由 watch-ui.js 跟著更新。
@@ -181,6 +182,104 @@ export class GearMenu {
   }
 }
 
+// ===== 詳細統計資料 =====
+export const STATS_KEY = "streamtogether.playerStats";
+
+export function loadStatsEnabled(storage = globalThis.localStorage) {
+  try {
+    return storage?.getItem(STATS_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+export function storeStatsEnabled(enabled, storage = globalThis.localStorage) {
+  try {
+    storage?.setItem(STATS_KEY, enabled ? "on" : "off");
+  } catch {
+    // 只影響下次載入。
+  }
+}
+
+/**
+ * 齒輪選單的「詳細統計資料」：預設關，記在這個瀏覽器。
+ * 打開時：播放器左上角的統計面板（實測延遲、連線數據）、右上角的畫質與延遲徽章、應援棒旁的延遲數字一起出現
+ * （徽章與延遲數字由 premium-player.css 依頁面的 data-stats 決定）。面板的「關閉」與 Esc 會關掉開關並回到齒輪。
+ */
+export class StatsPanel {
+  constructor({ page = null, toggle, panel, close = null, details = null, badgeToggle = null, gear = null },
+    { storage = globalThis.localStorage } = {}) {
+    this.page = page;
+    this.toggle = toggle;
+    this.panel = panel;
+    this.details = details;
+    this.badgeToggle = badgeToggle;
+    this.gear = gear;
+    this.storage = storage;
+    this.enabled = loadStatsEnabled(storage);
+    toggle.addEventListener("change", () => this.set(!!toggle.checked));
+    close?.addEventListener("click", () => this.dismiss());
+    panel.addEventListener?.("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      this.dismiss();
+    });
+    this.render();
+  }
+
+  set(enabled) {
+    this.enabled = !!enabled;
+    storeStatsEnabled(this.enabled, this.storage);
+    this.render();
+  }
+
+  dismiss() {
+    this.set(false);
+    this.gear?.focus?.();
+  }
+
+  render() {
+    this.toggle.checked = this.enabled;
+    this.panel.hidden = !this.enabled;
+    if (this.page?.dataset) this.page.dataset.stats = this.enabled ? "on" : "off";
+    if (!this.enabled) return;
+    // 打開時連線數據一起展開。
+    if (this.details && !this.details.open) this.details.open = true;
+    // 畫質徽章的舊開關（quality-badge.js）以前可能被關掉：打開詳細統計資料時勾回來，徽章才會顯示。
+    if (this.badgeToggle && !this.badgeToggle.checked) {
+      this.badgeToggle.checked = true;
+      this.badgeToggle.dispatchEvent?.(new globalThis.Event("change"));
+    }
+  }
+}
+
+// ===== 聊天室的字數 =====
+export const COUNT_THRESHOLD = 160;
+
+/** 「123 / 200 字」→ 123（chat.js 寫的格式）；讀不到時當作 0。 */
+export function parseCount(text) {
+  const match = /^\s*(\d+)\s*\//.exec(text ?? "");
+  return match ? Number(match[1]) : 0;
+}
+
+export function shouldShowCount(length, threshold = COUNT_THRESHOLD) {
+  return length > threshold;
+}
+
+/** 觀看頁的字數（chat.js 照常更新文字）只在超過 160 字時顯示：標上 data-show，由 premium-player.css 決定顯示。 */
+export function tidyCharacterCount(output, Observer = globalThis.MutationObserver) {
+  if (!output) return null;
+  const render = () => {
+    const show = String(shouldShowCount(parseCount(output.textContent)));
+    if (output.dataset.show !== show) output.dataset.show = show;
+  };
+  render();
+  if (typeof Observer !== "function") return null;
+  const observer = new Observer(render);
+  observer.observe(output, { childList: true, characterData: true, subtree: true });
+  return observer;
+}
+
 export function initPlayerControls(doc = globalThis.document) {
   const video = doc?.getElementById?.("remote-video");
   const play = doc?.getElementById?.("play-toggle");
@@ -195,7 +294,16 @@ export function initPlayerControls(doc = globalThis.document) {
     menu, summary: menu.querySelector("summary"), panel: menu.querySelector(".quality-panel"),
     nav: doc.querySelector(".account-nav"),
   }, { doc }) : null;
-  return { playback, gear };
+  const statsToggle = doc.getElementById("stats-toggle");
+  const statsPanel = doc.getElementById("stats-panel");
+  const stats = statsToggle && statsPanel ? new StatsPanel({
+    page: doc.getElementById("watch-page"), toggle: statsToggle, panel: statsPanel,
+    close: doc.getElementById("stats-close"), details: doc.getElementById("watch-stats"),
+    badgeToggle: doc.getElementById("quality-badge-toggle"), gear: menu?.querySelector("summary") ?? null,
+  }) : null;
+  // 觀看頁的聊天室：字數只在超過 160 字時顯示（chat.js 照常更新）。
+  if (doc.querySelector(".watch-chat")) tidyCharacterCount(doc.getElementById("character-count"));
+  return { playback, gear, stats };
 }
 
 initPlayerControls();

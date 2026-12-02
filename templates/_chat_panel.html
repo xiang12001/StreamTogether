@@ -1,28 +1,30 @@
-{# 訪客也會連上聊天室，可以閱讀紀錄與即時訊息；只有登入帳號會顯示發言表單。 #}
+{# 訪客也會連上聊天室，可以閱讀紀錄與即時訊息；只有登入帳號會顯示發言表單。
+   tidy_chat（觀看頁，PREMIUM-PLAYER.md）：拿掉「進入時載入最近 50 則」與「發言帳號」兩列，輸入框提示改成「以 名稱 的身分聊天…」，
+   操作說明只留給螢幕閱讀器；連線狀態只在沒連上時、字數只在超過 160 字時顯示（premium-player.css、player-controls.js）。 #}
 <p id="connection-status" class="connection-status" role="status">正在連線…</p>
 {# 置頂訊息：主播置頂的一則留言，訪客也看得到；停播時自動清除。內容由 chat.js 以 textContent 產生。 #}
 <section id="chat-pinned" class="chat-pinned" aria-label="置頂訊息" aria-live="polite" hidden></section>
 <section class="conversation" aria-label="聊天紀錄">
-  <p class="history-note">進入時載入最近 50 則訊息，時間依這台裝置顯示。</p>
+  {% if not tidy_chat %}<p class="history-note">進入時載入最近 50 則訊息，時間依這台裝置顯示。</p>{% endif %}
   <p id="empty-chat" class="empty-chat">正在載入聊天紀錄…</p>
   <ol id="messages" role="log" aria-label="即時訊息" aria-live="polite" aria-relevant="additions"></ol>
 </section>
 {% if current_user %}
 {# data-username 是帳號名稱（不是帳號 id），chat.js 用來標示「有人 @ 你」並把自己排除在 @ 候選名單外。 #}
 <form id="chat-form" data-username="{{ current_user.username }}">
-  <p class="chat-account">發言帳號：<strong>{{ current_user.username }}</strong></p>
+  {% if not tidy_chat %}<p class="chat-account">發言帳號：<strong>{{ current_user.username }}</strong></p>{% endif %}
   <label for="content">訊息</label>
   {# 表情選單與 @提及選單都疊在輸入框上方；內容由 chat-compose.js 以 textContent 產生。 #}
   <div class="composer-input">
     <ul id="mention-menu" class="mention-menu" role="listbox" aria-label="提及最近發言的人" hidden></ul>
     <div id="emoji-picker" class="emoji-picker" role="group" aria-label="表情符號，點一下插入訊息" hidden></div>
-    <textarea id="content" name="content" rows="3" required placeholder="想說些什麼？輸入 @ 可以提及最近發言的人" aria-describedby="message-help character-count"></textarea>
+    <textarea id="content" name="content" rows="3" required placeholder="{% if tidy_chat %}以 {{ current_user.username }} 的身分聊天…{% else %}想說些什麼？輸入 @ 可以提及最近發言的人{% endif %}" aria-describedby="message-help character-count"></textarea>
     <button id="emoji-toggle" class="secondary-button emoji-toggle" type="button" aria-controls="emoji-picker" aria-expanded="false" aria-label="插入表情符號" title="插入表情符號"><span aria-hidden="true">😊</span></button>
     {% if gift_button %}{# 送禮彈出選單（觀看頁，watch-layout.js）：圖示由 watch-layout.css 畫，名稱在 aria-label。 #}
     <button id="gift-toggle" class="secondary-button gift-toggle" type="button" aria-controls="gift-panel" aria-expanded="false" aria-haspopup="dialog" aria-label="送禮物" title="送禮物"><span class="gift-toggle-text">送禮</span></button>{% endif %}
   </div>
   <div class="composer-footer">
-    <p id="message-help">Enter 送出，Shift + Enter 換行；@ 選名稱時按 Enter 或 Tab 確認</p>
+    <p id="message-help"{% if tidy_chat %} class="visually-hidden"{% endif %}>Enter 送出，Shift + Enter 換行；@ 選名稱時按 Enter 或 Tab 確認</p>
     <output id="character-count" for="content">0 / 200 字</output>
   </div>
   <p id="chat-error" class="chat-error" role="alert"></p>

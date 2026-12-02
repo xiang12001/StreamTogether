@@ -146,6 +146,57 @@
             <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
             {# 聊天室收起後的「展開」（watch-layout.js）：影片右緣的把手，在影片區裡所以全螢幕時也看得到。 #}
             <button id="chat-expand" class="chat-expand" type="button" aria-controls="watch-chat" aria-expanded="false" aria-label="展開聊天室" title="展開聊天室（C 鍵）" hidden>{{ icon('chat') }}聊天</button>
+            {# 主播關鏡頭或靜音時，影片上的小提示（PREMIUM-PLAYER.md）：文字由 watch.js 寫入（原本在「播放狀態」卡片），
+               watch.js 同時標上 data-camera／data-mic；兩個都開著時畫面上不顯示。 #}
+            <p id="media-state" class="stage-media-state">尚未收到主播的攝影機與麥克風狀態。</p>
+            {# 播放狀態：原本的「播放狀態」卡片拿掉後，狀態文字、錯誤與「重新連線」搬到影片中央，只在斷線時出現（watch.js 的 data-link）。
+               其他時候狀態文字仍留給螢幕閱讀器（role="status"），畫面上不顯示。 #}
+            <div class="stage-alert" role="group" aria-labelledby="playback-heading">
+              <h2 id="playback-heading" class="visually-hidden">播放狀態</h2>
+              <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
+              <p id="watch-error" class="media-error" role="alert"></p>
+              <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
+            </div>
+            {# 詳細統計資料（齒輪選單的開關，player-controls.js）：播放器左上角的玻璃面板，可關閉。
+               「實測延遲」與「連線數據」兩張卡片原本在影片下方，整段搬進來；id 不變，watch.js 照常更新。 #}
+            <div id="stats-panel" class="stats-panel" role="group" aria-labelledby="stats-panel-heading" hidden>
+              <div class="stats-panel-head">
+                <h2 id="stats-panel-heading" class="stats-panel-title">{{ icon('gauge') }}詳細統計資料</h2>
+                <button id="stats-close" class="secondary-button stats-close" type="button" aria-label="關閉詳細統計資料" title="關閉詳細統計資料">{{ icon('close', 18) }}</button>
+              </div>
+              <div class="stats-panel-body">
+                {# 實測延遲與下方的估計延遲分開：只有主播按「延遲測試」時才量，結果由 watch.js 以 textContent 顯示。 #}
+                <section id="latency-card" class="latency-card card" aria-labelledby="latency-heading">
+                  <h3 id="latency-heading" class="card-title">{{ icon('clock') }}實測延遲：畫面送出到觀眾顯示<span class="muted">主播按「延遲測試」時量測</span></h3>
+                  <p id="latency-status" class="media-status" role="status">主播尚未進行延遲測試。</p>
+                  <p id="latency-summary" class="latency-summary">—</p>
+                  {# 聲音延遲（latency-audio.js）：測試開始後顯示。 #}
+                  <p id="latency-audio-summary" class="latency-summary latency-audio-summary" aria-live="polite" hidden></p>
+                  <ol id="latency-results" class="latency-results" aria-label="每次量測結果"></ol>
+                  <p id="latency-error" class="stats-note" hidden></p>
+                  {# 長說明收進「這是什麼？」（#78）：原生 <details>，鍵盤與螢幕閱讀器都能展開。 #}
+                  <details class="latency-help">
+                    <summary>這是什麼？</summary>
+                    <p class="stats-note">從主播的畫面送進編碼器，到這個分頁實際顯示為止：含編碼、網路、緩衝、解碼與顯示，<strong>不含鏡頭感光</strong>到瀏覽器取得畫面的時間，所以仍比碼表同框量到的短。測試約 13 秒，期間畫面左上角會出現黑白方塊；請讓這個分頁保持在前景並正在播放。</p>
+                  </details>
+                </section>
+                {# 連線數據：面板打開時一起展開（player-controls.js），收起時照常每秒更新。 #}
+                <details id="watch-stats" class="media-stats card">
+                  <summary>{{ icon('gauge') }}連線數據<span class="muted">每秒更新</span></summary>
+                  <dl class="stats-grid">
+                    <div><dt>估計延遲（RTT/2＋緩衝）</dt><dd id="stat-latency">—</dd></div>
+                    <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>
+                    <div><dt>影格率</dt><dd id="stat-fps">—</dd></div>
+                    <div><dt>接收位元率（含聲音）</dt><dd id="stat-bitrate">—</dd></div>
+                    <div><dt>聲音位元率</dt><dd id="stat-audio">—</dd></div>
+                    <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
+                    <div><dt>來回時間（RTT）</dt><dd id="stat-rtt">—</dd></div>
+                  </dl>
+                  <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
+                  <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，每秒推算，不含主播端擷取／編碼及觀眾端解碼／顯示；實際量到的延遲見上方「實測延遲」，完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
+                </details>
+              </div>
+            </div>
           </div>
 
           {# 自訂控制列（PREMIUM-PLAYER.md）：取代原生控制；player-controls.js 載入後才關掉 <video controls>，沒有 JavaScript 時仍有原生控制。
@@ -187,6 +238,13 @@
                     </select>
                     <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
                   </div>
+                  {# 低延遲播放（原本在「播放狀態」卡片）：預設開啟，記在這個瀏覽器；由 low-latency.js 處理，直播中切換會自動重新連線一次。
+                     下面的說明由 low-latency.js 依開關寫入。 #}
+                  <label class="monitor-field low-latency-field gear-row" for="low-latency">
+                    <input id="low-latency" type="checkbox" checked aria-describedby="low-latency-note">
+                    <span>低延遲播放</span>
+                    <span id="low-latency-note" class="gear-row-note"></span>
+                  </label>
                   {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。整列都可以點。 #}
                   <label class="gear-row">
                     <span class="gear-row-text">語音朗讀</span>
@@ -201,6 +259,12 @@
                   <label class="monitor-field crowd-toggle-field gear-row" for="crowd-toggle">
                     <input id="crowd-toggle" type="checkbox" checked>
                     <span>顯示應援棒</span>
+                  </label>
+                  {# 詳細統計資料（player-controls.js）：打開時顯示播放器左上角的統計面板、右上角的畫質與延遲徽章，以及應援棒旁的延遲數字。
+                     記在這個瀏覽器，預設關。 #}
+                  <label class="monitor-field gear-row" for="stats-toggle">
+                    <input id="stats-toggle" type="checkbox" aria-controls="stats-panel">
+                    <span>詳細統計資料</span>
                   </label>
                   {# 畫質徽章的開關（#80，quality-badge.js）：留在 DOM 裡保持勾選；徽章改由「詳細統計資料」決定顯示（PREMIUM-PLAYER.md）。 #}
                   <label class="monitor-field quality-badge-toggle" for="quality-badge-toggle" hidden>
@@ -267,7 +331,7 @@
             {# 右上角「收起」（watch-layout.js）：1200px 以上與劇場、全螢幕時才顯示；上下排列時不能收起。 #}
             <button id="chat-collapse" class="secondary-button chat-collapse" type="button" aria-controls="watch-chat" aria-expanded="true" aria-label="收起聊天室" title="收起聊天室，影片變寬（C 鍵）" hidden>收起</button>
           </div>
-          {% with gift_button = true %}{% include '_chat_panel.html' %}{% endwith %}
+          {% with gift_button = true, tidy_chat = true %}{% include '_chat_panel.html' %}{% endwith %}
           {# 送禮彈出選單（watch-layout.js 的 GiftPopover，#110）：聊天輸入框旁的 🎁 與資訊列的「送禮」都打開這裡，
              在輸入框上方原地彈出；點外面或按 Esc 關閉。原本在下方互動卡片的送禮區與聊天室下方的餘額列整段搬進來，
              id 與 watch.js 的行為不變（按禮物照樣由 watch.js 送出、餘額不足的禮物由它停用）。寬版與窄版都用這個選單。 #}
@@ -282,8 +346,6 @@
               <p class="gift-balance">餘額 <strong id="gift-balance">—</strong></p>
               {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
               <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 NT$500">每日領 NT$500</button>
-              {# 金額用新台幣顯示（1 點 = NT$1，#98），但都是 Demo 模擬的。 #}
-              <small class="demo-money-note">Demo 模擬金額，不會真的付款</small>
             </div>
             {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
             <div class="title-field gift-message-field">
@@ -299,7 +361,8 @@
             <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 金額送禮。</p>
             {% endif %}
             <p id="gift-error" class="media-error" role="alert"></p>
-            <p class="stats-note">金額都是 Demo 模擬的，不會真的付款，也不能儲值或兌現；每個帳號預設 NT$1,000，登入後每天（台灣時間）可再領 NT$500。</p>
+            {# 金額用新台幣顯示（1 點 = NT$1，#98），但都是 Demo 模擬的；底部說明縮成一行（PREMIUM-PLAYER.md）。 #}
+            <p class="stats-note gift-demo-note">Demo 模擬金額，不會真的付款</p>
           </section>
           {# 送出成功的提示（watch-layout.js），幾秒後消失。 #}
           <p id="gift-toast" class="gift-toast" role="status" aria-live="polite" hidden></p>
@@ -374,60 +437,11 @@
               <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
             </section>
           </div>
+          {# 頻道資料（多房間的頻道頁才有）。原本這裡的「播放狀態」卡片拿掉（PREMIUM-PLAYER.md）：狀態與「重新連線」在影片中央、
+             主播鏡頭與麥克風的狀態在影片上，「實測延遲」與「連線數據」搬進詳細統計資料面板，低延遲播放搬進齒輪選單。 #}
           <div class="details-top">
-            {# 播放狀態（#78 排在投票與排行榜之後）：主播的鏡頭／麥克風與重新連線；畫質在播放器控制列，直播標題與主播資訊在影片正下方的資訊列。 #}
-            <section class="streamer-card card" aria-labelledby="playback-heading">
-              <div class="streamer-row">
-                <div class="streamer-meta">
-                  <h2 id="playback-heading" class="section-label">{{ icon('playback') }}播放狀態</h2>
-                  <p id="media-state" class="streamer-sub">尚未收到主播的攝影機與麥克風狀態。</p>
-                </div>
-                <div class="media-controls streamer-actions">
-                  <button id="retry-watch" class="secondary-button" type="button" disabled>重新連線</button>
-                </div>
-              </div>
-              <p id="watch-status" class="media-status" role="status">尚未收到直播狀態，正在連線；主播未開播時，請在此等待。</p>
-              <p id="watch-error" class="media-error" role="alert"></p>
-              {# 低延遲播放：預設開啟，記在這個瀏覽器；由 low-latency.js 處理，直播中切換會自動重新連線一次。 #}
-              <label class="monitor-field low-latency-field" for="low-latency">
-                <input id="low-latency" type="checkbox" checked aria-describedby="low-latency-note">
-                <span>低延遲播放（畫面與聲音不強制對齊）</span>
-              </label>
-              <p id="low-latency-note" class="stats-note"></p>
-              <p class="stats-note playback-note">瀏覽器可能暫停自動播放；若看不到影像或聽不到聲音，請按畫面中央的「播放影像與聲音」，並確認播放器音量。同機測試請使用耳機。</p>
-            </section>
             {% include '_channel_profile.html' %}
           </div>
-          {# 實測延遲與下方的估計延遲分開：只有主播按「延遲測試」時才量，結果由 watch.js 以 textContent 顯示。 #}
-          <section id="latency-card" class="latency-card card" aria-labelledby="latency-heading">
-            <h3 id="latency-heading" class="card-title">{{ icon('clock') }}實測延遲：畫面送出到觀眾顯示<span class="muted">主播按「延遲測試」時量測</span></h3>
-            <p id="latency-status" class="media-status" role="status">主播尚未進行延遲測試。</p>
-            <p id="latency-summary" class="latency-summary">—</p>
-            {# 聲音延遲（latency-audio.js）：測試開始後顯示。 #}
-            <p id="latency-audio-summary" class="latency-summary latency-audio-summary" aria-live="polite" hidden></p>
-            <ol id="latency-results" class="latency-results" aria-label="每次量測結果"></ol>
-            <p id="latency-error" class="stats-note" hidden></p>
-            {# 長說明收進「這是什麼？」（#78）：原生 <details>，鍵盤與螢幕閱讀器都能展開。 #}
-            <details class="latency-help">
-              <summary>這是什麼？</summary>
-              <p class="stats-note">從主播的畫面送進編碼器，到這個分頁實際顯示為止：含編碼、網路、緩衝、解碼與顯示，<strong>不含鏡頭感光</strong>到瀏覽器取得畫面的時間，所以仍比碼表同框量到的短。測試約 13 秒，期間畫面左上角會出現黑白方塊；請讓這個分頁保持在前景並正在播放。</p>
-            </details>
-          </section>
-          {# 連線數據預設收合（#78）：收起時照常每秒更新。 #}
-          <details id="watch-stats" class="media-stats card">
-            <summary>{{ icon('gauge') }}連線數據<span class="muted">每秒更新</span></summary>
-            <dl class="stats-grid">
-              <div><dt>估計延遲（RTT/2＋緩衝）</dt><dd id="stat-latency">—</dd></div>
-              <div><dt>解析度</dt><dd id="stat-resolution">—</dd></div>
-              <div><dt>影格率</dt><dd id="stat-fps">—</dd></div>
-              <div><dt>接收位元率（含聲音）</dt><dd id="stat-bitrate">—</dd></div>
-              <div><dt>聲音位元率</dt><dd id="stat-audio">—</dd></div>
-              <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
-              <div><dt>來回時間（RTT）</dt><dd id="stat-rtt">—</dd></div>
-            </dl>
-            <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
-            <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，每秒推算，不含主播端擷取／編碼及觀眾端解碼／顯示；實際量到的延遲見上方「實測延遲」，完整的鏡頭到螢幕延遲請以碼表同框實測。</p>
-          </details>
         </div>
       </div>
       <noscript>請啟用 JavaScript，才能觀看直播。</noscript>
