@@ -242,6 +242,145 @@ button.secondary-button:hover:not(:disabled),
   box-shadow: var(--card-shadow);
 }
 
+/* ===== 禮物的金色樣式（3D 特效與 AR 本身不改） ===== */
+/* 影片上的禮物名稱卡（gifts.js 的 GiftAlerts；gift-fx 的精簡演出也用它）：玻璃卡片、金色細邊、
+   金色漸層的「送了 禮物・NT$金額」、斜體 ×N。底色比設計稿的 0.7 更不透明（0.88），
+   亮的影片畫面上帳號顏色的名字也至少 5:1（tests/test_twitch_ui.py）。 */
+.live-page .gift-alert {
+  --gift-alert-glow: rgba(233, 199, 123, 0.12);
+  gap: 14px;
+  padding: 10px 20px 10px 12px;
+  border: 1px solid rgba(233, 199, 123, 0.35);
+  border-radius: var(--radius-lg);
+  background: rgba(18, 14, 28, 0.88);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 30px var(--gift-alert-glow);
+}
+
+/* 越貴的禮物金光越亮（等級與主播頁的斗內大卡片相同）。 */
+.live-page .gift-alert-tier-2 { --gift-alert-glow: rgba(233, 199, 123, 0.16); }
+.live-page .gift-alert-tier-3 { --gift-alert-glow: rgba(233, 199, 123, 0.24); }
+.live-page .gift-alert-tier-4 {
+  --gift-alert-glow: rgba(233, 199, 123, 0.38);
+  border-color: rgba(247, 227, 181, 0.6);
+}
+
+.live-page .gift-alert-emoji {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 40%, rgba(247, 227, 181, 0.35), transparent 70%);
+  font-size: 1.75rem;
+}
+
+.live-page .gift-alert-body {
+  align-items: baseline;
+  column-gap: 0;
+  row-gap: 0;
+}
+
+/* 第一行：送禮者（帳號顏色由 gifts.js 設定）；第二行：送了 禮物・NT$金額 ×N。 */
+.live-page .gift-alert-sender {
+  flex-basis: 100%;
+  order: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.live-page .gift-alert-action,
+.live-page .gift-alert-price {
+  color: var(--gold-light);
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+
+.live-page .gift-alert-action { order: 1; }
+.live-page .gift-alert-price { order: 2; font-variant-numeric: tabular-nums; }
+
+.live-page .gift-alert-count {
+  order: 3;
+  margin-left: 14px;
+  color: var(--gold-light);
+  font-size: 1.375rem;
+  font-style: italic;
+  font-weight: 800;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .live-page .gift-alert {
+    background: rgb(18, 14, 28);
+  }
+}
+
+/* 聊天室的禮物訊息：金色細邊的膠囊、淡金漸層底、皇冠線條圖示。
+   chat.js 寫入的文字不變（「🎁 送了 🌹 玫瑰（NT$10）」，tests/test_chat_client.mjs 鎖定）。 */
+.chat-message.chat-gift {
+  position: relative;
+  padding-left: calc(var(--space-3) + 1.5rem);
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, rgba(233, 199, 123, 0.14), rgba(233, 199, 123, 0.04));
+}
+
+:is(.watch-chat, .host-chat) .chat-message.chat-gift {
+  padding-left: calc(var(--space-2) + 1.5rem);
+}
+
+.chat-message.chat-gift::before {
+  content: "";
+  position: absolute;
+  top: 0.5rem;
+  left: var(--space-2);
+  width: 1.125rem;
+  height: 1.125rem;
+  background: var(--gold-icon, var(--gold));
+  -webkit-mask: var(--icon-crown) center / contain no-repeat;
+  mask: var(--icon-crown) center / contain no-repeat;
+}
+
+:root[data-theme="light"] .chat-message.chat-gift {
+  background: linear-gradient(90deg, rgba(212, 166, 81, 0.18), rgba(212, 166, 81, 0.05));
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .chat-message.chat-gift {
+    background: linear-gradient(90deg, rgba(212, 166, 81, 0.18), rgba(212, 166, 81, 0.05));
+  }
+}
+
+/* 排行榜前三名：金、銀、銅的名次徽章（深色數字，對比至少 4.5:1）。 */
+.live-page .gift-rank::before {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.live-page .gift-rank:nth-child(1) {
+  border: 1px solid var(--gold-line);
+  background: linear-gradient(90deg, var(--gold-soft), transparent);
+}
+
+.live-page .gift-rank:nth-child(1)::before {
+  color: #2a1c02;
+  background: linear-gradient(135deg, #f7e3b5, #d4a651);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 2px rgba(233, 199, 123, 0.25), 0 4px 12px rgba(212, 166, 81, 0.35);
+}
+
+.live-page .gift-rank:nth-child(2)::before {
+  color: #1b1d24;
+  background: linear-gradient(135deg, #f1f5f9, #a3acbd);
+}
+
+.live-page .gift-rank:nth-child(3)::before {
+  color: #2b1206;
+  background: linear-gradient(135deg, #f3c4a0, #b8703f);
+}
+
 /* ===== 不用 emoji 當圖示：聊天輸入框旁的「送禮」與「表情」改用網站的線條圖示 =====
    路徑和 templates/_icons.html 的 gift、smile 相同，內嵌在 CSS 裡（data URI，不是外部檔案），以 mask 用目前的文字顏色畫。
    範本裡的 😊 仍在（aria-hidden，名稱在按鈕的 aria-label），只是畫面上換成線條圖示。 */

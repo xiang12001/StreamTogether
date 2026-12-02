@@ -98,6 +98,35 @@ class PremiumPaletteTests(unittest.TestCase):
         for stop in gradient.groups():
             self.assertGreaterEqual(contrast("#ffffff", stop), 4.5)
 
+    def test_gift_gold_styles(self):
+        premium = read("static/css/premium.css")
+        light = {**dark_tokens(), **hex_variables(light_blocks()[0])}
+
+        def blend(rgba, background):
+            *top, alpha = rgba
+            base = [int(background[index:index + 2], 16) for index in (1, 3, 5)]
+            return "#" + "".join(f"{round(alpha * value + (1 - alpha) * low):02x}" for value, low in zip(top, base))
+
+        # 聊天室禮物膠囊（淺色主題）：深金文字在最金的一端（疊在白色與珍珠灰底上）至少 4.5:1。
+        self.assertIn("rgba(212, 166, 81, 0.18), rgba(212, 166, 81, 0.05)", premium)
+        for base in (light["surface"], light["bg"]):
+            with self.subTest(capsule=base):
+                self.assertGreaterEqual(contrast(light["gold-ink"], blend((212, 166, 81, 0.18), base)), 4.5)
+        # 禮物名稱卡：金色漸層的兩端在玻璃底上（疊在白色影片畫面）至少 4.5:1。
+        glass_on_white = blend((18, 14, 28, 0.88), "#ffffff")
+        for stop in ("#f7e3b5", "#d4a651"):
+            with self.subTest(gift_text=stop):
+                self.assertGreaterEqual(contrast(stop, glass_on_white), 4.5)
+        # 排行榜前三名的徽章：深色數字在漸層兩端都至少 4.5:1。
+        for rank, digit, stops in ((1, "#2a1c02", ("#f7e3b5", "#d4a651")), (2, "#1b1d24", ("#f1f5f9", "#a3acbd")),
+                                   (3, "#2b1206", ("#f3c4a0", "#b8703f"))):
+            rule = premium.split(f".live-page .gift-rank:nth-child({rank})::before {{", 1)[1].split("}", 1)[0]
+            self.assertIn(f"color: {digit};", rule)
+            self.assertIn(f"linear-gradient(135deg, {stops[0]}, {stops[1]})", rule)
+            for stop in stops:
+                with self.subTest(rank=rank, stop=stop):
+                    self.assertGreaterEqual(contrast(digit, stop), 4.5)
+
     def test_large_text_on_video_overlays(self):
         # 大字（禮物名稱卡的金色漸層、×N）浮在影片的玻璃底上：底色取最亮的情況（玻璃 0.7 不透明疊在白色畫面上）。
         glass = (18, 14, 28)
