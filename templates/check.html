@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>連線檢查 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1"></script>
+    {# 連線自我檢查（第 2 段 C6）：不需要登入、不收集資料；結果只在這個頁面。 #}
+    <script type="module" src="{{ url_for('static', filename='js/check.js') }}"></script>
+    {% include '_platform_head.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/check.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
+  </head>
+  <body>
+    {% from '_icons.html' import icon %}
+    {% include '_account_nav.html' %}
+    <main class="check-page">
+      <section class="card check-card" aria-labelledby="check-heading">
+        <h1 id="check-heading">開播前的連線檢查</h1>
+        <p class="muted">檢查這台電腦和網路能不能順利直播或觀看：HTTPS、瀏覽器、影音播放、H.264、伺服器連線與時差、即時連線、STUN／TURN、直連或中繼、UDP 或 TCP、來回時間與大概的頻寬。不需要登入，結果只顯示在這個頁面，不會送回伺服器保存。</p>
+        <button id="check-start" type="button">開始檢查</button>
+        <p id="check-summary" class="check-summary" role="status" aria-live="polite">按「開始檢查」查看連線結果。</p>
+        <ol id="check-list" class="check-list"></ol>
+        <p class="stats-note">頻寬是到這台伺服器的大概數字；主播直接傳給觀眾時走的是兩邊之間的網路。檢查會下載約 1 MB、上傳約 0.5 MB。</p>
+      </section>
+      <section class="card check-card" aria-labelledby="device-heading">
+        <h2 id="device-heading">鏡頭與麥克風</h2>
+        <p class="muted">按下按鈕才會請求裝置權限。檢查只確認瀏覽器能否開啟裝置，完成後立即關閉，不錄製、不儲存也不上傳影音。</p>
+        <button id="check-camera" type="button">檢查鏡頭</button>
+        <p id="check-camera-status" class="check-summary" role="status">尚未檢查鏡頭。</p>
+        <button id="check-microphone" type="button">檢查麥克風</button>
+        <p id="check-microphone-status" class="check-summary" role="status">尚未檢查麥克風。</p>
+      </section>
+    </main>
+  </body>
+</html>

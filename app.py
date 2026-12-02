@@ -12,6 +12,7 @@ from flask import Flask, abort, g, jsonify, redirect, render_template, request, 
 from flask_socketio import SocketIO
 
 from auth import get_current_user, login_required, register_auth, session_token_hash
+from check import register_check
 from captions import register_caption_handlers
 from cohost import register_cohost_handlers
 from crowd import SOCKET_RESERVE, crowd_settings, issue_sim_token, register_crowd_handlers
@@ -157,6 +158,7 @@ def create_app(test_config=None):
     app.extensions["db_store"] = store
     app.extensions["chat_store"] = store
     register_auth(app)
+    register_check(app)
 
     socketio.init_app(app)
     routed_socketio = RoomSocketIO(socketio, app)
