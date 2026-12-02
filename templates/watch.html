@@ -77,6 +77,9 @@
           <h2 id="watch-heading" class="visually-hidden">直播畫面</h2>
           <div class="video-stage">
             {% if channel_profile %}<div id="channel-offline" class="offline-banner" role="status"{% if channel_profile.live %} hidden{% endif %}><strong>主播目前未開播</strong><span>可以先聊天或探索其他頻道；開播後會自動連線。</span><a href="{{ url_for('index') }}">探索直播</a></div>{% endif %}
+            {% if config.COHOST_ENABLED %}
+            <canvas id="cohost-layout-canvas" aria-hidden="true" hidden></canvas>
+            {% endif %}
             <video id="remote-video" autoplay playsinline controls aria-label="直播影像與聲音"></video>
             {# 單房間未開播時的提示：只看既有按鈕狀態由 watch.css 顯示，不攔截播放器操作。 #}
             {% if not channel_profile %}
@@ -140,6 +143,9 @@
                 </label>
               </div>
             </details>
+            {% if config.COHOST_ENABLED %}
+            <button id="cohost-layout-toggle" class="secondary-button" type="button" aria-pressed="true" hidden>同台：填滿</button>
+            {% endif %}
             {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
             <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-label="劇場模式" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
             {# 播放器全螢幕：整個播放器（含彈幕、字幕、禮物特效）全螢幕，F 鍵或雙擊影片也可以。player-fullscreen.js 確認瀏覽器支援後才顯示，

@@ -82,7 +82,7 @@ PRODUCTION_ASSET_FILES = (
     # 即時通知：右上角的通知堆疊（上台申請、邀請、點歌）。
     "static/js/notify.js", "static/css/notify.css",
     "static/js/lyrics.js",
-    "static/js/cohost-host.js", "static/js/cohost-guest.js",
+    "static/js/cohost-host.js", "static/js/cohost-guest.js", "static/js/cohost-layout.js",
     "static/js/stats-report.js", "static/js/connection-dashboard.js",
     "static/js/audience.js", "static/js/broadcast-resume.js", "static/js/songs.js", "static/js/hype.js", "static/js/filters-plus.js", "static/js/music-extras.js", "static/js/camera-switch.js", "static/js/low-latency.js", "static/js/stream-categories.js", "static/js/stream-category.js", "static/js/category-browser.js", "static/js/latency-audio.js", "static/js/latency-audio-worklet.js", "static/js/studio-layout.js", "static/js/auth-ui.js", "static/js/latency-mode.js", "static/js/quality-badge.js", "static/js/stream-source.js", "static/js/camera-adjust.js",
     # 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4 原檔（MIT，開頭保留授權聲明）。
