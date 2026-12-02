@@ -588,6 +588,10 @@ def register_webrtc_handlers(socketio):
                 return _failure("此連線已離線，請重新連線。")
             if live_room.broadcaster_id == request.sid:
                 return _failure("主播不能使用相同連線加入觀眾。")
+            # 應援棒人海的模擬觀眾（壓力測試，crowd.py）不能加入影音：主播不會對它們建立 WebRTC 連線。
+            is_sim = current_app.extensions.get("crowd_is_sim")
+            if is_sim is not None and is_sim(request.sid):
+                return {"ok": False, "code": "SIM_NOT_ALLOWED", "error": "模擬觀眾不能加入影音。"}
             joined = request.sid not in live_room.viewers
             # 每場觀眾上限（#40）：以觀看連線計算（每個分頁都是主播的一條上傳）；0 代表不限制。已加入的觀眾不受影響。
             limit = current_app.config.get("VIEWER_LIMIT", 0)

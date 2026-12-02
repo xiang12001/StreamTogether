@@ -11,7 +11,7 @@
 | 1 | 伺服器：人海狀態、總開關、每秒統計、多房間隔離 | 完成 |
 | 2 | 觀看頁：應援棒畫面、個人開關、節拍、字幕讓位 | 完成 |
 | 3 | 主播後台：總開關、顏色模式、預覽區的人海 | 完成 |
-| 4 | 壓力測試控制台與安全上限 | 未開始 |
+| 4 | 壓力測試控制台與安全上限 | 完成 |
 | 5 | 量測、截圖、文件 | 未開始 |
 
 ## 1. 伺服器（`crowd.py`）
@@ -176,6 +176,49 @@
 
 `crowd-lightsticks.js` 在 `broadcast.js` 之前載入；`broadcast.js` 只多一行 `globalThis.StreamTogetherCrowd?.attach?.({ socket })`。
 
+## 4. 壓力測試控制台（`/stress/crowd`）
+
+上限與原因見 [STRESS-TEST.md](STRESS-TEST.md) 第 5 節。
+
+### 設定
+
+| 設定 | 範圍 | 預設 | 說明 |
+|---|---|---|---|
+| `CROWD_STRESS_ENABLED` | 0／1 | 0 | 1 才有控制台與模擬觀眾；主播後台「應援棒人海」分區才出現「開啟壓力測試控制台」 |
+| `CROWD_SIM_MAX` | 0～200 | 200（`deploy/.env.example` 建議 60） | 模擬觀眾上限 |
+| `SOCKET_CAPACITY` | 31～10000 | 100（對應 Gunicorn threads） | 連線數超過容量減 30 時拒絕新的模擬連線 |
+
+`app.py` 啟動時與 `deploy/check_config.py` 檢查同樣的範圍。
+
+### 權限與憑證
+
+- `GET /stress/crowd`：
+  - 沒開設定時是 404。
+  - 目前開播的主播看到控制台；其他人看到說明（HTTP 403）。
+- `POST /api/crowd/sim-token`（只收 JSON，`Cache-Control: no-store`）：
+  - 只給目前開播的主播（同一次登入、同一個帳號），而且人海開著時才給。人海關著時回 409，其他人回 403。
+  - 憑證 10 分鐘有效、只屬於這一場；重新取得時舊的作廢，人海關掉或換場時也作廢。
+
+### 模擬連線
+
+- **加入**：每條連線用專案的 Socket.IO 用戶端（vendor 檔），`forceNew`、只用 websocket、不自動重連；多房間時帶頻道。
+  - 連上 `/webrtc` 後送 `crowd:sim_join {token}`。
+  - 伺服器依序檢查：設定開著、人海開著、憑證、模擬人數、連線容量。通過才計數。
+  - 已經在觀看或開播的連線不能當模擬觀眾。
+- **之後**：和真人一樣收每秒的 `crowd:stats`；每 2～6 秒隨機送 `crowd:cheer`（伺服器每條連線每 1.5 秒最多 1 次，只計總數）。
+- **不加入 WebRTC**：模擬連線送 `viewer:join` 會被拒絕，主播不會對它們建立影音連線。
+- **移除**：斷線時移除；主播關掉人海、停播或換場時，伺服器送 `crowd:sim_end` 並移除全部。
+
+### 介面
+
+- **目標人數滑桿**（0～`CROWD_SIM_MAX`）：每秒最多加 5 條，往目標前進；調低時立即斷開多的。
+- **「逐步增加（每秒 +5）」**：目標每秒加 5，直到上限；再按一次停止。
+- **「全部移除」**：斷開所有模擬連線。
+- **數字**：已加入、連線中、伺服器回應 p50／p95（`crowd:sim_join` 與 `crowd:cheer` 的 ack 往返，最近 5 秒）、錯誤（逾時、連線失敗、非限流的失敗）、伺服器拒絕。
+- **最近兩分鐘的圖表**：模擬人數、p95（虛線是門檻）、每秒錯誤數。
+- **自動停止增加**：伺服器拒絕（人數上限、連線容量），或 p95 連續 5 秒超過 250 ms。停止時目標固定在已加入的人數，並顯示原因。
+- **分頁關閉**（`pagehide`）：全部斷開。
+
 ## 程式位置
 
 | 檔案 | 內容 |
@@ -191,4 +234,7 @@
 | `static/js/watch.js` | 一行掛勾 |
 | `templates/broadcast.html` | 左欄「應援棒人海」分區、預覽區的人海、載入順序 |
 | `static/js/broadcast.js` | 一行掛勾 |
-| `deploy/package_release.py` | 打包清單加入 `crowd.py`、本文件與人海的 JS／CSS |
+| `templates/stress_crowd.html`（新）、`static/js/crowd-stress.js`（新）、`static/css/crowd-stress.css`（新） | 壓力測試控制台 |
+| `app.py` | 三個新設定的檢查、`/stress/crowd`、`/api/crowd/sim-token` |
+| `deploy/check_config.py`、`deploy/.env.example`、`.env.example` | 三個新設定 |
+| `deploy/package_release.py` | 打包清單加入 `crowd.py`、本文件、人海與控制台的 JS／CSS 與範本 |

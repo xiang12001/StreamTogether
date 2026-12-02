@@ -503,5 +503,262 @@ class MultiroomCrowdTests(CrowdScenarios, unittest.TestCase):
                          "HOST_REQUIRED")
 
 
+
+class CrowdStressSettingsTests(unittest.TestCase):
+    """第 4 階段：CROWD_STRESS_ENABLED、CROWD_SIM_MAX、SOCKET_CAPACITY 的範圍（app.py 與 check_config.py 相同）。"""
+
+    def make(self, **extra):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return create_app({"TESTING": True, "SECRET_KEY": "crowd-settings-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
+                           "SQLITE_PATH": str(Path(directory.name) / "settings.sqlite3"), "MULTIROOM_ENABLED": False,
+                           "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None, **extra})
+
+    def test_defaults_and_ranges(self):
+        config = self.make().config
+        self.assertEqual((config["CROWD_STRESS_ENABLED"], config["CROWD_SIM_MAX"], config["SOCKET_CAPACITY"]), (False, 200, 100))
+        config = self.make(CROWD_STRESS_ENABLED="1", CROWD_SIM_MAX="60", SOCKET_CAPACITY="31").config
+        self.assertEqual((config["CROWD_STRESS_ENABLED"], config["CROWD_SIM_MAX"], config["SOCKET_CAPACITY"]), (True, 60, 31))
+        for bad in ({"CROWD_STRESS_ENABLED": "yes"}, {"CROWD_SIM_MAX": "201"}, {"CROWD_SIM_MAX": "-1"}, {"CROWD_SIM_MAX": "many"},
+                    {"SOCKET_CAPACITY": "30"}, {"SOCKET_CAPACITY": "10001"}):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                self.make(**bad)
+
+    def test_check_config_and_templates(self):
+        from dotenv import dotenv_values
+        from deploy import check_config
+        base = Path(__file__).resolve().parent.parent
+        production = dotenv_values(base / "deploy" / ".env.example")
+        self.assertEqual((production["CROWD_STRESS_ENABLED"], production["CROWD_SIM_MAX"], production["SOCKET_CAPACITY"]),
+                         ("0", "60", "100"), "正式範本：關閉壓力測試、上限建議 60、容量對應 100 threads")
+        local = dotenv_values(base / ".env.example")
+        self.assertEqual((local["CROWD_STRESS_ENABLED"], local["CROWD_SIM_MAX"], local["SOCKET_CAPACITY"]), ("0", "200", "100"))
+        crowd_errors = [error for error in check_config.validate_settings(production) if "CROWD" in error or "SOCKET" in error]
+        self.assertEqual(crowd_errors, [])
+        for name, value in (("CROWD_STRESS_ENABLED", "2"), ("CROWD_SIM_MAX", "300"), ("SOCKET_CAPACITY", "10")):
+            with self.subTest(name=name):
+                errors = check_config.validate_settings({**production, name: value})
+                self.assertTrue(any(error.startswith(name) for error in errors))
+
+
+class CrowdStressTests(unittest.TestCase):
+    """第 4 階段：控制台與憑證的權限、模擬連線的驗證與上限、不影響人數／排行榜／活動紀錄／資料庫。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.app = self.make_app()
+        self.host_http = login_user(self.app, "壓測主播")
+        self.clients = []
+        self.addCleanup(self.cleanup)
+        self.time = [1000.0]
+
+    def make_app(self, **extra):
+        return create_app({"TESTING": True, "SECRET_KEY": "crowd-stress-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
+                           "SQLITE_PATH": str(Path(self.temp.name) / f"stress-{len(extra)}.sqlite3"), "WEBRTC_STUN_URLS": "",
+                           "MULTIROOM_ENABLED": False, "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None,
+                           "CROWD_TICK_SECONDS": None, "CROWD_STRESS_ENABLED": "1", **extra})
+
+    def cleanup(self):
+        for client in reversed(self.clients):
+            if client.is_connected(NS):
+                client.disconnect(namespace=NS)
+
+    def connect(self, http=None):
+        client = socketio.test_client(self.app, namespace=NS, flask_test_client=http)
+        self.clients.append(client)
+        return client
+
+    def call(self, client, event, data=None):
+        result = client.emit(event, {} if data is None else data, namespace=NS, callback=True)
+        self.assertIsInstance(result, dict, f"{event} 沒有回 ACK")
+        return result
+
+    def events(self, client, name):
+        return [item["args"][0] for item in client.get_received(NS) if item["name"] == name]
+
+    def crowd(self):
+        crowd = self.app.extensions["crowd"]
+        crowd.clock = lambda: self.time[0]
+        crowd.cheer_limiter.clock = lambda: self.time[0]
+        return crowd
+
+    def live(self, crowd_on=True):
+        host = self.connect(self.host_http)
+        state = self.call(host, "broadcast:start", MEDIA)["state"]
+        viewer = self.connect()
+        self.assertTrue(self.call(viewer, "viewer:join")["ok"])
+        if crowd_on:
+            self.assertTrue(self.call(host, "crowd:state", {"stream_id": state["stream_id"], "enabled": True})["ok"])
+        self.crowd()
+        return host, state, viewer
+
+    def token(self, http=None):
+        return (http or self.host_http).post("/api/crowd/sim-token", json={})
+
+    def sim(self, token):
+        client = self.connect()
+        return client, self.call(client, "crowd:sim_join", {"token": token})
+
+    def tick(self):
+        with self.app.app_context():
+            return self.app.extensions["crowd_tick"]()
+
+    def test_console_and_token_need_the_setting_and_the_live_host(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        disabled = create_app({"TESTING": True, "SECRET_KEY": "crowd-stress-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
+                               "SQLITE_PATH": str(Path(directory.name) / "off.sqlite3"), "MULTIROOM_ENABLED": False,
+                               "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None})
+        off_http = login_user(disabled, "沒開壓測")
+        self.assertEqual(off_http.get("/stress/crowd").status_code, 404, "CROWD_STRESS_ENABLED=0：沒有這一頁")
+        self.assertEqual(off_http.post("/api/crowd/sim-token", json={}).status_code, 404)
+        self.assertNotIn("crowd-stress-link", off_http.get("/broadcast").get_data(as_text=True))
+        self.assertEqual(self.app.test_client().get("/stress/crowd").status_code, 302, "要登入")
+        self.assertEqual(self.host_http.get("/stress/crowd").status_code, 403, "還沒開播")
+        self.assertIn("crowd-stress-link", self.host_http.get("/broadcast").get_data(as_text=True), "開啟時主播後台有連結")
+        host, state, viewer = self.live(crowd_on=False)
+        response = self.token()
+        self.assertEqual((response.status_code, response.get_json()["code"]), (409, "CROWD_OFF"))
+        self.call(host, "crowd:state", {"stream_id": state["stream_id"], "enabled": True})
+        self.assertEqual(self.host_http.post("/api/crowd/sim-token", data="{}").status_code, 415, "只收 JSON")
+        response = self.token()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        payload = response.get_json()
+        self.assertEqual((payload["stream_id"], payload["sim_max"], payload["socket_capacity"], payload["socket_reserve"]),
+                         (state["stream_id"], 200, 100, 30))
+        self.assertGreaterEqual(len(payload["token"]), 24)
+        page = self.host_http.get("/stress/crowd")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        for name in ("sim-target", "sim-ramp", "sim-clear", "sim-p50", "sim-p95", "sim-errors", "sim-chart", "js/crowd-stress.js"):
+            self.assertIn(name, html)
+        self.assertIn('max="200"', html)
+        other_http = login_user(self.app, "別的帳號")
+        self.assertEqual(other_http.get("/stress/crowd").status_code, 403, "只有目前開播的主播")
+        self.assertEqual(self.token(other_http).get_json()["code"], "HOST_REQUIRED")
+
+    def test_simulated_viewers_join_with_a_valid_token(self):
+        host, state, viewer = self.live()
+        _, refused = self.sim("not-a-token")
+        self.assertEqual(refused["code"], "SIM_TOKEN_INVALID")
+        token = self.token().get_json()["token"]
+        sim, joined = self.sim(token)
+        self.assertEqual((joined["ok"], joined["sims"]), (True, 1))
+        self.assertEqual(self.call(sim, "crowd:sim_join", {"token": token})["sims"], 1, "重複加入不多算")
+        self.assertEqual(self.tick()["sim"], 1)
+        self.assertEqual(self.events(sim, "crowd:stats")[-1]["sim"], 1, "模擬連線和真人一樣收每秒統計")
+        # 重新取得：舊的作廢；10 分鐘後過期。
+        fresh = self.token().get_json()["token"]
+        self.assertEqual(self.sim(token)[1]["code"], "SIM_TOKEN_INVALID")
+        self.time[0] += 601
+        self.assertEqual(self.sim(fresh)[1]["code"], "SIM_TOKEN_INVALID", "過期")
+        self.assertEqual(self.call(viewer, "crowd:sim_join", {"token": fresh})["code"], "SIM_NOT_ALLOWED", "觀看中的連線不行")
+        self.assertEqual(self.call(host, "crowd:sim_join", {"token": fresh})["code"], "SIM_NOT_ALLOWED", "主播連線不行")
+
+    def test_sim_max_and_socket_capacity(self):
+        self.app = self.make_app(CROWD_SIM_MAX="2")
+        self.host_http = login_user(self.app, "上限主播")
+        self.live()
+        token = self.token().get_json()["token"]
+        self.assertTrue(self.sim(token)[1]["ok"])
+        self.assertTrue(self.sim(token)[1]["ok"])
+        refused = self.sim(token)[1]
+        self.assertEqual((refused["code"], refused["sims"]), ("SIM_LIMIT", 2))
+        self.app.config["CROWD_SIM_MAX"] = 200
+        # 連線數（engine.io）超過容量減 30（100 − 30 = 70）時拒絕新的模擬連線。
+        self.app.extensions["crowd_connection_count"] = lambda: 71
+        refused = self.sim(token)[1]
+        self.assertEqual((refused["code"], refused["connections"]), ("SOCKET_CAPACITY", 71))
+        self.app.extensions["crowd_connection_count"] = lambda: 70
+        self.assertTrue(self.sim(token)[1]["ok"], "剛好 70 還可以")
+        self.assertEqual(self.app.extensions["crowd"].sims.__len__(), 3)
+
+    def test_simulated_viewers_do_not_count_join_webrtc_or_write(self):
+        host, state, viewer = self.live()
+        room = self.app.extensions["webrtc_room"]
+        with room.lock:
+            before = (room.audience_count(), room.stream_peak, len(room.viewers), len(room.pairs))
+        hype_before = self.call(viewer, "hype:sync")["heat"]
+        rows = CrowdScenarios.row_counts(self)
+        token = self.token().get_json()["token"]
+        host.get_received(NS)
+        sims = [self.sim(token)[0] for _ in range(3)]
+        refused = self.call(sims[0], "viewer:join")
+        self.assertEqual(refused["code"], "SIM_NOT_ALLOWED", "不加入影音")
+        for sim in sims:
+            self.time[0] += 2
+            self.assertTrue(self.call(sim, "crowd:cheer")["ok"])
+        self.tick()
+        with room.lock:
+            self.assertEqual((room.audience_count(), room.stream_peak, len(room.viewers), len(room.pairs)), before)
+        names = {item["name"] for item in host.get_received(NS)}
+        self.assertFalse(names & {"viewer:joined", "viewers:count", "gift:show", "gift:leaderboard", "hype:state"},
+                         "主播沒有收到加入、人數、送禮、排行榜或熱度的事件（活動紀錄也就不會有）")
+        self.assertEqual(self.call(viewer, "hype:sync")["heat"], hype_before, "應援不加熱度")
+        self.assertEqual(CrowdScenarios.row_counts(self), rows, "不寫資料庫、不建帳號、不扣款")
+
+    def test_cheers_are_rate_limited_and_sent_as_a_total(self):
+        host, state, viewer = self.live()
+        token = self.token().get_json()["token"]
+        sim, _ = self.sim(token)
+        self.assertTrue(self.call(sim, "crowd:cheer")["ok"])
+        self.assertEqual(self.call(sim, "crowd:cheer")["code"], "RATE_LIMITED", "每 1.5 秒最多 1 次")
+        self.time[0] += 1.5
+        self.assertTrue(self.call(sim, "crowd:cheer")["ok"])
+        self.assertEqual(self.call(viewer, "crowd:cheer")["code"], "SIM_REQUIRED", "真人的動作沿用聊天、送禮、表情")
+        stats = self.tick()
+        self.assertEqual((stats["sim_cheer"], stats["flash"]), (2, []), "模擬觀眾只送總數")
+
+    def test_switch_off_stop_and_disconnect_remove_sims(self):
+        host, state, viewer = self.live()
+        token = self.token().get_json()["token"]
+        sim, _ = self.sim(token)
+        other, _ = self.sim(token)
+        sim.get_received(NS)
+        self.call(host, "crowd:state", {"stream_id": state["stream_id"], "enabled": False})
+        self.assertEqual(self.events(sim, "crowd:sim_end"), [{"reason": "disabled"}], "控制台收到後斷線")
+        self.assertEqual(self.app.extensions["crowd"].sims, set())
+        self.assertEqual(self.call(sim, "crowd:sim_join", {"token": token})["code"], "CROWD_OFF")
+        self.call(host, "crowd:state", {"stream_id": state["stream_id"], "enabled": True})
+        self.assertEqual(self.call(sim, "crowd:sim_join", {"token": token})["code"], "SIM_TOKEN_INVALID", "關閉時憑證作廢")
+        token = self.token().get_json()["token"]
+        self.assertTrue(self.call(sim, "crowd:sim_join", {"token": token})["ok"])
+        self.assertTrue(self.call(other, "crowd:sim_join", {"token": token})["ok"])
+        other.disconnect(namespace=NS)
+        self.assertEqual(len(self.app.extensions["crowd"].sims), 1, "斷線就移除")
+        sim.get_received(NS)
+        self.call(host, "broadcast:stop", {"stream_id": state["stream_id"]})
+        self.assertEqual(self.events(sim, "crowd:sim_end"), [{"reason": "stream_changed"}])
+        self.assertEqual(self.app.extensions["crowd"].sims, set())
+
+    def test_connection_count_ignores_closed_engineio_sockets(self):
+        # engine.io 的背景工作要一段時間才把已關閉的連線移出表：計數只算還沒關閉的，剛斷開的模擬觀眾不會擋住新的。
+        class FakeSocket:
+            def __init__(self, closed):
+                self.closed = closed
+
+        self.live()
+        token = self.token().get_json()["token"]
+        server = socketio.server.eio
+        saved = server.sockets
+        server.sockets = {**{f"open-{index}": FakeSocket(False) for index in range(70)},
+                          **{f"closed-{index}": FakeSocket(True) for index in range(60)}}
+        try:
+            self.assertTrue(self.sim(token)[1]["ok"], "70 條還開著、60 條已關閉：還在容量內")
+            server.sockets["open-70"] = FakeSocket(False)
+            self.assertEqual(self.sim(token)[1]["code"], "SOCKET_CAPACITY")
+        finally:
+            server.sockets = saved
+
+    def test_disabled_setting_refuses_simulated_viewers(self):
+        self.app = self.make_app(CROWD_STRESS_ENABLED="0")
+        self.host_http = login_user(self.app, "關閉主播")
+        self.live()
+        self.assertEqual(self.sim("anything")[1]["code"], "STRESS_DISABLED")
+        self.assertEqual(self.token().status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

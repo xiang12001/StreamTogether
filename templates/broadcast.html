@@ -345,6 +345,10 @@
               </label>
               <p id="crowd-status" class="stats-note" aria-live="polite"></p>
               <p class="stats-note">觀眾的播放器底部出現一片應援棒，每根代表一位觀眾：留言跳一下、送禮變金色、表情閃一下，跟著觀眾聽到的聲音搖擺。只是頁面上的圖層，不畫進直播畫面；預覽區也看得到。</p>
+              {% if config.CROWD_STRESS_ENABLED %}
+              {# 壓力測試（CROWD_STRESS_ENABLED=1 才顯示）：模擬觀眾一個個加入人海；只在本機量測用，不要對正式環境跑。 #}
+              <a class="button secondary crowd-stress-link" href="{{ url_for('crowd_stress', channel=socket_channel or none) }}" target="_blank" rel="noopener">開啟壓力測試控制台 ↗</a>
+              {% endif %}
             </section>
           </details>
 

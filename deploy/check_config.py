@@ -120,6 +120,15 @@ def validate_settings(settings):
     grace = str(settings.get("BROADCAST_RESUME_GRACE_SECONDS") or "20").strip()
     if not grace.isdigit() or not 1 <= int(grace) <= 120:
         errors.append("BROADCAST_RESUME_GRACE_SECONDS：必須是 1 至 120 的整數秒（預設 20）。")
+    # 應援棒人海的壓力測試（CROWD-LIGHTSTICKS.md）：範圍與 crowd.py 相同；正式範本預設關閉。
+    if str(settings.get("CROWD_STRESS_ENABLED") or "0") not in ("0", "1"):
+        errors.append("CROWD_STRESS_ENABLED：只能是 0 或 1（壓力測試的模擬觀眾，預設 0）。")
+    sim_max = str(settings.get("CROWD_SIM_MAX") or "200").strip()
+    if not sim_max.isdigit() or not 0 <= int(sim_max) <= 200:
+        errors.append("CROWD_SIM_MAX：必須是 0 至 200 的整數（模擬觀眾上限，建議 60）。")
+    capacity = str(settings.get("SOCKET_CAPACITY") or "100").strip()
+    if not capacity.isdigit() or not 31 <= int(capacity) <= 10000:
+        errors.append("SOCKET_CAPACITY：必須是 31 至 10000 的整數（對應 Gunicorn threads，預設 100）。")
     for name in ("SECRET_KEY", "MYSQL_PASSWORD", "APP_DOMAIN", "ACME_EMAIL"):
         value = settings.get(name)
         if isinstance(value, str) and any(ord(char) < 32 or ord(char) == 127 for char in value):
