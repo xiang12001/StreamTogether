@@ -152,6 +152,7 @@ class RoomRegistry:
         # 模組已完成註冊後才建立房間，延後 import 避免事件模組相互 import。
         from captions import CaptionState
         from chat import ChatRateLimiter, PinnedMessage
+        from crowd import CrowdState
         from cohost import CohostState
         from songs import SongState
         from hype import HypeState
@@ -169,7 +170,7 @@ class RoomRegistry:
             "gift_lock": RLock(), "db_store": scoped_store, "chat_store": scoped_store,
             "socketio": self.socketio, "latency": LatencyState(), "live_info": LiveInfoState(),
             "viewer_quality": QualityState(), "thumbnail": ThumbnailState(), "captions": CaptionState(),
-            "cohost": CohostState(), "songs": SongState(), "hype": HypeState(),
+            "cohost": CohostState(), "songs": SongState(), "hype": HypeState(), "crowd": CrowdState(),
             "write_limiter": SlidingWindowLimiter(20, 10),
         })
         with using_room(context):
@@ -246,6 +247,8 @@ class RoomSocketIO:
                         "broadcast:thumbnail",
                         # AR 禮物特效（AR-GIFTS.md）：主播切換 AR 的狀態，和 broadcast:latency_mode 相同列入帳號寫入額度。
                         "arfx:state",
+                        # 應援棒人海（crowd.py）的主播總開關：和 arfx:state 相同列入帳號寫入額度。
+                        "crowd:state",
                         "latency:start", "latency:mark", "latency:stop", "quality:report",
                         "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline",
                         "song:request", "song:start", "song:skip", "song:finish"})

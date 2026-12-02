@@ -203,6 +203,10 @@ def register_gift_handlers(socketio):
         hype_add = current_app.extensions.get("hype_add")
         if hype_add is not None:
             hype_add("gift", gift.price)
+        # 應援棒人海（crowd.py）：送禮讓自己的那根變金色幾秒。
+        crowd_action = current_app.extensions.get("crowd_action")
+        if crowd_action is not None:
+            crowd_action("gift")
         return {"ok": True, "balance": record["balance"], "gift": show}
 
     socketio.on_event("gift:sync", sync, namespace=WEBRTC_NAMESPACE)

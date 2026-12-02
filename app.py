@@ -14,6 +14,7 @@ from flask_socketio import SocketIO
 from auth import get_current_user, login_required, register_auth, session_token_hash
 from captions import register_caption_handlers
 from cohost import register_cohost_handlers
+from crowd import SOCKET_RESERVE, crowd_settings, issue_sim_token, register_crowd_handlers
 from connection_stats import register_connection_stats_handlers
 from audience import register_audience_handlers
 from songs import register_song_handlers
@@ -80,6 +81,11 @@ def create_app(test_config=None):
         VIEWER_LIMIT=settings.get("VIEWER_LIMIT") or "0",
         # 主播網路斷線後保留同一場的寬限秒數（#22）。
         BROADCAST_RESUME_GRACE_SECONDS=settings.get("BROADCAST_RESUME_GRACE_SECONDS") or "20",
+        # 應援棒人海的壓力測試（crowd.py，CROWD-LIGHTSTICKS.md）：模擬觀眾只在 1 時出現（預設 0）；
+        # 模擬人數上限 0～200（本機預設 200，部署範本建議 60）；連線容量對應 Gunicorn threads（預設 100）。
+        CROWD_STRESS_ENABLED=settings.get("CROWD_STRESS_ENABLED") or "0",
+        CROWD_SIM_MAX=settings.get("CROWD_SIM_MAX") or "200",
+        SOCKET_CAPACITY=settings.get("SOCKET_CAPACITY") or "100",
         MULTIROOM_ENABLED=settings.get("MULTIROOM_ENABLED", "0") == "1",
         DEFAULT_CHANNEL_SLUG=settings.get("DEFAULT_CHANNEL_SLUG") or None,
     )
@@ -111,6 +117,7 @@ def create_app(test_config=None):
     if not 0 < grace <= 120:
         raise RuntimeError("BROADCAST_RESUME_GRACE_SECONDS 必須介於 1 至 120 秒。")
     app.config["BROADCAST_RESUME_GRACE_SECONDS"] = grace
+    crowd_settings(app.config)
 
     if not 1 <= app.config["SESSION_HOURS"] <= 168:
         raise RuntimeError("SESSION_HOURS 必須介於 1 至 168 小時。")
@@ -172,6 +179,8 @@ def create_app(test_config=None):
         register_audience_handlers(routed_socketio)
         register_song_handlers(routed_socketio)
         register_hype_handlers(routed_socketio)
+        # 應援棒人海（crowd.py）：總開關、每秒統計與成員。
+        register_crowd_handlers(routed_socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
@@ -288,6 +297,54 @@ def create_app(test_config=None):
     def watch():
         http_room()
         return render_template("watch.html")
+
+    def crowd_room():
+        context = http_room()
+        extensions = context.extensions if context else app.extensions
+        return extensions["webrtc_room"], extensions["crowd"]
+
+    @app.get("/stress/crowd")
+    @login_required
+    def crowd_stress():
+        # 應援棒人海的壓力測試控制台（CROWD-LIGHTSTICKS.md）：伺服器設定 CROWD_STRESS_ENABLED=1 才有這一頁，
+        # 只有目前開播的主播能用（其他人看到說明、HTTP 403）。模擬連線的憑證另由 /api/crowd/sim-token 取得。
+        if not app.config["CROWD_STRESS_ENABLED"]:
+            abort(404)
+        live_room, _ = crowd_room()
+        user, token_hash = get_current_user(), session_token_hash()
+        with live_room.lock:
+            allowed = (user is not None and live_room.stream_id is not None
+                       and live_room.broadcaster_user_id == user["id"] and live_room.broadcaster_session_id == token_hash)
+            crowd_on = live_room.crowd_enabled
+        response = app.make_response((render_template(
+            "stress_crowd.html", allowed=allowed, crowd_on=crowd_on, sim_max=app.config["CROWD_SIM_MAX"],
+            socket_capacity=app.config["SOCKET_CAPACITY"], socket_reserve=SOCKET_RESERVE,
+        ), 200 if allowed else 403))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/api/crowd/sim-token")
+    @login_required
+    def crowd_sim_token():
+        if not app.config["CROWD_STRESS_ENABLED"]:
+            abort(404)
+        # 只收 JSON：跨站表單送不出這種請求（另有 SameSite=Lax 的登入 cookie）。
+        if not request.is_json:
+            return jsonify(ok=False, code="JSON_REQUIRED", error="請用 JSON 送出。"), 415
+        live_room, crowd = crowd_room()
+        try:
+            user, token_hash = get_current_user(), session_token_hash()
+        except StorageError:
+            return jsonify(ok=False, code="STORAGE_ERROR", error="暫時無法驗證登入，請稍後再試。"), 503
+        payload, failure = issue_sim_token(live_room, crowd, user, token_hash, app.config)
+        if failure is not None:
+            code, message, status = failure
+            response = jsonify(ok=False, code=code, error=message)
+            response.status_code = status
+        else:
+            response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/api/ice")
     def ice_configuration():

@@ -46,6 +46,8 @@ GRACE_REASONS = frozenset({"transport close", "transport error", "ping timeout"}
 DEFAULT_RESUME_GRACE_SECONDS = 20
 MAX_RESUME_TOKEN_LENGTH = 128
 HOST_RECONNECTING = {"ok": False, "code": "HOST_RECONNECTING", "error": "主播連線恢復中，請稍後再試。"}
+# 應援棒人海（crowd.py）的預設顏色模式；每一場從關閉、紫色開始。
+DEFAULT_CROWD_COLOR = "purple"
 
 
 def ice_servers_from_setting(value):
@@ -101,6 +103,9 @@ class LiveRoom:
     # AR 禮物特效（AR-GIFTS.md）：主播的 AR 正畫在送出的畫面上；觀眾頁據此把禮物改成精簡演出。
     # 由 live_info.py 的 arfx:state 更新；每一場從關閉開始。
     ar_effects: bool = False
+    # 應援棒人海（crowd.py，CROWD-LIGHTSTICKS.md）：主播的總開關與顏色模式；由 crowd:state 更新，每一場從關閉開始。
+    crowd_enabled: bool = False
+    crowd_color: str = DEFAULT_CROWD_COLOR
     connected: set = field(default_factory=set)
     # 已 viewer:join 的連線（含訪客、不含主播連線）；觀看人數由 audience() 依帳號去重後計算（#25）。
     viewers: set = field(default_factory=set)
@@ -209,6 +214,8 @@ class LiveRoom:
             "mic_enabled": self.mic_enabled,
             "screen_sharing": self.screen_sharing,
             "ar_effects": self.ar_effects,
+            # 應援棒人海（crowd.py）：觀看頁據此決定畫不畫、用什麼顏色；人海的成員與動作另由 crowd:stats 每秒送。
+            "crowd": {"enabled": self.crowd_enabled, "color": self.crowd_color},
             # 主播斷線寬限（#22）：觀看頁據此顯示「正在恢復」與倒數，不關閉仍可用的影音。
             "reconnecting": self.reconnecting is not None,
             "resume_deadline": self.reconnecting["deadline_ms"] if self.reconnecting else None,
@@ -311,8 +318,9 @@ def register_webrtc_handlers(socketio):
         emit("stream:state", live_room.state())
         # 都在 room.lock 內呼叫：聊天室徽章（主播帳號改變時通知）、互動模組（換場時結束舊投票）
         # 與連麥（停播、換場或主播換連線時結束連麥，cohost.py）、點歌（換場退點，songs.py）、熱度列車（換場重設，hype.py）。
+        # 應援棒人海（crowd.py）：停播、換場時清空成員與模擬觀眾，停止每秒統計。
         for name in ("chat_host_changed", "interaction_stream_changed", "cohost_stream_changed", "song_stream_changed",
-                     "hype_stream_changed"):
+                     "hype_stream_changed", "crowd_stream_changed"):
             callback = current_app.extensions.get(name)
             if callback is not None:
                 callback(live_room)
@@ -387,6 +395,8 @@ def register_webrtc_handlers(socketio):
         live_room.mic_enabled = False
         live_room.screen_sharing = False
         live_room.ar_effects = False
+        live_room.crowd_enabled = False
+        live_room.crowd_color = DEFAULT_CROWD_COLOR
         # 延遲測試跟著這一場結束；觀眾頁收到停播的 stream:state 會自行中斷測試。
         live_room.latency_test = None
         # 縮圖只在這一場有效：停播、主播斷線或登出撤銷都在這裡釋放，舊網址立即失效。
@@ -518,6 +528,9 @@ def register_webrtc_handlers(socketio):
             live_room.screen_sharing = False
             # AR 禮物也從關閉開始；主播頁開播後若開著 AR，會送 arfx:state。
             live_room.ar_effects = False
+            # 應援棒人海也從關閉開始；主播頁開播後若開著，會送 crowd:state。
+            live_room.crowd_enabled = False
+            live_room.crowd_color = DEFAULT_CROWD_COLOR
             # 新的一場從目前的觀眾開始統計（主播帳號自己的觀看頁不算）。
             live_room.last_summary = None
             live_room.stream_peak = 0
@@ -575,6 +588,10 @@ def register_webrtc_handlers(socketio):
                 return _failure("此連線已離線，請重新連線。")
             if live_room.broadcaster_id == request.sid:
                 return _failure("主播不能使用相同連線加入觀眾。")
+            # 應援棒人海的模擬觀眾（壓力測試，crowd.py）不能加入影音：主播不會對它們建立 WebRTC 連線。
+            is_sim = current_app.extensions.get("crowd_is_sim")
+            if is_sim is not None and is_sim(request.sid):
+                return {"ok": False, "code": "SIM_NOT_ALLOWED", "error": "模擬觀眾不能加入影音。"}
             joined = request.sid not in live_room.viewers
             # 每場觀眾上限（#40）：以觀看連線計算（每個分頁都是主播的一條上傳）；0 代表不限制。已加入的觀眾不受影響。
             limit = current_app.config.get("VIEWER_LIMIT", 0)
@@ -629,6 +646,10 @@ def register_webrtc_handlers(socketio):
             hype_add = current_app.extensions.get("hype_add")
             if hype_add is not None:
                 hype_add("reaction")
+            # 應援棒人海（crowd.py）：表情讓自己的那根閃一下。
+            crowd_action = current_app.extensions.get("crowd_action")
+            if crowd_action is not None:
+                crowd_action("reaction")
             return {"ok": True}
 
     def relay(event, data, direction=None):
@@ -703,7 +724,8 @@ def register_webrtc_handlers(socketio):
                 refresh_audience(live_room)
         # 互動、延遲測試與畫質模組的每連線限流紀錄在斷線時一併清除；連麥在來賓斷線時結束。不在房間鎖內呼叫。
         for name in ("interaction_connection_closed", "latency_connection_closed", "quality_connection_closed",
-                     "cohost_connection_closed", "connection_stats_connection_closed", "audience_connection_closed"):
+                     "cohost_connection_closed", "connection_stats_connection_closed", "audience_connection_closed",
+                     "crowd_connection_closed"):
             closed = current_app.extensions.get(name)
             if closed is not None:
                 closed(request.sid)

@@ -32,6 +32,9 @@
     <script type="module" src="{{ url_for('static', filename='js/songs.js') }}"></script>
     {# 熱度列車（hype.js，#59）須在 watch.js 之前：它建立 globalThis.StreamTogetherHype。 #}
     <script type="module" src="{{ url_for('static', filename='js/hype.js') }}"></script>
+    {# 應援棒人海（crowd-lightsticks.js，CROWD-LIGHTSTICKS.md）須在 watch.js 之前：它建立 globalThis.StreamTogetherCrowd，
+       watch.js 只經這個掛勾提供 socket；統計、開關與畫面都在 crowd-lightsticks.js。 #}
+    <script type="module" src="{{ url_for('static', filename='js/crowd-lightsticks.js') }}"></script>
     {# 直播分類標籤（stream-category.js，#72）須在 watch.js 之前：它建立 globalThis.StreamTogetherCategoryTag。 #}
     <script type="module" src="{{ url_for('static', filename='js/stream-category.js') }}"></script>
     {# 延遲測試的聲音（latency-audio.js）須在 watch.js 之前：它建立 globalThis.StreamTogetherLatencyAudio。 #}
@@ -65,6 +68,8 @@
        只切換版面與前端互動，不碰聊天室連線、送禮事件與影音；樣式在 watch.css 之後、polish.css 之前。 #}
     <script type="module" src="{{ url_for('static', filename='js/watch-layout.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
+    {# 應援棒人海：在 watch-layout.css（疊加聊天欄讓位的變數）之後、polish.css 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
@@ -93,6 +98,24 @@
               <span>留在這一頁等待，開播後會自動連線。</span>
             </div>
             {% endif %}
+            {# 應援棒人海（#114）：播放器底部約 28% 高的「觀眾席」，主播打開而且觀眾沒關時才顯示（crowd-lightsticks.js）。
+               在彈幕、字幕、表情與禮物圖層之前：那些圖層疊在人海上面；人海顯示時字幕與彈幕往上讓位。
+               只是這一頁的 canvas，不在影片串流裡；文字由 crowd-lightsticks.js 以 textContent 寫入。 #}
+            <div id="crowd-layer" class="crowd-layer" role="group" aria-label="應援棒人海" hidden>
+              <canvas id="crowd-canvas" class="crowd-canvas" aria-hidden="true"></canvas>
+              <span id="crowd-self" class="crowd-self" aria-hidden="true" hidden>你</span>
+              <p class="crowd-legend">
+                <span id="crowd-counter" class="crowd-counter">真人 <strong id="crowd-real" class="crowd-number">0</strong>＋模擬 <strong id="crowd-sim" class="crowd-number">0</strong></span>
+                <span id="crowd-overflow" class="crowd-overflow" hidden></span>
+                <span class="crowd-key crowd-key-real">真人</span>
+                <span class="crowd-key crowd-key-sim">模擬</span>
+                <span class="crowd-key crowd-key-self">你</span>
+              </p>
+              <p class="crowd-metrics">
+                <span id="crowd-video-latency" title="畫質徽章的估計值：網路單程＋接收緩衝＋解碼">影像延遲 —</span>
+                <span id="crowd-server-latency" title="每秒一次的 crowd:sync 往返時間（最近 5 次的中位數）">伺服器回應 —</span>
+              </p>
+            </div>
             {# 彈幕在最下層，表情與禮物疊在其上；聊天室已有同樣內容，螢幕閱讀器不重複朗讀。
                禮物特效只是這一頁的 DOM 圖層，不在影片串流裡；一次播一則，由 gifts.js 的 GiftAlerts 排隊。 #}
             <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
@@ -146,6 +169,11 @@
                 <label class="monitor-field quality-badge-toggle" for="quality-badge-toggle">
                   <input id="quality-badge-toggle" type="checkbox" checked>
                   <span>顯示畫質徽章</span>
+                </label>
+                {# 應援棒人海的個人開關（#114）：預設開，主播打開人海時才有作用；記在這個瀏覽器。 #}
+                <label class="monitor-field crowd-toggle-field" for="crowd-toggle">
+                  <input id="crowd-toggle" type="checkbox" checked>
+                  <span>顯示應援棒</span>
                 </label>
               </div>
             </details>

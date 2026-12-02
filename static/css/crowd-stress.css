@@ -1,0 +1,196 @@
+/* 應援棒人海的壓力測試控制台（/stress/crowd，crowd-stress.js，CROWD-LIGHTSTICKS.md）。 */
+.stress-page {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-6);
+}
+
+.stress-header h1 {
+  margin: 4px 0 var(--space-2);
+}
+
+.stress-header .muted {
+  margin: 0;
+  line-height: 1.7;
+}
+
+.stress-page .card h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-base);
+}
+
+.stress-target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 3.5rem;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.stress-target input[type="range"] {
+  width: 100%;
+  height: 2.75rem;
+  accent-color: var(--accent);
+}
+
+.stress-target output {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.stress-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.stress-buttons button[aria-pressed="true"] {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.stress-notice {
+  min-height: 1.5em;
+  margin: var(--space-3) 0 0;
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.stress-notice:empty {
+  display: none;
+}
+
+.stress-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+}
+
+.stress-stats div {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.stress-stats dt {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.stress-stats dd {
+  margin: 2px 0 0;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stress-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.stress-chart .stress-sims,
+.stress-chart .stress-p95 {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.stress-chart .stress-sims {
+  stroke: #a78bfa;
+}
+
+.stress-chart .stress-p95 {
+  stroke: #fbbf24;
+}
+
+.stress-chart .stress-errors {
+  fill: #f87171;
+}
+
+.stress-chart .stress-limit {
+  stroke: rgba(251, 191, 36, 0.75);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+/* 刻度與單位：左邊是模擬人數（紫）、右邊是 ms（黃），和兩條線同色；格線與座標軸很淡。 */
+.stress-chart .stress-grid {
+  stroke: rgba(148, 163, 184, 0.16);
+}
+
+.stress-chart .stress-axis {
+  stroke: rgba(148, 163, 184, 0.45);
+}
+
+.stress-chart text {
+  fill: var(--text-muted, #94a3b8);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stress-chart .stress-tick-sims {
+  fill: #c4b5fd;
+}
+
+.stress-chart .stress-tick-p95 {
+  fill: #fcd34d;
+}
+
+.stress-chart .stress-unit {
+  font-weight: 700;
+}
+
+.stress-chart .stress-limit-label {
+  fill: #fcd34d;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+  font-size: var(--fs-sm);
+}
+
+.stress-key::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.stress-key-sims::before {
+  background: #a78bfa;
+}
+
+.stress-key-p95::before {
+  background: #fbbf24;
+}
+
+.stress-key-errors::before {
+  height: 10px;
+  width: 4px;
+  background: #f87171;
+}
+
+.stress-limits ul {
+  margin: 0;
+  padding-left: 1.25rem;
+  line-height: 1.8;
+}

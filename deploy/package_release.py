@@ -29,6 +29,8 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "AR-GIFTS.md",
               "STUDIO-DASHBOARD.md",
               "WATCH-LAYOUT.md",
+              # 應援棒人海（#114）：伺服器模組與說明文件。
+              "crowd.py", "CROWD-LIGHTSTICKS.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -46,6 +48,7 @@ PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.p
                          "room_migration.py", "channel_migration.py",
                          "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "captions.py",
                          "cohost.py", "connection_stats.py", "audience.py", "songs.py", "hype.py", "stream_categories.py", "latency_modes.py",
+                         "crowd.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
     "README.md", "DEPLOY.md", "coturn/PORTS.md", "package_release.py",
@@ -59,6 +62,8 @@ PRODUCTION_ASSET_FILES = (
     "templates/_channel_card.html", "templates/_channel_profile.html", "templates/_channel_form.html",
     "templates/_platform_head.html", "templates/_sidebar.html", "templates/_category_browser.html", "templates/_icons.html", "templates/_auth_brand.html",
     "templates/_share.html",
+    # 應援棒人海的壓力測試控制台（CROWD_STRESS_ENABLED=1 才有這一頁）。
+    "templates/stress_crowd.html",
     "static/css/platform.css", "static/css/shell.css", "static/css/watch.css", "static/css/home.css", "static/css/studio.css", "static/css/polish.css", "static/css/categories.css",
     "static/css/chat-compact.css",
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
@@ -92,6 +97,9 @@ PRODUCTION_ASSET_FILES = (
     # 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4 原檔（MIT，開頭保留授權聲明）。
     # 主播後台三欄儀表板（STUDIO-DASHBOARD.md）：版面、圖示按鈕與活動紀錄。
     "static/js/studio-dashboard.js", "static/css/studio-dashboard.css",
+    # 應援棒人海（CROWD-LIGHTSTICKS.md）：觀看頁與主播預覽的畫面。
+    "static/js/crowd-lightsticks.js", "static/css/crowd-lightsticks.css",
+    "static/js/crowd-stress.js", "static/css/crowd-stress.css",
     "static/js/share-qr.js", "static/css/share-qr.css", "static/js/vendor/qrcode.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",

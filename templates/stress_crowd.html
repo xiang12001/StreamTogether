@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>壓力測試控制台 | StreamTogether</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {# 頂部導覽列的樣式（與其他頁面相同）。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/auth.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/media.css') }}">
+    {# 模擬連線沿用專案的 Socket.IO 用戶端（vendor，原檔未修改）；crowd-stress.js 是 module，在它之後執行。 #}
+    <script src="{{ url_for('static', filename='vendor/socket.io-4.8.4.min.js') }}" integrity="sha384-fBrXvbDtHoeKWJ/hcA6M+YGueiDW+h45I7V6F2kD1S8bOkrF9rZYPLVkCR6BLR/1" defer></script>
+    {# 應援棒人海的壓力測試（crowd-stress.js，CROWD-LIGHTSTICKS.md）：模擬觀眾一個個加入人海，量伺服器回應。 #}
+    <script type="module" src="{{ url_for('static', filename='js/crowd-stress.js') }}"></script>
+    {% include '_platform_head.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-stress.css') }}">
+    {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
+  </head>
+  <body data-channel="{{ socket_channel }}">
+    {% include '_account_nav.html' %}
+    <main id="stress-page" class="stress-page" data-allowed="{{ '1' if allowed else '0' }}" data-sim-max="{{ sim_max }}"
+          data-socket-capacity="{{ socket_capacity }}" data-socket-reserve="{{ socket_reserve }}">
+      <header class="stress-header">
+        <p class="eyebrow">應援棒人海 · 壓力測試</p>
+        <h1>壓力測試控制台</h1>
+        <p class="muted">模擬觀眾透過真的網路連線（Socket.IO websocket）一個個加入人海，和真人一樣每秒收統計、偶爾送一次應援。
+          模擬觀眾不算觀看人數、不寫資料庫、不建帳號、不扣款，也不會收到影音。關閉這個分頁時全部斷開。</p>
+      </header>
+      {% if not allowed %}
+      <section class="card stress-blocked" aria-labelledby="stress-blocked-heading">
+        <h2 id="stress-blocked-heading">只有目前開播的主播可以使用</h2>
+        <p>請先在主播後台開播{% if not crowd_on %}，並在左欄打開「應援棒人海」{% endif %}，再重新整理這一頁。</p>
+        <a class="button secondary" href="{{ url_for('broadcast', channel=socket_channel or none) }}">前往主播後台</a>
+      </section>
+      {% else %}
+      <section class="card stress-controls" aria-labelledby="stress-controls-heading">
+        <h2 id="stress-controls-heading">模擬人數</h2>
+        <div class="stress-target">
+          <label for="sim-target">目標人數</label>
+          <input id="sim-target" type="range" min="0" max="{{ sim_max }}" step="1" value="0" aria-describedby="sim-target-value">
+          <output id="sim-target-value" for="sim-target">0</output>
+        </div>
+        <div class="stress-buttons">
+          <button id="sim-ramp" class="secondary-button" type="button" aria-pressed="false">逐步增加（每秒 +5）</button>
+          <button id="sim-clear" class="secondary-button" type="button">全部移除</button>
+        </div>
+        <p id="sim-notice" class="stress-notice" role="status" aria-live="polite"></p>
+        <dl class="stress-stats">
+          <div><dt>已加入</dt><dd id="sim-joined">0</dd></div>
+          <div><dt>連線中</dt><dd id="sim-connecting">0</dd></div>
+          <div><dt>伺服器回應 p50</dt><dd id="sim-p50">—</dd></div>
+          <div><dt>伺服器回應 p95</dt><dd id="sim-p95">—</dd></div>
+          <div><dt>錯誤</dt><dd id="sim-errors">0</dd></div>
+          <div><dt>伺服器拒絕</dt><dd id="sim-rejected">0</dd></div>
+        </dl>
+      </section>
+      <section class="card stress-chart-card" aria-labelledby="stress-chart-heading">
+        <h2 id="stress-chart-heading">最近兩分鐘</h2>
+        <svg id="sim-chart" class="stress-chart" viewBox="0 0 640 210" role="img" aria-label="最近兩分鐘的模擬人數（左邊的刻度，人）、伺服器回應 p95（右邊的刻度，ms，虛線是自動停止門檻）與每秒錯誤數"></svg>
+        <p class="stress-legend">
+          <span class="stress-key stress-key-sims">模擬人數</span>
+          <span class="stress-key stress-key-p95">伺服器回應 p95（ms）</span>
+          <span class="stress-key stress-key-errors">每秒錯誤數</span>
+        </p>
+        <p class="stats-note">伺服器回應是每條模擬連線 crowd:sim_join 與 crowd:cheer 的 ack 往返時間，取最近 5 秒的 p50／p95。</p>
+      </section>
+      <section class="card stress-limits" aria-labelledby="stress-limits-heading">
+        <h2 id="stress-limits-heading">安全上限</h2>
+        <ul>
+          <li>模擬觀眾最多 {{ sim_max }} 人（CROWD_SIM_MAX）。</li>
+          <li>伺服器的連線數超過 {{ socket_capacity - socket_reserve }}（SOCKET_CAPACITY {{ socket_capacity }} − 保留 {{ socket_reserve }}）時，拒絕新的模擬連線，保留空間給真人與網頁請求。</li>
+          <li>伺服器回應 p95 連續 <span id="sim-strikes"></span> 秒超過 <span id="sim-p95-limit"></span> ms 時自動停止增加。</li>
+          <li>主播關掉「應援棒人海」、停播或換場時，伺服器移除所有模擬觀眾。</li>
+        </ul>
+      </section>
+      {% endif %}
+    </main>
+  </body>
+</html>

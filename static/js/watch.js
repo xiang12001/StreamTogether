@@ -1005,6 +1005,8 @@ globalThis.StreamTogetherCohostGuest?.attach({
 globalThis.StreamTogetherSongs?.attachViewer?.({ socket, state: () => roomState });
 // 熱度列車（hype.js，#59）：熱度條與升級特效；沒載入時不動作。
 globalThis.StreamTogetherHype?.attach({ socket, live: () => (roomState.live ? roomState.stream_id : null) });
+// 應援棒人海（crowd-lightsticks.js，#114）：開關、每秒統計與畫面都在那個檔案；沒載入時不動作。
+globalThis.StreamTogetherCrowd?.attach?.({ socket });
 // 點歌扣點或退點後更新送禮區的點數（伺服器回覆的餘額）。
 window.addEventListener("streamtogether:points", (event) => {
   if (!Number.isInteger(event.detail?.balance)) return;
