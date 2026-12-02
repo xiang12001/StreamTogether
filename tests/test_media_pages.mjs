@@ -10,6 +10,7 @@ const giftsSource = await readFile(new URL("../static/js/gifts.js", import.meta.
 const giftsUrl = `data:text/javascript;base64,${Buffer.from(giftsSource).toString("base64")}`;
 const danmakuSource = await readFile(new URL("../static/js/danmaku.js", import.meta.url), "utf8");
 const danmakuUrl = `data:text/javascript;base64,${Buffer.from(danmakuSource).toString("base64")}`;
+const cohostLayoutUrl = new URL("../static/js/cohost-layout.js", import.meta.url).href;
 const effectsSource = await readFile(new URL("../static/js/studio-effects.js", import.meta.url), "utf8");
 const effectsUrl = `data:text/javascript;base64,${Buffer.from(effectsSource).toString("base64")}`;
 const speechSource = await readFile(new URL("../static/js/speech.js", import.meta.url), "utf8");
@@ -242,7 +243,7 @@ async function withPage(page, options, body) {
     "gift-message", "gift-message-count", "daily-claim",
     "latency-status", "latency-summary", "latency-results", "latency-error",
     "quality-select", "quality-note", "watch-page", "theater-toggle",
-    "stream-host", "stream-uptime", "host-avatar", "channel-offline",
+    "stream-host", "stream-uptime", "host-avatar", "channel-offline", "cohost-layout-canvas", "cohost-layout-toggle",
   ];
   // 表情／禮物圖層與按鈕需要的最小 DOM：子節點、append、remove、事件與屬性。
   const nodeMethods = {
@@ -300,7 +301,7 @@ async function withPage(page, options, body) {
   const initiallyChecked = new Set(["screen-pip"]);
   const initiallyHidden = new Set([
     "screen-video", "filter-note", "screen-badge", "filter-canvas", "tts-unlock", "superchat-queue", "daily-claim",
-    "latency-error", "thumbnail-preview",
+    "latency-error", "thumbnail-preview", "cohost-layout-canvas", "cohost-layout-toggle",
   ]);
   for (const id of elementIds) {
     const classes = new Set();
@@ -314,6 +315,7 @@ async function withPage(page, options, body) {
     });
   }
   if (page === "broadcast") Object.assign(elements.get("filter-canvas"), makeCanvas(options.canvas));
+  if (options.attachCohost) Object.assign(elements.get("cohost-layout-canvas"), makeCanvas({ captureStream: false }));
   const audio = audioFakes();
   const timers = new Map();
   let timerId = 0;
@@ -431,6 +433,7 @@ async function withPage(page, options, body) {
     install("clearTimeout", (id) => timers.delete(id));
     // 預設沒有 localStorage（如封鎖網站資料）；Node 內建的 Web Storage 也一併替換，避免測試互相影響。
     install("localStorage", options.localStorage);
+    if (options.attachCohost) install("StreamTogetherCohostGuest", { attach: options.attachCohost, joined() {} });
     // 預設沒有 Web Audio（Node 本來就沒有），只有指定 audio: true 的測試才提供假的 AudioContext／Audio。
     install("AudioContext", options.audio ? audio.AudioContext : undefined);
     install("Audio", options.audio ? audio.Audio : undefined);
@@ -458,6 +461,7 @@ async function withPage(page, options, body) {
     const source = pageSource.replace('from "./webrtc-common.js";', `from "${commonUrl}";`)
       .replace('from "./gifts.js";', `from "${giftsUrl}";`)
       .replace('from "./danmaku.js";', `from "${danmakuUrl}";`)
+      .replace('from "./cohost-layout.js";', `from "${cohostLayoutUrl}";`)
       .replace('from "./speech.js";', `from "${speechUrl}";`)
       .replace('from "./latency-test.js";', `from "${latencyUrl}";`)
       .replace('from "./viewer-quality.js";', `from "${qualityUrl}";`)
@@ -2709,6 +2713,43 @@ test("觀眾頁依 stream:state 顯示「螢幕分享中」標籤，切換時不
     socket.disconnect();
     assert.equal(badge.hidden, true, "斷線時隱藏");
   });
+});
+
+test("觀眾只在當前同台鏡頭可切換版面，分享螢幕或換場恢復原始播放", async () => {
+  let cohost;
+  await withPage("watch", { state: liveState(), attachCohost: (page) => { cohost = page; } },
+    async ({ elements, socket, connections, outgoing }) => {
+      const button = elements.get("cohost-layout-toggle");
+      const video = elements.get("remote-video");
+      const canvas = elements.get("cohost-layout-canvas");
+      assert.equal(button.hidden, true);
+      socket.server("peer:prepare", { peer_id: "host", stream_id: "stream-one", connection_id: "connection-one" });
+      Object.assign(video, { paused: true, readyState: 2 });
+      const stream = makeStream();
+      connections[0].ontrack({ streams: [stream], track: stream.getVideoTracks()[0] });
+      cohost.setSplitLayout("stream-one");
+      assert.equal(button.hidden, false);
+      assert.equal(canvas.hidden, false);
+
+      button.click();
+      assert.equal(canvas.hidden, true);
+      assert.equal(video.srcObject, stream);
+      assert.equal(connections[0].closeCount, 0);
+      assert.equal(countEvents(outgoing, "viewer:retry"), 0);
+      button.click();
+      socket.server("stream:state", { ...liveState(), screen_sharing: true });
+      assert.equal(button.hidden, true);
+      assert.equal(canvas.hidden, true);
+      socket.server("stream:state", liveState());
+      assert.equal(button.hidden, false);
+      assert.equal(canvas.hidden, false);
+
+      socket.server("stream:state", liveState("host", "stream-two"));
+      assert.equal(button.hidden, true);
+      assert.equal(canvas.hidden, true);
+      cohost.setSplitLayout("stream-one");
+      assert.equal(button.hidden, true, "舊場次的通知不影響目前的畫面");
+    });
 });
 
 // ===== 延遲測試 =====

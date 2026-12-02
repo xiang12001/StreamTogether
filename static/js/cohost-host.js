@@ -120,7 +120,7 @@ export class CohostHost {
       void this.teardown(endMessage(data.reason, data.by));
     });
     this.pip.attach({
-      active: () => !!this.session?.layer && !!this.session.camera && this.host.canvasActive(),
+      active: () => !!this.session?.layer && !!this.session.camera && !!this.host.isSharing?.() && this.host.canvasActive(),
       size: () => this.host.canvasSize(),
       aspect: () => {
         const video = this.session?.video;
@@ -381,7 +381,9 @@ export class CohostHost {
     if (this.session !== session) return undefined;
     if (!session.layer || !this.host.canvasActive()) return fail("無法把來賓合成進畫面，連麥已結束。");
     try {
-      await request(this.host.socket, "cohost:ready", { stream_id: session.stream, connection_id: session.connectionId });
+      await request(this.host.socket, "cohost:ready", {
+        stream_id: session.stream, connection_id: session.connectionId, split_layout: true,
+      });
     } catch (failure) {
       return this.session === session ? fail(mediaErrorMessage(failure)) : undefined;
     }
@@ -496,7 +498,10 @@ export class CohostHost {
     }
     if (session.phase === "connecting") return `「${session.name}」正在連線…`;
     const camera = session.camera ? "" : "（來賓關閉了鏡頭）";
-    return `與「${session.name}」連麥中${camera}。拖曳預覽上的來賓畫面可移動位置。`;
+    const layout = this.host.isSharing?.()
+      ? (session.camera ? "拖曳預覽上的來賓畫面可移動位置。" : "")
+      : "主播與來賓左右並排。";
+    return `與「${session.name}」連麥中${camera}。${layout}`;
   }
 
   render() {
@@ -521,6 +526,7 @@ export class CohostHost {
     this.syncRequestNotices(cannotInvite, cannotReject);
     if (el.refresh) el.refresh.disabled = !this.stream || !this.host?.socket.connected;
     if (el.controls) el.controls.hidden = !session;
+    if (el.pipGroup) el.pipGroup.hidden = !this.host?.isSharing?.();
     if (el.end) {
       el.end.textContent = session?.phase === "invited" ? "取消邀請" : "結束連麥";
       el.end.disabled = !session;
@@ -586,7 +592,7 @@ export function initCohostHost(doc = globalThis.document, options = {}) {
     onlineSection: byId("cohost-online-section"),
     controls: byId("cohost-controls"), end: byId("cohost-end"), mute: byId("cohost-mute"),
     volume: byId("cohost-volume"), volumeValue: byId("cohost-volume-value"), headphones: byId("cohost-headphones"),
-    handle: byId("cohost-handle"), stage: byId("filter-canvas"),
+    handle: byId("cohost-handle"), stage: byId("filter-canvas"), pipGroup: byId("cohost-pip-options"),
     sizes: pick("cohost-pip-size", Object.keys(PIP_SIZES)),
     shapes: pick("cohost-pip-shape", [...PIP_SHAPES]),
     corners: pick("cohost-pip-corner", Object.keys(PIP_CORNERS)),

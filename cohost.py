@@ -113,10 +113,12 @@ def _public_requests(cohost):
 
 
 def _session_view(session, *, host=False):
-    """主播看到的目前狀態（含來賓的觀眾 id 與 connection_id）；給全房的只有名稱與代號。"""
+    """主播看到的狀態含連線資料；觀眾只看到公開欄位及版面能力。"""
     if session is None:
         return None
     view = {"phase": session["phase"], "name": session["name"], "guest": session["key"]}
+    if session.get("split_layout") is True:
+        view["split_layout"] = True
     if host:
         view.update({"invite_id": session["invite_id"], "connection_id": session["connection_id"],
                      "viewer_id": session["guest_sid"], "via": session["via"]})
@@ -444,8 +446,12 @@ def register_cohost_handlers(socketio):
                 or data.get("connection_id") != session["connection_id"]):
             return _failure("INVITE_EXPIRED", "連麥已結束。")
         session["phase"] = LIVE
-        emit("cohost:state", {"stream_id": session["stream_id"], "active": True,
-                              "name": session["name"], "guest": session["key"]})
+        session["split_layout"] = data.get("split_layout") is True
+        payload = {"stream_id": session["stream_id"], "active": True,
+                   "name": session["name"], "guest": session["key"]}
+        if session["split_layout"]:
+            payload["split_layout"] = True
+        emit("cohost:state", payload)
         chat_guest(session["key"])
         return {"ok": True}
 
