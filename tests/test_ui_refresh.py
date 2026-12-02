@@ -114,8 +114,9 @@ class WatchPageStructureTests(unittest.TestCase):
         for role, page in self.pages.items():
             bar = page.split('class="player-bar"', 1)[1].split("</section>", 1)[0]
             controls = re.findall(r"<(?:button|summary)\b[^>]*>", bar)
-            # 原本 6 個，加上即時通知的「提示音」（#104）與播放器全螢幕（#106）兩個按鈕。
-            self.assertEqual(len(controls), 8)
+            # 原本 6 個，加上即時通知的「提示音」（#104）與播放器全螢幕（#106）兩個按鈕；
+            # 第 9 個是連麥同台版面（#116）的「同台」按鈕（cohost-layout-toggle，連麥開著時才有）。
+            self.assertEqual(len(controls), 9)
             for control in controls:
                 with self.subTest(role=role, control=control):
                     self.assertRegex(control, r'\saria-label="[^"]+"')
