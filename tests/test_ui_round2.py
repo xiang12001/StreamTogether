@@ -11,8 +11,9 @@ from tests.test_ui_refresh import STUDIO_IDS, WATCH_IDS, ids
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 # 三欄儀表板（#112，STUDIO-DASHBOARD.md）的左欄順序：畫面來源 → 麥克風與鏡頭 → 濾鏡 → AR 禮物與禮物特效 → 背景音樂與演出模式 → 其他設定。
-STUDIO_ORDER = ["screen", "av", "filters", "effects", "music", "performance", "cohost", "songs", "poll", "thumbnail",
-                "info", "latency", "lyrics", "captions"]
+# 應援棒人海（#114）的總開關在「AR 禮物、禮物特效」之後。
+STUDIO_ORDER = ["screen", "av", "filters", "effects", "crowd", "music", "performance", "cohost", "songs", "poll",
+                "thumbnail", "info", "latency", "lyrics", "captions"]
 # 小標不是 data-chip 的分區：演出模式沿用 performance.js 的開／關，點歌清單沿用 songs.js 寫入的等待數量。
 OWN_STATE = {"performance": "performance-state", "songs": "song-queue-count"}
 TABS = {

@@ -88,19 +88,21 @@ export function jitter(slot) {
 }
 
 /** 位置 → 畫面座標。編號依序輪流放到前後五排（0 在最前排），同一排由左到右；欄數依最大的位置編號決定，
- *  有人離開時其他人不會跟著移動。回傳的順序是後排先畫。 */
+ *  有人離開時其他人不會跟著移動。人少時整群置中。回傳的順序是後排先畫。 */
 export function layoutCrowd(members, width, height) {
   if (!members.length || width <= 0 || height <= 0) return [];
   const span = members[members.length - 1].slot + 1;
   const columns = Math.max(6, Math.ceil(Math.max(span, members.length) / ROWS));
   const spacing = width / columns;
+  // 用到的欄數比最少的 6 欄少時，整群往中間移。
+  const offset = ((columns - Math.ceil(span / ROWS)) * spacing) / 2;
   return members.map((member) => {
     const row = member.slot % ROWS;
     const column = Math.floor(member.slot / ROWS);
     const style = ROW_STYLES[row];
     // 後排錯開半欄，像階梯座位。
     const shift = row % 2 ? 0.5 : 0;
-    const x = (column + 0.25 + shift * 0.5 + jitter(member.slot) * 0.5) * spacing;
+    const x = offset + (column + 0.25 + shift * 0.5 + jitter(member.slot) * 0.5) * spacing;
     return {
       ...member, row, x, y: style.base * height, spacing, scale: style.scale,
       alpha: style.alpha * (member.sim ? 0.55 : 1),
@@ -736,6 +738,144 @@ export class CrowdController {
   }
 }
 
+// ===== 主播總開關（主播後台左欄「應援棒人海」） =====
+
+export const STUDIO_PREFERENCE_KEY = "streamtogether.crowd.studio";
+export const COLOR_LABELS = Object.freeze({ purple: "紫色", rainbow: "彩虹", beat: "跟著節拍換色" });
+
+/** 主播的偏好（開關與顏色），記在這個瀏覽器：開播後若是開著，就替新的一場打開。預設關、紫色。 */
+export function loadHostPreference(storage = globalThis.localStorage, key = STUDIO_PREFERENCE_KEY) {
+  try {
+    const value = JSON.parse(storage?.getItem(key) || "null");
+    return {
+      enabled: value?.enabled === true,
+      color: COLOR_MODES.includes(value?.color) ? value.color : "purple",
+    };
+  } catch {
+    return { enabled: false, color: "purple" };
+  }
+}
+
+export function storeHostPreference(preference, storage = globalThis.localStorage, key = STUDIO_PREFERENCE_KEY) {
+  try {
+    storage?.setItem(key, JSON.stringify({ enabled: !!preference.enabled, color: preference.color }));
+  } catch {
+    // 只影響下次開播。
+  }
+}
+
+/**
+ * 「應援棒人海：開／關」與顏色模式。直播中送 crowd:state（伺服器只接受目前開播的主播，並限流），
+ * 畫面以伺服器的 stream:state 為準；沒開播時只記偏好，下一場開播後自動送出。
+ */
+export class CrowdHostControls {
+  constructor({ button = null, color = null, status = null, chip = null } = {}, { storage = globalThis.localStorage } = {}) {
+    this.el = { button, color, status, chip };
+    this.storage = storage;
+    this.preference = loadHostPreference(storage);
+    this.socket = null;
+    this.streamId = null;
+    this.server = { enabled: false, color: "purple" };
+    this.pending = false;
+    this.error = "";
+    this.applied = null;
+    button?.addEventListener?.("click", () => this.toggle());
+    color?.addEventListener?.("change", () => this.pick(color.value));
+    this.render();
+  }
+
+  attach({ socket }) {
+    if (!socket || this.socket) return this;
+    this.socket = socket;
+    socket.on("stream:state", (state) => this.onState(state));
+    return this;
+  }
+
+  /** 是不是這一頁正在直播（主播連線就是這個 socket）。 */
+  onState(state) {
+    const mine = !!state?.live && !!state.broadcaster_id && state.broadcaster_id === this.socket?.id;
+    this.streamId = mine ? state.stream_id ?? null : null;
+    this.server = {
+      enabled: mine && state?.crowd?.enabled === true,
+      color: COLOR_MODES.includes(state?.crowd?.color) ? state.crowd.color : "purple",
+    };
+    // 新的一場：偏好是開著就替這一場打開（每一場在伺服器從關閉開始）。
+    if (this.streamId && this.applied !== this.streamId) {
+      this.applied = this.streamId;
+      if (this.preference.enabled && !this.server.enabled) this.send(this.preference);
+    }
+    if (!this.streamId) this.error = "";
+    this.render();
+  }
+
+  /** 畫面上的狀態：直播中以伺服器為準；人海關著時顏色顯示偏好（打開時就用這個顏色）。 */
+  current() {
+    if (!this.streamId) return this.preference;
+    return { enabled: this.server.enabled, color: this.server.enabled ? this.server.color : this.preference.color };
+  }
+
+  toggle() {
+    if (this.pending) return;
+    this.change({ enabled: !this.current().enabled, color: this.current().color });
+  }
+
+  pick(value) {
+    if (!COLOR_MODES.includes(value) || this.pending) return;
+    this.change({ enabled: this.current().enabled, color: value }, { send: this.server.enabled });
+  }
+
+  /** 改偏好；直播中送給伺服器，被拒絕（例如限流）時偏好退回原本的，和伺服器、觀眾看到的一致。 */
+  change(next, { send = true } = {}) {
+    const previous = this.preference;
+    this.preference = next;
+    storeHostPreference(next, this.storage);
+    if (this.streamId && send) this.send(next, previous);
+    else this.render();
+  }
+
+  send({ enabled, color }, previous = null) {
+    const socket = this.socket;
+    if (!socket?.connected || !this.streamId) return;
+    this.pending = true;
+    this.error = "";
+    this.render();
+    socket.emit("crowd:state", { stream_id: this.streamId, enabled, color }, (reply) => {
+      this.pending = false;
+      if (!reply?.ok) {
+        this.error = typeof reply?.error === "string" ? reply.error : "無法切換應援棒人海，請稍後再試。";
+        if (previous) {
+          this.preference = previous;
+          storeHostPreference(previous, this.storage);
+        }
+      }
+      this.render();
+    });
+  }
+
+  render() {
+    const { button, color, status, chip } = this.el;
+    const { enabled, color: mode } = this.current();
+    if (button) {
+      button.textContent = `應援棒人海：${enabled ? "開" : "關"}`;
+      button.setAttribute?.("aria-pressed", String(enabled));
+      button.disabled = this.pending;
+    }
+    if (color && color.value !== mode) color.value = mode;
+    if (status) {
+      let text = this.error;
+      if (!text && !this.streamId) text = enabled ? "開播後自動打開。" : "開播後可以打開。";
+      if (!text && enabled) text = `觀眾的播放器底部正在顯示應援棒（${COLOR_LABELS[mode]}）；觀眾可以在齒輪選單關掉。`;
+      if (status.textContent !== text) status.textContent = text;
+    }
+    if (chip) {
+      const text = this.streamId && enabled ? "開" : "";
+      if (chip.textContent !== text) chip.textContent = text;
+      chip.hidden = !text;
+      chip.classList?.toggle?.("is-on", !!text);
+    }
+  }
+}
+
 /** 觀看頁與主播預覽的掛勾：找到頁面上的人海元素並建立；沒有這些元素的頁面不做任何事。 */
 export function initCrowd(doc = globalThis.document, options = {}) {
   const byId = (id) => doc?.getElementById?.(id) ?? null;
@@ -749,7 +889,18 @@ export function initCrowd(doc = globalThis.document, options = {}) {
     stage: root.parentNode,
   }, { page, doc, audio: video ? new CrowdAudio(video, { doc }) : null, ...options });
   const controller = new CrowdController(view, { page, toggle: byId("crowd-toggle"), ...options });
-  return { view, controller, attach: (context) => controller.attach(context ?? {}) };
+  // 主播後台：左欄的總開關與顏色模式；預覽區的人海和觀眾看到的同一片（只在這一頁，不畫進送出的畫面）。
+  const host = page === "studio" && byId("crowd-master") ? new CrowdHostControls({
+    button: byId("crowd-master"), color: byId("crowd-color"), status: byId("crowd-status"),
+    chip: doc.querySelector?.('[data-chip="crowd"]') ?? null,
+  }, options) : null;
+  return {
+    view, controller, host,
+    attach: (context) => {
+      controller.attach(context ?? {});
+      host?.attach(context ?? {});
+    },
+  };
 }
 
 // 瀏覽器載入時建立；測試在 Node import 時沒有 document，不做任何事。

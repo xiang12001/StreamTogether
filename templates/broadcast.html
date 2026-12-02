@@ -57,6 +57,9 @@
     <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
     {# AR 禮物特效（ar-studio.js，AR-GIFTS.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherArGifts；MediaPipe 開啟 AR 時才載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/ar-studio.js') }}"></script>
+    {# 應援棒人海（crowd-lightsticks.js，CROWD-LIGHTSTICKS.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCrowd，
+       broadcast.js 只經這個掛勾提供 socket；左欄的總開關與預覽區的人海都在 crowd-lightsticks.js。 #}
+    <script type="module" src="{{ url_for('static', filename='js/crowd-lightsticks.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -77,6 +80,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}">
     {# 三欄儀表板（1280px 以上）、按鈕分主次、麥克風與鏡頭的圖示按鈕：在 studio.css 之後、polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio-dashboard.css') }}">
+    {# 應援棒人海：預覽區的人海與左欄的總開關；在 polish.css 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
@@ -155,6 +160,20 @@
                   <path d="M15.5 10.5 21 7.5v9l-5.5-3"></path>
                 </svg>
                 <p>按「開始直播」開啟鏡頭</p>
+              </div>
+              {# 應援棒人海（#114）：和觀眾看到的同一片，開播而且左欄打開時顯示。只是這一頁的 canvas，
+                 不是上面送給觀眾的 filter-canvas，不會畫進送出的畫面；在彈幕、表情、禮物圖層之前（它們疊在上面）。 #}
+              <div id="crowd-layer" class="crowd-layer" role="group" aria-label="應援棒人海（預覽）" hidden>
+                <canvas id="crowd-canvas" class="crowd-canvas" aria-hidden="true"></canvas>
+                <p class="crowd-legend">
+                  <span id="crowd-counter" class="crowd-counter">真人 0＋模擬 0</span>
+                  <span id="crowd-overflow" class="crowd-overflow" hidden></span>
+                  <span class="crowd-key crowd-key-real">真人</span>
+                  <span class="crowd-key crowd-key-sim">模擬</span>
+                </p>
+                <p class="crowd-metrics">
+                  <span id="crowd-server-latency" title="每秒一次的 crowd:sync 往返時間（最近 5 次的中位數）">伺服器回應 —</span>
+                </p>
               </div>
               {# 彈幕、表情與禮物特效都是疊在預覽上的 DOM 圖層；上面的 canvas 只畫鏡頭／螢幕，這些不會送給觀眾。 #}
               <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
@@ -308,6 +327,25 @@
               <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關本機預覽上的禮物特效">禮物特效：開</button>
               <p class="stats-note">只影響這個預覽上的禮物動畫；斗內大卡片、語音與排行榜照常。</p>
             </div>
+          </details>
+
+          {# 應援棒人海（crowd-lightsticks.js，CROWD-LIGHTSTICKS.md，#114）：主播總開關與顏色模式，預設關。
+             直播中送 crowd:state（伺服器只接受目前開播的主播並限流），狀態經 stream:state 帶給觀眾；
+             偏好記在這個瀏覽器，開播後若是開著就替新的一場打開。文字由 crowd-lightsticks.js 以 textContent 設定。 #}
+          <details class="studio-group" data-group="crowd">
+            <summary><h3 id="crowd-heading">{{ icon('sparkle') }}應援棒人海</h3><span class="studio-state studio-chip" data-chip="crowd" hidden></span></summary>
+            <section class="studio-group-body crowd-panel" aria-labelledby="crowd-heading">
+              <button id="crowd-master" class="secondary-button crowd-master" type="button" aria-pressed="false" aria-describedby="crowd-status">應援棒人海：關</button>
+              <label class="crowd-color-field" for="crowd-color">顏色
+                <select id="crowd-color">
+                  <option value="purple">紫色</option>
+                  <option value="rainbow">彩虹</option>
+                  <option value="beat">跟著節拍換色</option>
+                </select>
+              </label>
+              <p id="crowd-status" class="stats-note" aria-live="polite"></p>
+              <p class="stats-note">觀眾的播放器底部出現一片應援棒，每根代表一位觀眾：留言跳一下、送禮變金色、表情閃一下，跟著觀眾聽到的聲音搖擺。只是頁面上的圖層，不畫進直播畫面；預覽區也看得到。</p>
+            </section>
           </details>
 
           <details class="studio-group" data-group="music">

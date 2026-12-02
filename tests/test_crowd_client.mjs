@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  BeatDetector, COLOR_MODES, CROWD_PREFERENCE_KEY, CrowdAudio, CrowdController, CrowdEffects, CrowdView, FLASH_MS,
-  FRAME_MS, GOLD_MS, IDLE_SWAY_HZ, JUMP_MS, MAX_STICKS, ROWS, ROW_STYLES, SYNC_INTERVAL_MS, Sway, crowdMembers,
-  crowdVisible, flashBoost, isGold, jumpLift, layoutCrowd, loadCrowdEnabled, median, stickColor, storeCrowdEnabled,
+  BeatDetector, COLOR_MODES, CROWD_PREFERENCE_KEY, CrowdAudio, CrowdController, CrowdEffects, CrowdHostControls, CrowdView,
+  FLASH_MS, FRAME_MS, GOLD_MS, IDLE_SWAY_HZ, JUMP_MS, MAX_STICKS, ROWS, ROW_STYLES, STUDIO_PREFERENCE_KEY, SYNC_INTERVAL_MS,
+  Sway, crowdMembers, crowdVisible, flashBoost, isGold, jumpLift, layoutCrowd, loadCrowdEnabled, loadHostPreference, median,
+  stickColor, storeCrowdEnabled, storeHostPreference,
 } from "../static/js/crowd-lightsticks.js";
 
 // ===== 假的 DOM =====
@@ -111,6 +112,10 @@ test("位置配置：編號輪流放到前後五排，前排大、亮、在下�
   // 位置 3 的人離開：最大編號不變，其他人的座標一樣。
   const after = new Map(layoutCrowd(members.filter((member) => member.slot !== 3), 1000, 100).map((member) => [member.slot, member]));
   for (const slot of [0, 1, 2, 4, 11]) assert.equal(after.get(slot).x, bySlot.get(slot).x);
+  // 人少時整群置中：兩個人在中間，不擠在左邊。
+  const pair = layoutCrowd(crowdMembers({ real: [0, 1], real_count: 2 }).members, 600, 80);
+  const middle = pair.reduce((sum, member) => sum + member.x, 0) / pair.length;
+  assert.ok(middle > 200 && middle < 400, `兩個人的中心在 ${middle}`);
   const sims = layoutCrowd(crowdMembers({ real: [0], sim: 1 }).members, 500, 80);
   assert.ok(sims.find((member) => member.sim).alpha < ROW_STYLES[1].alpha, "模擬觀眾較暗");
   assert.deepEqual(layoutCrowd([], 500, 80), []);
@@ -427,4 +432,99 @@ test("減少動態效果：不搖擺、不跳", () => {
   runFrame(frames, 300);
   assert.equal(view.sway.angle(0), 0);
   assert.equal(view.effects.style(0, 0, true).lift, 0);
+});
+
+// ===== 主播後台（第 3 階段） =====
+
+function makeHost({ storage = makeStorage() } = {}) {
+  const elements = { button: new FakeNode(), color: new FakeNode(), status: new FakeNode(), chip: new FakeNode() };
+  elements.color.value = "purple";
+  elements.button.classList = undefined;
+  const chipClasses = new Set();
+  elements.chip.classList = { toggle: (name, on) => (on ? chipClasses.add(name) : chipClasses.delete(name)) };
+  const host = new CrowdHostControls(elements, { storage });
+  const socket = makeSocket();
+  socket.id = "host-sid";
+  const sent = [];
+  let reply = { ok: true };
+  socket.emit = (event, payload, ack) => { sent.push([event, payload]); ack?.(reply); };
+  host.attach({ socket });
+  const hostState = (crowd, extra = {}) => socket.fire("stream:state", {
+    live: true, stream_id: "s1", broadcaster_id: "host-sid", crowd, ...extra,
+  });
+  return { host, elements, socket, sent, storage, chipClasses, hostState, setReply: (value) => { reply = value; } };
+}
+
+test("主播偏好：預設關、紫色；格式不對或讀不到時用預設；存起來", () => {
+  assert.deepEqual(loadHostPreference(makeStorage()), { enabled: false, color: "purple" });
+  assert.deepEqual(loadHostPreference(makeStorage({ [STUDIO_PREFERENCE_KEY]: '{"enabled":true,"color":"beat"}' })),
+    { enabled: true, color: "beat" });
+  assert.deepEqual(loadHostPreference(makeStorage({ [STUDIO_PREFERENCE_KEY]: '{"enabled":"yes","color":"red"}' })),
+    { enabled: false, color: "purple" });
+  assert.deepEqual(loadHostPreference(makeStorage({ [STUDIO_PREFERENCE_KEY]: "{" })), { enabled: false, color: "purple" });
+  assert.deepEqual(loadHostPreference({ getItem() { throw new Error("blocked"); } }), { enabled: false, color: "purple" });
+  const storage = makeStorage();
+  storeHostPreference({ enabled: true, color: "rainbow" }, storage);
+  assert.equal(storage.data.get(STUDIO_PREFERENCE_KEY), '{"enabled":true,"color":"rainbow"}');
+  assert.doesNotThrow(() => storeHostPreference({ enabled: true, color: "purple" }, { setItem() { throw new Error("x"); } }));
+});
+
+test("總開關：沒開播時只記偏好；開播後替新的一場送出 crowd:state；按鈕以伺服器的狀態為準", () => {
+  const { host, elements, sent, storage, hostState, chipClasses } = makeHost();
+  assert.equal(elements.button.textContent, "應援棒人海：關");
+  assert.equal(elements.button.getAttribute("aria-pressed"), "false");
+  assert.equal(elements.status.textContent, "開播後可以打開。");
+  elements.button.dispatch("click");
+  assert.deepEqual(sent, [], "沒開播不送");
+  assert.equal(elements.button.textContent, "應援棒人海：開");
+  assert.equal(elements.status.textContent, "開播後自動打開。");
+  assert.equal(JSON.parse(storage.data.get(STUDIO_PREFERENCE_KEY)).enabled, true);
+  // 開播：每一場在伺服器從關閉開始，偏好是開著就送出。
+  hostState({ enabled: false, color: "purple" });
+  assert.deepEqual(sent, [["crowd:state", { stream_id: "s1", enabled: true, color: "purple" }]]);
+  assert.equal(elements.button.textContent, "應援棒人海：關", "伺服器還沒廣播前以伺服器為準");
+  hostState({ enabled: true, color: "purple" });
+  assert.equal(elements.button.textContent, "應援棒人海：開");
+  assert.equal(elements.chip.textContent, "開");
+  assert.equal(chipClasses.has("is-on"), true);
+  assert.match(elements.status.textContent, /觀眾的播放器底部正在顯示應援棒（紫色）/);
+  hostState({ enabled: true, color: "purple" });
+  assert.equal(sent.length, 1, "同一場不重送");
+  // 直播中關掉。
+  elements.button.dispatch("click");
+  assert.deepEqual(sent.at(-1), ["crowd:state", { stream_id: "s1", enabled: false, color: "purple" }]);
+  assert.equal(host.preference.enabled, false);
+});
+
+test("顏色模式：開著時立即送出；伺服器拒絕（例如限流）時顯示原因；別人的直播不算", () => {
+  const { elements, sent, hostState, setReply, socket } = makeHost({
+    storage: makeStorage({ [STUDIO_PREFERENCE_KEY]: '{"enabled":true,"color":"purple"}' }),
+  });
+  hostState({ enabled: true, color: "purple" });
+  assert.equal(sent.length, 0, "伺服器已經是開的：不重送");
+  elements.color.value = "rainbow";
+  elements.color.dispatch("change");
+  assert.deepEqual(sent.at(-1), ["crowd:state", { stream_id: "s1", enabled: true, color: "rainbow" }]);
+  setReply({ ok: false, code: "RATE_LIMITED", error: "應援棒人海切換太頻繁，請稍候再試（每 30 秒最多 5 次）。" });
+  elements.button.dispatch("click");
+  assert.equal(elements.status.textContent, "應援棒人海切換太頻繁，請稍候再試（每 30 秒最多 5 次）。");
+  assert.equal(elements.button.disabled, false, "回覆後可以再按");
+  elements.color.value = "neon";
+  elements.color.dispatch("change");
+  assert.equal(sent.length, 2, "不認得的顏色不送");
+  socket.fire("stream:state", { live: true, stream_id: "s2", broadcaster_id: "someone-else", crowd: { enabled: true, color: "beat" } });
+  assert.equal(elements.chip.hidden, true, "不是這一頁在直播");
+  assert.equal(elements.status.textContent, "開播後自動打開。");
+});
+
+test("主播預覽：沒有個人開關，開播而且打開時就顯示同一片人海；不聽播放統計", () => {
+  const parts = makeView();
+  const win = new FakeNode();
+  const controller = new CrowdController(parts.view, { page: "studio", storage: makeStorage({ [CROWD_PREFERENCE_KEY]: "off" }), win,
+    setTimer: () => 1, clearTimer: () => {} });
+  const socket = makeSocket();
+  controller.attach({ socket });
+  socket.fire("stream:state", LIVE);
+  assert.equal(parts.elements.root.hidden, false, "觀看頁的個人開關不影響主播預覽");
+  assert.equal(win.listeners.size, 0);
 });

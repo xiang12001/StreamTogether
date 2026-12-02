@@ -149,7 +149,8 @@ class CrowdWatchPageTests(unittest.TestCase):
         self.assertIn("globalThis.StreamTogetherCrowd?.attach?.({ socket });", source)
         module = self.read("static/js/crowd-lightsticks.js")
         self.assertNotIn("innerHTML", module)
-        self.assertNotIn("socket.emit(", module.replace("socket.timeout(3000).emit(", ""), "只有每秒的 crowd:sync")
+        # 只送兩種事件：觀看頁每秒的 crowd:sync、主播後台的總開關 crowd:state（不新增其他寫入）。
+        self.assertEqual(sorted(set(re.findall(r'\.emit\("([\w:]+)"', module))), ["crowd:state", "crowd:sync"])
 
     def test_captions_and_danmaku_make_room(self):
         css = self.read("static/css/crowd-lightsticks.css")
@@ -164,6 +165,50 @@ class CrowdWatchPageTests(unittest.TestCase):
         for name in ("static/js/crowd-lightsticks.js", "static/css/crowd-lightsticks.css"):
             with self.subTest(asset=name):
                 self.assertIn(name, package_release.PRODUCTION_ASSET_FILES)
+
+
+class CrowdStudioPageTests(unittest.TestCase):
+    """第 3 階段：主播後台左欄的總開關與顏色模式、預覽區的人海（不畫進送出的畫面）。"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        app = create_app({"TESTING": True, "SECRET_KEY": "crowd-studio-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
+                          "SQLITE_PATH": str(Path(directory.name) / "studio.sqlite3"), "WEBRTC_STUN_URLS": "",
+                          "MULTIROOM_ENABLED": False, "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None})
+        self.page = login_user(app, "人海主播頁").get("/broadcast").get_data(as_text=True)
+        self.base = Path(__file__).resolve().parent.parent
+
+    def test_switch_is_in_the_left_column_and_off_by_default(self):
+        tools = self.page.split('<section class="studio-tools', 1)[1].split('<div class="studio-cards">', 1)[0]
+        groups = re.findall(r'<details[^>]*data-group="([\w-]+)"', tools)
+        self.assertEqual(groups[groups.index("effects") + 1], "crowd", "在「AR 禮物、禮物特效」之後")
+        group = tools.split('data-group="crowd"', 1)[1].split("</details>", 1)[0]
+        self.assertIn('data-chip="crowd" hidden', group)
+        self.assertIn('<button id="crowd-master" class="secondary-button crowd-master" type="button" aria-pressed="false" '
+                      'aria-describedby="crowd-status">應援棒人海：關</button>', group)
+        self.assertEqual(re.findall(r'<option value="(\w+)">', group.split('id="crowd-color"', 1)[1].split("</select>", 1)[0]),
+                         ["purple", "rainbow", "beat"])
+        self.assertIn('id="crowd-status"', group)
+
+    def test_preview_crowd_is_a_page_layer_not_the_outgoing_canvas(self):
+        stage = self.page.split('<section class="video-panel card"', 1)[1].split("</section>", 1)[0]
+        self.assertLess(stage.index('id="filter-canvas"'), stage.index('id="crowd-layer"'), "疊在送出的畫面預覽上面")
+        self.assertLess(stage.index('id="crowd-layer"'), stage.index('id="danmaku-layer"'))
+        self.assertNotIn('id="crowd-self"', stage, "主播不是成員")
+        self.assertNotIn('id="crowd-toggle"', self.page, "主播預覽沒有個人開關")
+        broadcast = (self.base / "static/js/broadcast.js").read_text(encoding="utf-8")
+        self.assertEqual(broadcast.count("StreamTogetherCrowd"), 1)
+        self.assertIn("globalThis.StreamTogetherCrowd?.attach?.({ socket });", broadcast)
+        self.assertNotIn("crowd-canvas", broadcast, "送出的畫面不畫人海")
+        effects = (self.base / "static/js/studio-effects.js").read_text(encoding="utf-8")
+        self.assertNotIn("crowd", effects)
+
+    def test_module_loads_before_broadcast_and_styles_before_polish(self):
+        head = self.page.split("</head>", 1)[0]
+        self.assertLess(head.index("js/crowd-lightsticks.js"), head.index("js/broadcast.js"))
+        self.assertLess(head.index("css/studio-dashboard.css"), head.index("css/crowd-lightsticks.css"))
+        self.assertLess(head.index("css/crowd-lightsticks.css"), head.index("css/polish.css"))
 
 
 class CrowdScenarios:

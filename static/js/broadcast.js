@@ -1937,6 +1937,8 @@ globalThis.StreamTogetherAudience?.attach({ socket });
 globalThis.StreamTogetherSongs?.attachHost?.({ socket, live: () => (canUseEffects() ? streamId : null) });
 // 熱度列車（hype.js，#59）：熱度條與升級特效（疊在預覽上，不畫進串流）；沒載入時不動作。
 globalThis.StreamTogetherHype?.attach({ socket, live: () => (canUseEffects() ? streamId : null) });
+// 應援棒人海（crowd-lightsticks.js，#114）：左欄的總開關與預覽區的人海（頁面上的圖層，不畫進送出的畫面）；沒載入時不動作。
+globalThis.StreamTogetherCrowd?.attach?.({ socket });
 // 音樂頻譜與背景音樂自動避讓（music-extras.js，#63）：用同一個混音器與送出畫面；沒載入時不動作。
 globalThis.StreamTogetherMusic?.attach({
   ensureMixer: () => ensureMixer(),
