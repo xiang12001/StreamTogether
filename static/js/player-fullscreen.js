@@ -140,7 +140,8 @@ export class PlayerFullscreen {
     if (!button) return;
     button.hidden = this.mode === "none";
     const label = this.mode === "video" ? LABELS.video : active ? LABELS.exit : LABELS.enter;
-    button.textContent = label.text;
+    // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+    (button.querySelector?.(".control-label") || button).textContent = label.text;
     button.setAttribute("aria-label", label.text);
     button.title = label.title;
   }

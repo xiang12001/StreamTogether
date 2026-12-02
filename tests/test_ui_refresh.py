@@ -116,7 +116,9 @@ class WatchPageStructureTests(unittest.TestCase):
             controls = re.findall(r"<(?:button|summary)\b[^>]*>", bar)
             # 原本 6 個，加上即時通知的「提示音」（#104）與播放器全螢幕（#106）兩個按鈕；
             # 第 9 個是連麥同台版面（#116）的「同台」按鈕（cohost-layout-toggle，連麥開著時才有）。
-            self.assertEqual(len(controls), 9)
+            # 第 10、11 個是自訂控制列取代原生控制後新增的「播放／暫停」與「靜音」（PREMIUM-PLAYER.md）；
+            # 「語音」「提示音」搬進齒輪選單，仍在控制列裡，所以數量不變。
+            self.assertEqual(len(controls), 11)
             for control in controls:
                 with self.subTest(role=role, control=control):
                     self.assertRegex(control, r'\saria-label="[^"]+"')

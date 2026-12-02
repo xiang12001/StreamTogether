@@ -162,7 +162,8 @@ const speaker = new GiftSpeaker({ enabled: ttsEnabled, onBlockedChange: () => re
 function renderTtsToggle() {
   // 不支援語音的瀏覽器停用開關並說明，避免以為開了卻沒聲音。
   ttsToggle.disabled = !speaker.supported;
-  ttsToggle.textContent = !speaker.supported ? "語音：不支援" : ttsEnabled ? "語音：開" : "語音：關";
+  // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+  (ttsToggle.querySelector?.(".control-label") || ttsToggle).textContent = !speaker.supported ? "語音：不支援" : ttsEnabled ? "語音：開" : "語音：關";
   ttsToggle.setAttribute("aria-pressed", String(ttsEnabled && speaker.supported));
   ttsUnlock.hidden = !(ttsEnabled && speaker.blocked);
 }
@@ -185,7 +186,7 @@ renderTtsToggle();
 
 function renderGiftFxToggle() {
   if (giftFx) return; // gift-fx.js 自己顯示三段文字
-  giftFxToggle.textContent = giftFxEnabled ? "禮物特效：開" : "禮物特效：關";
+  (giftFxToggle.querySelector?.(".control-label") || giftFxToggle).textContent = giftFxEnabled ? "禮物特效：開" : "禮物特效：關";
   giftFxToggle.setAttribute("aria-pressed", String(giftFxEnabled));
 }
 
@@ -200,7 +201,7 @@ giftFxToggle.addEventListener("click", () => {
 renderGiftFxToggle();
 
 function renderDanmakuToggle() {
-  danmakuToggle.textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";
+  (danmakuToggle.querySelector?.(".control-label") || danmakuToggle).textContent = danmakuEnabled ? "彈幕：開" : "彈幕：關";
   danmakuToggle.setAttribute("aria-pressed", String(danmakuEnabled));
 }
 

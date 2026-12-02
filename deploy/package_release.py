@@ -33,6 +33,8 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "crowd.py", "CROWD-LIGHTSTICKS.md",
               # 質感主題與分類封面：說明文件（設計稿 docs/design/premium/ 只是參考，不打包）。
               "PREMIUM-THEME.md",
+              # 質感播放器：控制列與觀看頁整理的說明。
+              "PREMIUM-PLAYER.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -89,6 +91,8 @@ PRODUCTION_ASSET_FILES = (
     "static/js/player-fullscreen.js", "static/css/player-fullscreen.css",
     # 觀看頁版面改版（WATCH-LAYOUT.md）：聊天室在右與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
     "static/js/watch-layout.js", "static/css/watch-layout.css",
+    # 質感播放器（PREMIUM-PLAYER.md）：自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理。
+    "static/js/player-controls.js", "static/css/premium-player.css",
     "static/js/live-info.js",
     "static/js/home.js",
     "static/js/chat-compose.js",

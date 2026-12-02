@@ -1,0 +1,524 @@
+/* 質感播放器（PREMIUM-PLAYER.md，設計稿 docs/design/premium/Main.dc.html、Light.dc.html）：
+   觀看頁的自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理，以及主播預覽的圖示開關。
+   疊在影片上的東西兩套主題都用固定的深色玻璃與淺色字（底下永遠是影片）；不載入外部資源，圖示是範本裡的線條圖示。
+   動畫 150～200ms ease-out（--ease-duration），prefers-reduced-motion 時關閉。 */
+
+/* ===== 自訂控制列：影片底部一條 =====
+   在 .video-stage 之後、疊在影片底部；底部漸層要深到任何畫面上的白色圖示都清楚。
+   聊天欄疊在影片右側時（劇場、全螢幕）讓出 --chat-cover（watch-layout.css）。 */
+#watch-player .player-bar {
+  position: absolute;
+  right: var(--chat-cover, 0px);
+  bottom: 0;
+  left: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 44px 12px 8px;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.6) 42%, rgba(0, 0, 0, 0) 100%);
+  opacity: 1;
+  transition: opacity var(--ease-duration) ease-out;
+  /* 漸層本身不攔截點擊（雙擊影片全螢幕、觸控點影片照常），只有按鈕可以點。 */
+  pointer-events: none;
+}
+
+#watch-player .player-bar > * {
+  pointer-events: auto;
+}
+
+/* 淡出：滑鼠停住 3 秒（watch-ui.js 的 is-idle）；暫停、選單打開、鍵盤焦點在控制列裡時 watch-ui.js 不會加上 is-idle。 */
+#watch-player.is-idle .player-bar {
+  opacity: 0;
+}
+
+#watch-player.is-idle .player-bar > * {
+  pointer-events: none;
+}
+
+/* 沒在直播時（還沒開播、頻道離線）一直顯示：劇場模式、全螢幕與設定仍可以用。 */
+.watch-page:not(:has(#reaction-heart:not(:disabled))) #watch-player .player-bar {
+  opacity: 1;
+}
+
+.watch-page:not(:has(#reaction-heart:not(:disabled))) #watch-player .player-bar > * {
+  pointer-events: auto;
+}
+
+#watch-player.is-fullscreen .player-bar {
+  border-radius: 0;
+}
+
+#watch-player .player-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* ===== 只有圖示的按鈕 ===== */
+#watch-player .player-bar .control-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  color: #ffffff;
+  background: transparent;
+  box-shadow: none;
+  list-style: none;
+  cursor: pointer;
+  transition: background-color var(--ease-duration) ease-out, color var(--ease-duration) ease-out;
+}
+
+#watch-player .player-bar .control-button::-webkit-details-marker {
+  display: none;
+}
+
+#watch-player .player-bar .control-button:hover:not(:disabled) {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+#watch-player .player-bar .control-button:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+#watch-player .player-bar .control-button:disabled {
+  color: rgba(255, 255, 255, 0.4);
+  background: transparent;
+  cursor: default;
+}
+
+#watch-player .control-icon {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+  pointer-events: none;
+}
+
+/* 開：白色圖示＋下方 2px 紫線（齒輪選單打開時也是）。 */
+#watch-player .player-bar .control-button[aria-pressed="true"]::after,
+#watch-player .quality-menu[open] > .quality-gear::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  bottom: 3px;
+  left: 11px;
+  height: 2px;
+  border-radius: 1px;
+  background: #a78bfa;
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.8);
+}
+
+/* 關：灰色圖示＋斜線。劇場模式與同台是版面選擇，不是開關內容：關的時候維持白色、不畫斜線。 */
+#watch-player .player-bar .control-button[aria-pressed="false"]:not(#theater-toggle, #cohost-layout-toggle) {
+  color: #a3a3b2;
+}
+
+#watch-player .player-bar .control-button[aria-pressed="false"]:not(#theater-toggle, #cohost-layout-toggle)::after {
+  content: "";
+  position: absolute;
+  width: 28px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+  transform: rotate(-45deg);
+}
+
+/* 滑鼠移上或鍵盤聚焦時顯示名稱與狀態（aria-label，例如「字幕：開」，watch-ui.js 跟著狀態更新）。 */
+#watch-player .player-bar .control-button::before {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 2;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: #f4f4f6;
+  background: rgba(18, 14, 28, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition: opacity var(--ease-duration) ease-out, transform var(--ease-duration) ease-out;
+  pointer-events: none;
+}
+
+#watch-player .player-bar .control-button:hover::before,
+#watch-player .player-bar .control-button:focus-visible::before {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* 最左與最右的按鈕：提示往內對齊，不超出播放器。 */
+#watch-player .player-bar-start > .control-button:first-child::before {
+  left: 0;
+  transform: translate(0, 4px);
+}
+
+#watch-player .player-bar-start > .control-button:first-child:is(:hover, :focus-visible)::before {
+  transform: none;
+}
+
+#watch-player .player-bar-end > .control-button:last-child::before {
+  right: 0;
+  left: auto;
+  transform: translate(0, 4px);
+}
+
+#watch-player .player-bar-end > .control-button:last-child:is(:hover, :focus-visible)::before {
+  transform: none;
+}
+
+#watch-player .quality-menu[open] > .quality-gear::before {
+  opacity: 0;
+}
+
+/* 兩種圖示的按鈕：播放／暫停、靜音、全螢幕進入／離開。 */
+#watch-player .play-toggle[data-state="playing"] .icon-play,
+#watch-player .play-toggle[data-state="paused"] .icon-pause,
+#watch-player .mute-toggle[data-state="muted"] .icon-volume,
+#watch-player .mute-toggle[data-state="on"] .icon-muted,
+#watch-player #fullscreen-toggle .icon-exit,
+#watch-player.is-fullscreen #fullscreen-toggle .icon-enter {
+  display: none;
+}
+
+#watch-player.is-fullscreen #fullscreen-toggle .icon-exit {
+  display: block;
+}
+
+/* ===== 音量 ===== */
+#watch-player .volume-control {
+  display: flex;
+  align-items: center;
+}
+
+#watch-player .volume-slider {
+  width: 76px;
+  height: 24px;
+  margin: 0 6px 0 2px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(to right, #ffffff var(--volume, 100%), rgba(255, 255, 255, 0.28) var(--volume, 100%)) center / 100% 4px no-repeat;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+#watch-player .volume-slider::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+#watch-player .volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+#watch-player .volume-slider::-moz-range-track {
+  background: transparent;
+}
+
+#watch-player .volume-slider:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* ===== 直播中與已直播時間 ===== */
+#watch-player .player-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: #ededf2;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+#watch-player .player-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live-glow, #ff375f);
+  box-shadow: 0 0 8px var(--live-glow, #ff375f);
+}
+
+#watch-player .player-uptime {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-page:not(:has(#reaction-heart:not(:disabled))) #watch-player .player-live {
+  display: none;
+}
+
+/* ===== 齒輪選單：控制列上方的玻璃選單，每一項有文字與開關 ===== */
+#watch-player .quality-menu {
+  position: relative;
+}
+
+#watch-player .quality-panel {
+  position: absolute;
+  top: auto;
+  right: -4px;
+  bottom: calc(100% + 10px);
+  z-index: 10;
+  display: grid;
+  gap: 2px;
+  width: min(20rem, calc(100cqw - 16px));
+  max-height: min(70vh, 32rem);
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  color: #f4f4f6;
+  background: rgba(18, 14, 28, 0.86);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  font-size: 14px;
+  text-align: left;
+}
+
+#watch-player .gear-quality {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#watch-player .gear-quality > label {
+  color: #a3a3b2;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+#watch-player .quality-panel select {
+  width: 100%;
+  min-height: 0;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  color: #f4f4f6;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+#watch-player .quality-panel option {
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #f4f4f6;
+  background: transparent;
+  font-size: 13px;
+}
+
+#watch-player .quality-panel option:checked {
+  color: #ffffff;
+  background: #7c3aed linear-gradient(0deg, #7c3aed, #7c3aed);
+}
+
+#watch-player .quality-panel .quality-note {
+  margin: 0;
+  color: #b9b4c8;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 每一列：左邊文字、右邊開關，整列都可以點（<label> 包住開關）。 */
+#watch-player .quality-panel .gear-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  color: #f4f4f6;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#watch-player .quality-panel .gear-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* 勾選框的列：範本是「勾選框＋文字」，畫面上把開關排到右邊。 */
+#watch-player .quality-panel .gear-row > input[type="checkbox"] {
+  order: 2;
+}
+
+#watch-player .gear-row-note {
+  flex-basis: 100%;
+  order: 3;
+  margin: -2px 0 4px;
+  color: #b9b4c8;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#watch-player .quality-panel .gear-row:has(.gear-row-note) {
+  flex-wrap: wrap;
+}
+
+/* 開關：勾選框（appearance: none）與 aria-pressed 按鈕畫成同一種樣子。 */
+#watch-player .quality-panel .gear-row > input[type="checkbox"],
+#watch-player .quality-panel .gear-switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  min-width: 40px;
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition: background-color var(--ease-duration) ease-out;
+}
+
+#watch-player .quality-panel .gear-row > input[type="checkbox"]::before,
+#watch-player .quality-panel .gear-switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  transition: transform var(--ease-duration) ease-out;
+}
+
+#watch-player .quality-panel .gear-row > input[type="checkbox"]:checked,
+#watch-player .quality-panel .gear-switch[aria-pressed="true"] {
+  background: #7c3aed;
+}
+
+#watch-player .quality-panel .gear-row > input[type="checkbox"]:checked::before,
+#watch-player .quality-panel .gear-switch[aria-pressed="true"]::before {
+  transform: translateX(16px);
+}
+
+#watch-player .quality-panel .gear-switch:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+#watch-player .quality-panel .gear-switch[aria-pressed="true"]:hover:not(:disabled) {
+  background: #8b5cf6;
+}
+
+#watch-player .quality-panel .gear-switch:disabled,
+#watch-player .quality-panel .gear-row > input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#watch-player .quality-panel .gear-row > input[type="checkbox"]:focus-visible,
+#watch-player .quality-panel .gear-switch:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #watch-player .quality-panel {
+    background: #120e1c;
+  }
+}
+
+/* ===== 控制列出現時 ===== */
+/* 應援棒開著時人海變暗，控制列的圖示看得清楚；字幕往上讓位。 */
+#watch-player .crowd-canvas {
+  transition: opacity var(--ease-duration) ease-out;
+}
+
+#watch-player:not(.is-idle) .crowd-canvas {
+  opacity: 0.45;
+}
+
+#watch-player:not(.is-idle) .caption-box {
+  margin-bottom: max(4.75rem, 11cqh);
+}
+
+/* ===== 播放器較窄：按鈕小一點，音量滑桿與時間先收起 ===== */
+@container player (max-width: 36rem) {
+  #watch-player .player-bar {
+    gap: 2px;
+    padding: 36px 6px 4px;
+  }
+
+  #watch-player .player-bar .control-button {
+    width: 38px;
+    min-width: 38px;
+    height: 40px;
+    min-height: 40px;
+  }
+
+  #watch-player .volume-slider,
+  #watch-player .player-uptime {
+    display: none;
+  }
+}
+
+@container player (max-width: 27rem) {
+  /* 很窄（手機直向）：劇場模式沒有意義，留給全螢幕。 */
+  #watch-player .player-bar #theater-toggle,
+  #watch-player .player-live {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #watch-player .player-bar,
+  #watch-player .player-bar .control-button,
+  #watch-player .player-bar .control-button::before,
+  #watch-player .quality-panel .gear-switch,
+  #watch-player .quality-panel .gear-switch::before,
+  #watch-player .quality-panel .gear-row > input[type="checkbox"],
+  #watch-player .quality-panel .gear-row > input[type="checkbox"]::before,
+  #watch-player .crowd-canvas {
+    transition: none;
+  }
+}

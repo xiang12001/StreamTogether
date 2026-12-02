@@ -404,7 +404,8 @@ export class GiftFx {
 
   renderToggle() {
     if (!this.toggle) return;
-    this.toggle.textContent = `禮物特效：${GIFT_FX_LABELS[this.mode]}`;
+    // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+    (this.toggle.querySelector?.(".control-label") || this.toggle).textContent = `禮物特效：${GIFT_FX_LABELS[this.mode]}`;
     this.toggle.setAttribute("aria-pressed", String(this.mode !== "off"));
     const reason = this.mode === "3d" && this.degradedReason ? `（目前改用簡易：${DEGRADE_REASONS[this.degradedReason]}）` : "";
     this.toggle.title = `切換禮物特效：3D → 簡易 → 關${reason}`;

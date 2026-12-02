@@ -36,7 +36,8 @@ export class TheaterMode {
     this.root?.classList.toggle(THEATER_CLASS, enabled);
     if (!this.button) return;
     // 與彈幕、語音開關相同的寫法：文字標出目前狀態，aria-pressed 同步。
-    this.button.textContent = enabled ? "劇場模式：開" : "劇場模式：關";
+    // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+    (this.button.querySelector?.(".control-label") || this.button).textContent = enabled ? "劇場模式：開" : "劇場模式：關";
     this.button.setAttribute("aria-pressed", String(enabled));
     this.button.title = enabled ? "回到一般版面（也可以按 Esc）" : "放大影片，聊天室放在旁邊";
   }

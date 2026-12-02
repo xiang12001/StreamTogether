@@ -70,6 +70,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
     {# 應援棒人海：在 watch-layout.css（疊加聊天欄讓位的變數）之後、polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
+    {# 質感播放器（PREMIUM-PLAYER.md）：自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理。
+       player-controls.js 只處理播放器的控制與顯示，不碰連線、Socket.IO 與送禮；樣式在 watch-layout.css、crowd-lightsticks.css 之後。 #}
+    <script type="module" src="{{ url_for('static', filename='js/player-controls.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/premium-player.css') }}">
     {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
@@ -144,49 +148,73 @@
             <button id="chat-expand" class="chat-expand" type="button" aria-controls="watch-chat" aria-expanded="false" aria-label="展開聊天室" title="展開聊天室（C 鍵）" hidden>{{ icon('chat') }}聊天</button>
           </div>
 
-          {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。
-             窄的播放器只顯示圖示：aria-label 由 watch-ui.js 跟著按鈕文字更新（例如「彈幕：開」），title 是滑鼠提示。 #}
-          <div class="player-bar" role="group" aria-label="播放器設定">
-            {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
-            <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-label="彈幕" aria-pressed="true" title="開關影片上的彈幕">彈幕：開</button>
-            {# 即時字幕：主播開啟字幕時才有內容；偏好只存在這個瀏覽器（預設開啟），文字與 aria-pressed 由 captions.js 設定。 #}
-            <button id="caption-toggle" class="secondary-button caption-toggle" type="button" aria-label="字幕" aria-pressed="true" title="開關影片上的即時字幕">字幕：開</button>
-            {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。 #}
-            <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-label="語音" aria-pressed="true" title="開關斗內語音">語音：開</button>
-            {# 即時通知的提示音：預設關，偏好只存在這個瀏覽器；文字與 aria-pressed 由 notify.js 設定。 #}
-            <button id="notify-sound" class="secondary-button notify-sound-toggle" type="button" aria-label="提示音" aria-pressed="false" title="通知的提示音">提示音：關</button>
-            {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
-            <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-label="禮物特效" aria-pressed="true" title="開關影片上的禮物特效">禮物特效：開</button>
-            {# 觀眾自選畫質：只影響這個分頁，由主播端降低送給你的解析度與位元率；選項與說明由 watch.js 依 viewer-quality.js 產生。
-               <details> 原生展開與鍵盤操作；按到外面或 Esc 由 shell.js 收起。 #}
-            <details id="quality-menu" class="quality-menu" data-popover>
-              <summary class="quality-gear" aria-label="畫質設定" title="畫質設定"></summary>
-              <div class="quality-field quality-panel">
-                <label for="quality-select">畫質</label>
-                <select id="quality-select" size="4" aria-describedby="quality-note">
-                  <option value="auto">自動（預設）</option>
-                </select>
-                <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
-                {# 畫質徽章的開關（#80），記在這個瀏覽器。 #}
-                <label class="monitor-field quality-badge-toggle" for="quality-badge-toggle">
-                  <input id="quality-badge-toggle" type="checkbox" checked>
-                  <span>顯示畫質徽章</span>
-                </label>
-                {# 應援棒人海的個人開關（#114）：預設開，主播打開人海時才有作用；記在這個瀏覽器。 #}
-                <label class="monitor-field crowd-toggle-field" for="crowd-toggle">
-                  <input id="crowd-toggle" type="checkbox" checked>
-                  <span>顯示應援棒</span>
-                </label>
+          {# 自訂控制列（PREMIUM-PLAYER.md）：取代原生控制；player-controls.js 載入後才關掉 <video controls>，沒有 JavaScript 時仍有原生控制。
+             影片底部一條：左邊是播放／暫停、靜音與音量、直播中與已直播時間；右邊是彈幕、字幕、禮物特效、同台、齒輪、劇場模式、全螢幕。
+             只有圖示：按鈕的文字（例如「彈幕：開」）在按鈕內的隱藏文字 .control-label，由原本的程式寫入（螢幕閱讀器讀得到）；
+             aria-label 與 title 由 watch-ui.js 跟著它更新，滑過或鍵盤聚焦時也顯示名稱與狀態。滑鼠停住 3 秒後淡出（watch-ui.js）。
+             原本的按鈕都是同一個節點（id、class 與程式不變），只是換上圖示並搬進這一列或齒輪選單。 #}
+          <div class="player-bar" role="group" aria-label="播放器控制">
+            <div class="player-bar-group player-bar-start">
+              {# 播放／暫停、靜音與音量（player-controls.js）。自動播放被擋時仍由畫面中央的「播放影像與聲音」處理（watch.js）。 #}
+              <button id="play-toggle" class="control-button play-toggle" type="button" aria-label="播放" title="播放" data-state="paused">{{ icon('play', 22, 'control-icon icon-play') }}{{ icon('pause', 22, 'control-icon icon-pause') }}<span class="control-label visually-hidden">播放</span></button>
+              <div class="volume-control">
+                <button id="mute-toggle" class="control-button mute-toggle" type="button" aria-label="靜音" title="靜音" data-state="on">{{ icon('speaker', 22, 'control-icon icon-volume') }}{{ icon('volume-off', 22, 'control-icon icon-muted') }}<span class="control-label visually-hidden">靜音</span></button>
+                <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" step="5" value="100" aria-label="音量" title="音量">
               </div>
-            </details>
-            {% if config.COHOST_ENABLED %}
-            <button id="cohost-layout-toggle" class="secondary-button" type="button" aria-label="同台：填滿" aria-pressed="true" title="切換為完整畫面" hidden>同台：填滿</button>
-            {% endif %}
-            {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
-            <button id="theater-toggle" class="secondary-button theater-toggle" type="button" aria-label="劇場模式" aria-pressed="false" title="放大影片，聊天室放在旁邊">劇場模式：關</button>
-            {# 播放器全螢幕：整個播放器（含彈幕、字幕、禮物特效）全螢幕，F 鍵或雙擊影片也可以。player-fullscreen.js 確認瀏覽器支援後才顯示，
-               文字、aria-label 與 title 由它設定；只能讓影片本身全螢幕的瀏覽器（iPhone Safari）改用影片的原生全螢幕。 #}
-            <button id="fullscreen-toggle" class="secondary-button fullscreen-toggle" type="button" aria-label="全螢幕" title="讓整個播放器全螢幕（F 鍵）" hidden>全螢幕</button>
+              {# 直播中與已直播時間：跟著資訊列的 #stream-uptime（player-controls.js）；資訊列已有相同內容，不重複朗讀。 #}
+              <span class="player-live" aria-hidden="true"><span class="player-live-dot"></span>直播中<span id="player-uptime" class="player-uptime">—</span></span>
+            </div>
+            <div class="player-bar-group player-bar-end">
+              {# 文字與 aria-pressed 由 watch.js 依偏好設定；預設開啟。 #}
+              <button id="danmaku-toggle" class="secondary-button danmaku-toggle control-button" type="button" aria-label="彈幕" aria-pressed="true" title="開關影片上的彈幕">{{ icon('danmaku', 22, 'control-icon') }}<span class="control-label visually-hidden">彈幕：開</span></button>
+              {# 即時字幕：主播開啟字幕時才有內容；偏好只存在這個瀏覽器（預設開啟），文字與 aria-pressed 由 captions.js 設定。 #}
+              <button id="caption-toggle" class="secondary-button caption-toggle control-button" type="button" aria-label="字幕" aria-pressed="true" title="開關影片上的即時字幕">{{ icon('captions', 22, 'control-icon') }}<span class="control-label visually-hidden">字幕：開</span></button>
+              {# 影片上方的禮物動畫；關閉後聊天室禮物行與排行榜照常。 #}
+              <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle control-button" type="button" aria-label="禮物特效" aria-pressed="true" title="開關影片上的禮物特效">{{ icon('gift', 22, 'control-icon') }}<span class="control-label visually-hidden">禮物特效：開</span></button>
+              {% if config.COHOST_ENABLED %}
+              {# 同台（#116）：只在有來賓上台時出現（cohost-layout.js）。 #}
+              <button id="cohost-layout-toggle" class="secondary-button control-button" type="button" aria-label="同台：填滿" aria-pressed="true" title="切換為完整畫面" hidden>{{ icon('split', 22, 'control-icon') }}<span class="control-label visually-hidden">同台：填滿</span></button>
+              {% endif %}
+              {# 齒輪選單：控制列上方的玻璃選單，每一項有文字與開關。<details> 原生展開；方向鍵移動、Esc 關閉並回到齒輪
+                 （player-controls.js；按到外面由 shell.js 收起）。畫質選項與說明由 watch.js 依 viewer-quality.js 產生。 #}
+              <details id="quality-menu" class="quality-menu" data-popover>
+                <summary class="quality-gear control-button" aria-label="播放設定" title="播放設定">{{ icon('gear', 22, 'control-icon') }}<span class="control-label visually-hidden">播放設定</span></summary>
+                <div class="quality-field quality-panel" role="group" aria-label="播放設定">
+                  <div class="gear-quality">
+                    <label for="quality-select">畫質</label>
+                    <select id="quality-select" size="4" aria-describedby="quality-note">
+                      <option value="auto">自動（預設）</option>
+                    </select>
+                    <p id="quality-note" class="stats-note quality-note" aria-live="polite">自動：與其他觀眾相同，由主播端依觀眾人數分配畫質。</p>
+                  </div>
+                  {# 斗內語音：念出「某某送了某禮物：留言」；偏好只存在這個瀏覽器。整列都可以點。 #}
+                  <label class="gear-row">
+                    <span class="gear-row-text">語音朗讀</span>
+                    <button id="tts-toggle" class="secondary-button tts-toggle gear-switch" type="button" aria-label="語音" aria-pressed="true" title="開關斗內語音"><span class="control-label visually-hidden">語音：開</span></button>
+                  </label>
+                  {# 即時通知的提示音：預設關，偏好只存在這個瀏覽器；文字與 aria-pressed 由 notify.js 設定。 #}
+                  <label class="gear-row">
+                    <span class="gear-row-text">提示音</span>
+                    <button id="notify-sound" class="secondary-button notify-sound-toggle gear-switch" type="button" aria-label="提示音" aria-pressed="false" title="通知的提示音"><span class="control-label visually-hidden">提示音：關</span></button>
+                  </label>
+                  {# 應援棒人海的個人開關（#114）：預設開，主播打開人海時才有作用；記在這個瀏覽器。 #}
+                  <label class="monitor-field crowd-toggle-field gear-row" for="crowd-toggle">
+                    <input id="crowd-toggle" type="checkbox" checked>
+                    <span>顯示應援棒</span>
+                  </label>
+                  {# 畫質徽章的開關（#80，quality-badge.js）：留在 DOM 裡保持勾選；徽章改由「詳細統計資料」決定顯示（PREMIUM-PLAYER.md）。 #}
+                  <label class="monitor-field quality-badge-toggle" for="quality-badge-toggle" hidden>
+                    <input id="quality-badge-toggle" type="checkbox" checked>
+                    <span>顯示畫質徽章</span>
+                  </label>
+                </div>
+              </details>
+              {# 劇場模式：放大影片、聊天室放在旁邊；開啟時按 Esc 也能離開。 #}
+              <button id="theater-toggle" class="secondary-button theater-toggle control-button" type="button" aria-label="劇場模式" aria-pressed="false" title="放大影片，聊天室放在旁邊">{{ icon('theater', 22, 'control-icon') }}<span class="control-label visually-hidden">劇場模式：關</span></button>
+              {# 播放器全螢幕：整個播放器（含彈幕、字幕、禮物特效）全螢幕，F 鍵或雙擊影片也可以。player-fullscreen.js 確認瀏覽器支援後才顯示，
+                 文字、aria-label 與 title 由它設定；只能讓影片本身全螢幕的瀏覽器（iPhone Safari）改用影片的原生全螢幕。 #}
+              <button id="fullscreen-toggle" class="secondary-button fullscreen-toggle control-button" type="button" aria-label="全螢幕" title="讓整個播放器全螢幕（F 鍵）" hidden>{{ icon('fullscreen', 22, 'control-icon icon-enter') }}{{ icon('fullscreen-exit', 22, 'control-icon icon-exit') }}<span class="control-label visually-hidden">全螢幕</span></button>
+            </div>
           </div>
         </section>
 

@@ -35,19 +35,4 @@
   cursor: none;
 }
 
-/* 觸控裝置與窄螢幕的控制列在影片下方：全螢幕時用黑底，和影片連成一片。 */
-@media (hover: none), (max-width: 43.75rem) {
-  #watch-player.is-fullscreen .player-bar {
-    padding: 6px var(--space-3);
-    background: #000;
-  }
-}
-
-/* 按鈕圖示（窄的播放器只顯示圖示）：四角向外是進入，向內是離開。 */
-#fullscreen-toggle {
-  --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z'/%3E%3C/svg%3E");
-}
-
-#watch-player.is-fullscreen #fullscreen-toggle {
-  --bar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 4h2v6H4V8h4V4Zm6 0h2v4h4v2h-6V4ZM4 14h6v6H8v-4H4v-2Zm10 0h6v2h-4v4h-2v-6Z'/%3E%3C/svg%3E");
-}
+/* 控制列疊在影片底部（premium-player.css），全螢幕時跟著一起放大；按鈕圖示是範本裡的線條圖示（進入與離開兩個，依 is-fullscreen 切換）。 */
