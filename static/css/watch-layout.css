@@ -1,0 +1,334 @@
+/* 觀看頁版面（WATCH-LAYOUT.md，#110）：聊天室的位置與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
+   watch-layout.js 在 #watch-page 設定 data-chat（docked／stacked／overlay）與 data-chat-collapsed；
+   沒有 JavaScript 時沿用原本的版面（1200px 以上右側聊天室、以下上下排列）。載入順序在 watch.css 之後。 */
+
+/* ===== 1200px 以上：左邊播放器＋直播資訊，右邊約 340px 的聊天室 ===== */
+@media (min-width: 75rem) {
+  .watch-page .watch-layout {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) 21.25rem;
+  }
+
+  /* 影片和直播資訊列放得進一個視窗：聊天室本來就填滿視窗高度，頁面不用捲動就能同時看到兩者。 */
+  .watch-page:not(.theater-mode) .watch-player video {
+    max-height: calc(100vh - var(--topbar-h) - var(--space-4) * 2 - 7rem);
+    max-height: calc(100dvh - var(--topbar-h) - var(--space-4) * 2 - 7rem);
+  }
+
+  /* 收起：影片那一欄變寬。聊天室留著版面（捲動位置與輸入中的文字不變），只是看不到、不能操作。 */
+  .watch-page[data-chat="docked"][data-chat-collapsed="true"] .watch-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "player"
+      "info"
+      "details";
+  }
+
+  .watch-page[data-chat="docked"][data-chat-collapsed="true"] .watch-chat {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 21.25rem;
+    visibility: hidden;
+  }
+}
+
+/* 聊天室右上角的「收起」：和標題同一列。 */
+.watch-chat-header .chat-collapse {
+  min-height: 2rem;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.watch-chat-header .chat-collapse::before {
+  content: "⟩⟩";
+  margin-right: 0.35em;
+  letter-spacing: -0.15em;
+}
+
+/* 收起後的「展開」：影片右緣中間的小把手（在影片區裡，全螢幕時也看得到）。 */
+.watch-page .chat-expand {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+  color: #fff;
+  background: rgba(24, 18, 40, 0.78);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  transform: translateY(-50%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.watch-page .chat-expand:hover,
+.watch-page .chat-expand:focus-visible {
+  background: var(--accent, #7c3aed);
+}
+
+/* polish.css 按下按鈕時的 translateY(1px) 會蓋掉上面置中用的 translateY(-50%)：保留置中，一樣往下 1px。 */
+.watch-page .chat-expand:active:not(:disabled) {
+  transform: translateY(calc(-50% + 1px));
+}
+
+.watch-page .chat-expand[hidden],
+.watch-chat-header .chat-collapse[hidden] {
+  display: none;
+}
+
+/* ===== 劇場模式（1200px 以上）與播放器全螢幕：聊天室疊在播放器右側的半透明欄位 ===== */
+#watch-page[data-chat="overlay"] {
+  --chat-overlay-width: 20rem;
+}
+
+/* 展開時，影片上的圖層讓出右側這一欄：彈幕、字幕、表情、熱度列車、3D 禮物畫布、平面禮物、畫質徽章、通知都不會被擋住。 */
+#watch-page[data-chat="overlay"][data-chat-collapsed="false"] {
+  --chat-cover: var(--chat-overlay-width);
+}
+
+#watch-page .video-stage > :is(.danmaku-layer, .caption-layer, .reaction-layer, .hype-layer, .gift-3d-stage) {
+  right: var(--chat-cover, 0px);
+}
+
+#watch-page .video-stage > .gift-layer {
+  right: calc(var(--space-3) + var(--chat-cover, 0px));
+}
+
+#watch-page .video-stage > .quality-badge {
+  right: calc(var(--space-3) + var(--chat-cover, 0px));
+}
+
+/* 滑鼠裝置的浮動控制列（watch.css）疊在影片底部、橫跨整個寬度：也讓出聊天欄那一側，
+   最右邊的「全螢幕」「劇場模式」才不會被聊天欄蓋住。觸控與窄螢幕的控制列在影片下方，不受影響。 */
+@media (hover: hover) and (min-width: 43.76rem) {
+  #watch-page .player-bar {
+    right: calc(var(--space-3) + var(--chat-cover, 0px));
+  }
+}
+
+body:has(#watch-page[data-chat="overlay"][data-chat-collapsed="false"]) .notify-stack {
+  right: calc(var(--space-4, 1rem) + var(--chat-overlay-width, 20rem));
+}
+
+/* 劇場模式：影片佔滿整個寬度（版面變成一欄），聊天室絕對定位在影片右側。 */
+.watch-page.theater-mode[data-chat="overlay"] .watch-layout {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "player"
+    "info"
+    "details";
+}
+
+.watch-page.theater-mode[data-chat="overlay"] .watch-chat,
+#watch-player.is-fullscreen > .watch-chat {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 7;
+  width: var(--chat-overlay-width);
+  min-height: 0;
+  padding: var(--space-3);
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0;
+  background: rgba(15, 15, 20, 0.62);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+
+/* 高度：影片的高度扣掉底部的控制列（劇場模式的影片本來就是整個視窗高）。 */
+.watch-page.theater-mode[data-chat="overlay"] .watch-chat {
+  height: calc(100vh - 4.5rem);
+  height: calc(100dvh - 4.5rem);
+}
+
+#watch-player.is-fullscreen > .watch-chat {
+  bottom: 4.5rem;
+  height: auto;
+}
+
+/* 觸控與窄螢幕的控制列在影片下方，全螢幕時聊天欄只要讓出控制列那一列。 */
+@media (hover: none), (max-width: 43.75rem) {
+  #watch-player.is-fullscreen > .watch-chat {
+    bottom: 3.25rem;
+  }
+}
+
+/* 疊在影片上的欄位一律用深色配色（和影片上的其他圖層一樣），網站切到淺色主題時文字也看得清楚。 */
+#watch-page[data-chat="overlay"] .watch-chat {
+  color-scheme: dark;
+  --bg: #0f0f14;
+  --surface: #18181f;
+  --surface-2: #22222c;
+  --surface-3: #2c2c38;
+  --border: #2e2e3a;
+  --border-strong: #3d3d4c;
+  --text: #ececf1;
+  --text-muted: #a1a1b3;
+  --text-faint: #8a8a9a;
+  --accent-text: #b79cff;
+  --accent-soft: rgba(124, 58, 237, 0.16);
+  color: var(--text);
+}
+
+/* 淺色主題把名字統一改成深紫色（platform.css 的 !important），疊在深色欄位上看不清楚：只在淺色主題改回淺紫色。
+   深色主題不動，名字照常是每個帳號自己的顏色。 */
+:root[data-theme="light"] #watch-page[data-chat="overlay"] .watch-chat .chat-message .message-nickname {
+  color: var(--accent-text) !important;
+}
+
+:root[data-theme="light"] #watch-page[data-chat="overlay"] .watch-chat .chat-message .message-guest {
+  color: var(--text-muted) !important;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) #watch-page[data-chat="overlay"] .watch-chat .chat-message .message-nickname {
+    color: var(--accent-text) !important;
+  }
+
+  :root:not([data-theme="dark"]) #watch-page[data-chat="overlay"] .watch-chat .chat-message .message-guest {
+    color: var(--text-muted) !important;
+  }
+}
+
+#watch-page[data-chat="overlay"] .watch-chat .conversation {
+  min-height: 0;
+  background: transparent;
+}
+
+#watch-page[data-chat="overlay"] .watch-chat-header h2 {
+  font-size: var(--fs-sm);
+}
+
+/* 收起：留著版面（捲動位置與輸入中的文字不變），只是看不到、不能操作。 */
+#watch-page[data-chat="overlay"][data-chat-collapsed="true"] .watch-chat {
+  visibility: hidden;
+}
+
+/* ===== 送禮彈出選單（GiftPopover）：在聊天室裡、輸入框正上方 ===== */
+/* 選單與提示以聊天室為定位基準：寬版的 sticky 本來就是；上下排列時原本是 static，改成 relative。 */
+@media (max-width: 74.99rem) {
+  #watch-page:not([data-chat="overlay"]) #watch-chat {
+    position: relative;
+  }
+}
+
+/* 輸入框旁的 🎁（和表情按鈕一樣大）；圖示用 CSS 畫，文字給沒有圖示時與訪客版。 */
+.watch-chat .gift-toggle::before {
+  content: "🎁";
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.watch-chat #chat-form .gift-toggle {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+}
+
+.watch-chat #chat-form .gift-toggle .gift-toggle-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.watch-chat .chat-guest-actions .gift-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.watch-chat .gift-toggle[aria-expanded="true"],
+.stream-info .gift-jump[aria-expanded="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.watch-chat .gift-popover {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--gift-popover-bottom, 6rem);
+  left: var(--space-3);
+  z-index: 20;
+  display: grid;
+  gap: var(--space-3);
+  /* 夠高時整個選單（含底下的說明）一次看完；視窗矮時在聊天室高度內自己捲動。 */
+  max-height: min(42rem, calc(100% - var(--gift-popover-bottom, 6rem) - var(--space-3)));
+  margin: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.watch-chat .gift-popover[hidden] {
+  display: none;
+}
+
+.watch-chat .gift-popover .gift-panel-heading {
+  flex-wrap: nowrap;
+}
+
+.watch-chat .gift-popover .gift-close {
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-sm);
+}
+
+.watch-chat .gift-popover .gift-bar {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+/* 餘額不足或還不能送的禮物：watch.js 設 disabled，這裡讓它看得出來。 */
+.watch-chat .gift-popover .gift-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.watch-chat .gift-popover .chat-points {
+  margin: 0;
+}
+
+.watch-chat .gift-popover .stats-note {
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+
+/* 送出成功的提示：輸入框上方、置中。 */
+.watch-chat .gift-toast {
+  position: absolute;
+  bottom: var(--gift-popover-bottom, 6rem);
+  left: 50%;
+  z-index: 21;
+  max-width: calc(100% - var(--space-6));
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+.watch-chat .gift-toast[hidden] {
+  display: none;
+}

@@ -61,6 +61,10 @@
     {# 觀看頁版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch.css') }}">
+    {# 觀看頁版面改版（watch-layout.js／.css，WATCH-LAYOUT.md）：聊天室在右與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
+       只切換版面與前端互動，不碰聊天室連線、送禮事件與影音；樣式在 watch.css 之後、polish.css 之前。 #}
+    <script type="module" src="{{ url_for('static', filename='js/watch-layout.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
@@ -108,6 +112,8 @@
             <button id="play-media" class="stage-play" type="button" hidden>播放影像與聲音</button>
             {# 瀏覽器擋下語音（頁面還沒被點過）時由 watch.js 顯示；點這裡或頁面任何地方都會開始念。 #}
             <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
+            {# 聊天室收起後的「展開」（watch-layout.js）：影片右緣的把手，在影片區裡所以全螢幕時也看得到。 #}
+            <button id="chat-expand" class="chat-expand" type="button" aria-controls="watch-chat" aria-expanded="false" aria-label="展開聊天室" title="展開聊天室（C 鍵）" hidden>{{ icon('chat') }}聊天</button>
           </div>
 
           {# 浮動控制列：疊在原生播放控制的上方；觸控裝置與窄螢幕改成影片下方的一列。播放與音量沿用原生控制。
@@ -178,7 +184,8 @@
               <li><span class="stream-fact-label">已直播</span> <strong id="stream-uptime">—</strong></li>
               <li class="viewer-count" title="目前在直播間的觀看分頁數">{{ icon('eye', 16) }} <strong id="viewer-count">—</strong> 人觀看</li>
             </ul>
-            <a class="button gift-jump" href="#gift-panel">🎁 送禮</a>
+            {# 打開聊天室旁的送禮選單（watch-layout.js）；原本是跳到 #gift-panel。 #}
+            <button id="gift-open" class="button gift-jump" type="button" aria-controls="gift-panel" aria-expanded="false" aria-haspopup="dialog">🎁 送禮</button>
             {# 分享直播（share-qr.js）：觀看網址與 QR code；視窗本身在頁面最後。頻道頁 /channels/<slug> 也用這一頁。 #}
             {% with share_part = 'button' %}{% include '_share.html' %}{% endwith %}
             {% if config.COHOST_ENABLED %}
@@ -190,18 +197,48 @@
         </section>
 
 
-        <section class="watch-chat" aria-labelledby="chat-heading">
+        <section id="watch-chat" class="watch-chat" aria-labelledby="chat-heading">
           <div class="watch-chat-header">
             <h2 id="chat-heading">{{ icon('chat') }}即時聊天室</h2>
+            {# 右上角「收起」（watch-layout.js）：1200px 以上與劇場、全螢幕時才顯示；上下排列時不能收起。 #}
+            <button id="chat-collapse" class="secondary-button chat-collapse" type="button" aria-controls="watch-chat" aria-expanded="true" aria-label="收起聊天室" title="收起聊天室，影片變寬（C 鍵）" hidden>收起</button>
           </div>
-          {% include '_chat_panel.html' %}
-          <div class="points-row chat-points{% if not current_user %} is-guest{% endif %}">
-            <p class="gift-balance">餘額 <strong id="gift-balance">—</strong></p>
-            {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
-            <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 NT$500">每日領 NT$500</button>
-            {# 金額用新台幣顯示（1 點 = NT$1，#98），但都是 Demo 模擬的。 #}
-            <small class="demo-money-note">Demo 模擬金額，不會真的付款</small>
-          </div>
+          {% with gift_button = true %}{% include '_chat_panel.html' %}{% endwith %}
+          {# 送禮彈出選單（watch-layout.js 的 GiftPopover，#110）：聊天輸入框旁的 🎁 與資訊列的「送禮」都打開這裡，
+             在輸入框上方原地彈出；點外面或按 Esc 關閉。原本在下方互動卡片的送禮區與聊天室下方的餘額列整段搬進來，
+             id 與 watch.js 的行為不變（按禮物照樣由 watch.js 送出、餘額不足的禮物由它停用）。寬版與窄版都用這個選單。 #}
+          <section id="gift-panel" class="gift-panel gift-popover" role="dialog" aria-modal="false" aria-labelledby="gift-heading" hidden>
+            <div class="gift-panel-heading">
+              <h3 id="gift-heading" class="section-label">{{ icon('gift') }}送禮物</h3>
+              <button id="gift-close" class="secondary-button gift-close" type="button" aria-label="關閉送禮選單" title="關閉（Esc）">關閉</button>
+            </div>
+            {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
+            <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
+            <div class="points-row chat-points{% if not current_user %} is-guest{% endif %}">
+              <p class="gift-balance">餘額 <strong id="gift-balance">—</strong></p>
+              {# 每日領點：只有登入時由 watch.js 顯示；今天領過就停用並顯示「明天再來」。是否領過以伺服器為準。 #}
+              <button id="daily-claim" class="daily-claim" type="button" hidden disabled title="每天（台灣時間）可領一次 NT$500">每日領 NT$500</button>
+              {# 金額用新台幣顯示（1 點 = NT$1，#98），但都是 Demo 模擬的。 #}
+              <small class="demo-money-note">Demo 模擬金額，不會真的付款</small>
+            </div>
+            {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
+            <div class="title-field gift-message-field">
+              <div class="title-field-heading">
+                <label for="gift-message">斗內留言</label>
+                <span class="muted">選填，按下禮物時一起送出，會被念出來</span>
+              </div>
+              <input id="gift-message" name="gift-message" type="text" autocomplete="off" placeholder="例如：加油！" aria-describedby="gift-message-count">
+              <output id="gift-message-count" class="title-count" for="gift-message">0 / 50 字</output>
+            </div>
+            <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
+            {% if not current_user %}
+            <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 金額送禮。</p>
+            {% endif %}
+            <p id="gift-error" class="media-error" role="alert"></p>
+            <p class="stats-note">金額都是 Demo 模擬的，不會真的付款，也不能儲值或兌現；每個帳號預設 NT$1,000，登入後每天（台灣時間）可再領 NT$500。</p>
+          </section>
+          {# 送出成功的提示（watch-layout.js），幾秒後消失。 #}
+          <p id="gift-toast" class="gift-toast" role="status" aria-live="polite" hidden></p>
         </section>
 
         <div class="watch-details">
@@ -246,28 +283,6 @@
                 <button id="reaction-wow" class="reaction-button" type="button" disabled aria-label="送出驚訝" title="驚訝">😮</button>
               </div>
             </div>
-            <section id="gift-panel" class="gift-panel" aria-labelledby="gift-heading">
-              <div class="gift-panel-heading">
-                <h3 id="gift-heading" class="section-label">{{ icon('gift') }}送禮物</h3>
-              </div>
-              {# 斗內留言：選填，跟著下一個按下的禮物一起送出；最多 50 字，字數由 watch.js 計算。 #}
-              <div class="title-field gift-message-field">
-                <div class="title-field-heading">
-                  <label for="gift-message">斗內留言</label>
-                  <span class="muted">選填，按下禮物時一起送出，會被念出來</span>
-                </div>
-                <input id="gift-message" name="gift-message" type="text" autocomplete="off" placeholder="例如：加油！" aria-describedby="gift-message-count">
-                <output id="gift-message-count" class="title-count" for="gift-message">0 / 50 字</output>
-              </div>
-              {# 按鈕由 watch.js 依伺服器目錄產生；價格與扣點以伺服器為準。 #}
-              <div id="gift-bar" class="gift-bar" role="group" aria-label="禮物（直播中且登入後才能送出）"></div>
-              <p id="gift-hint" class="media-note">正在讀取禮物資料…</p>
-              {% if not current_user %}
-              <p class="gift-login"><a href="{{ url_for('auth.login', next=request.path) }}">登入</a>後即可用 Demo 金額送禮。</p>
-              {% endif %}
-              <p id="gift-error" class="media-error" role="alert"></p>
-              <p class="stats-note">金額都是 Demo 模擬的，不會真的付款，也不能儲值或兌現；每個帳號預設 NT$1,000，登入後每天（台灣時間）可再領 NT$500。</p>
-            </section>
           </div>
           {# 點歌（#57）：花點數點歌，顯示正在唱與接下來的歌；直播中才顯示。文字與按鈕由 songs.js 以 textContent 設定。 #}
           <section id="song-panel" class="song-panel card" aria-labelledby="song-heading" data-logged-in="{{ '1' if current_user else '0' }}" hidden>

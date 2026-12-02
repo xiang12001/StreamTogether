@@ -1545,8 +1545,8 @@
   display: none;
 }
 
-/* ===== 平板：直播間改成上下排列，聊天在影片正下方（約 1100px 以下，左側欄仍在） ===== */
-@media (max-width: 68.75rem) {
+/* ===== 平板：直播間改成上下排列，聊天在影片正下方（1200px 以下，左側欄仍在；#110 從 1100px 改成 1200px） ===== */
+@media (max-width: 74.99rem) {
   .watch-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
@@ -1720,8 +1720,8 @@ body:has(.watch-page.theater-mode) .account-nav {
 }
 
 /* 平板與手機：影片在上（貼齊兩側、捲動時固定在頂端，16:9 但最高半個視窗），聊天室在下並填滿剩下的視窗高度。
-   先寫 vh 再寫 dvh：不支援 dvh 的瀏覽器略過第二行，沿用 vh。 */
-@media (max-width: 68.75rem) {
+   先寫 vh 再寫 dvh：不支援 dvh 的瀏覽器略過第二行，沿用 vh。1200px 以上的劇場模式改成聊天室疊在影片上（watch-layout.css）。 */
+@media (max-width: 74.99rem) {
   /* 影片與聊天室剛好填滿一個視窗，直播資訊列移到聊天室下方。 */
   .watch-page.theater-mode .watch-layout {
     grid-template-areas:
