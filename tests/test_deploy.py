@@ -28,6 +28,7 @@ DUMMY_SETTINGS = {
     "APP_DOMAIN": "stream.course.edu.tw", "ACME_EMAIL": "test@example.com",
     "SECRET_KEY": "test-only-dummy-key-" + "a" * 32, "FLASK_DEBUG": "0",
     "SESSION_COOKIE_SECURE": "1", "SESSION_HOURS": "12", "DATABASE_BACKEND": "mysql",
+    "MULTIROOM_ENABLED": "0",
     "MYSQL_HOST": "127.0.0.1", "MYSQL_PORT": "3306", "MYSQL_DATABASE": "streamtogether_test_demo",
     "MYSQL_USER": "test_user", "MYSQL_PASSWORD": "test-only-password-" + "b" * 24,
     "PORT": "5000", "TURN_ENABLED": "0", "TURN_URLS": "", "TURN_SHARED_SECRET": "",
@@ -68,6 +69,18 @@ class DeploymentConfigTests(unittest.TestCase):
                 self.assertTrue(errors)
                 self.assertNotIn(DUMMY_SETTINGS["MYSQL_PASSWORD"], " ".join(errors))
                 self.assertNotIn("dummy-hidden-turn-secret", " ".join(errors))
+
+    def test_production_mysql_requires_explicit_single_room(self):
+        omitted = {key: value for key, value in DUMMY_SETTINGS.items() if key != "MULTIROOM_ENABLED"}
+        variants = [omitted] + [
+            {**DUMMY_SETTINGS, "MULTIROOM_ENABLED": value}
+            for value in ("", "1", "invalid", " 0")
+        ]
+        for settings in variants:
+            with self.subTest(flag=settings.get("MULTIROOM_ENABLED")):
+                self.assertEqual(len(check_config.validate_settings(settings)), 1)
+                self.assertIn("MULTIROOM_ENABLED", check_config.validate_settings(settings)[0])
+        self.assertEqual(check_config.validate_settings(DUMMY_SETTINGS), [])
 
     def test_domain_validation_rejects_caddy_injection_and_nonpublic_placeholders(self):
         for domain in ("https://stream.example.net", "example.com", "localhost", "127.0.0.1", "::1",
