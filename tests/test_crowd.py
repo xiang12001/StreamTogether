@@ -2,6 +2,7 @@
 真人動作、停播清空、多房間隔離。只用暫存 SQLite 與 Flask-SocketIO 測試用戶端，不開背景計時器（手動呼叫 crowd_tick）。"""
 
 import json
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -98,6 +99,71 @@ class CrowdStateTests(unittest.TestCase):
         for bad in ("red", "", 3, ["purple"]):
             with self.assertRaises(ValueError):
                 crowd_color(bad)
+
+
+class CrowdWatchPageTests(unittest.TestCase):
+    """第 2 階段：觀看頁的掛勾、元素位置、個人開關、字幕讓位與打包。"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        app = create_app({"TESTING": True, "SECRET_KEY": "crowd-page-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
+                          "SQLITE_PATH": str(Path(directory.name) / "page.sqlite3"), "WEBRTC_STUN_URLS": "",
+                          "MULTIROOM_ENABLED": False, "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None})
+        self.pages = {"guest": app.test_client().get("/watch").get_data(as_text=True),
+                      "user": login_user(app, "人海頁面").get("/watch").get_data(as_text=True)}
+        self.base = Path(__file__).resolve().parent.parent
+
+    def read(self, path):
+        return (self.base / path).read_text(encoding="utf-8")
+
+    def test_module_loads_before_watch_and_styles_before_polish(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                head = page.split("</head>", 1)[0]
+                self.assertEqual(head.count("js/crowd-lightsticks.js"), 1)
+                self.assertLess(head.index("js/crowd-lightsticks.js"), head.index("js/watch.js"), "建立掛勾之後 watch.js 才呼叫")
+                self.assertLess(head.index("css/watch-layout.css"), head.index("css/crowd-lightsticks.css"))
+                self.assertLess(head.index("css/crowd-lightsticks.css"), head.index("css/polish.css"))
+
+    def test_layer_is_inside_the_player_under_the_other_layers(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                stage = page.split('id="watch-player"', 1)[1].split('class="player-bar"', 1)[0]
+                self.assertIn('<div id="crowd-layer" class="crowd-layer" role="group" aria-label="應援棒人海" hidden>', stage)
+                for later in ("danmaku-layer", "caption-layer", "reaction-layer", "gift-layer", "hype-layer", "quality-badge"):
+                    self.assertLess(stage.index('id="crowd-layer"'), stage.index(f'id="{later}"'), f"{later} 疊在人海上面")
+                for name in ("crowd-canvas", "crowd-self", "crowd-counter", "crowd-overflow", "crowd-video-latency",
+                             "crowd-server-latency"):
+                    self.assertEqual(stage.count(f'id="{name}"'), 1)
+
+    def test_personal_switch_is_in_the_settings_menu(self):
+        for role, page in self.pages.items():
+            with self.subTest(role=role):
+                menu = page.split('id="quality-menu"', 1)[1].split("</details>", 1)[0]
+                self.assertRegex(menu, r'<input id="crowd-toggle" type="checkbox" checked>\s*<span>顯示應援棒</span>')
+
+    def test_watch_only_hands_over_the_socket(self):
+        source = self.read("static/js/watch.js")
+        self.assertEqual(source.count("StreamTogetherCrowd"), 1)
+        self.assertIn("globalThis.StreamTogetherCrowd?.attach?.({ socket });", source)
+        module = self.read("static/js/crowd-lightsticks.js")
+        self.assertNotIn("innerHTML", module)
+        self.assertNotIn("socket.emit(", module.replace("socket.timeout(3000).emit(", ""), "只有每秒的 crowd:sync")
+
+    def test_captions_and_danmaku_make_room(self):
+        css = self.read("static/css/crowd-lightsticks.css")
+        self.assertIn('.video-stage[data-crowd="on"] > :is(.caption-layer, .danmaku-layer) {\n  bottom: var(--crowd-height);', css)
+        self.assertIn("--crowd-height: max(3.5rem, 18%);", css)
+        self.assertIn("#watch-page .video-stage > .crowd-layer {\n  right: var(--chat-cover, 0px);", css, "疊加的聊天欄讓位")
+        rules = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        self.assertNotIn("z-index", rules, "人海不設 z-index：其他圖層都在它上面")
+
+    def test_assets_are_packaged(self):
+        from deploy import package_release
+        for name in ("static/js/crowd-lightsticks.js", "static/css/crowd-lightsticks.css"):
+            with self.subTest(asset=name):
+                self.assertIn(name, package_release.PRODUCTION_ASSET_FILES)
 
 
 class CrowdScenarios:

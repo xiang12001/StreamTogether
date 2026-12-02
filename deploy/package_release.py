@@ -95,6 +95,8 @@ PRODUCTION_ASSET_FILES = (
     # 分享直播（SHARE-QR.md）：qrcode-generator 2.0.4 原檔（MIT，開頭保留授權聲明）。
     # 主播後台三欄儀表板（STUDIO-DASHBOARD.md）：版面、圖示按鈕與活動紀錄。
     "static/js/studio-dashboard.js", "static/css/studio-dashboard.css",
+    # 應援棒人海（CROWD-LIGHTSTICKS.md）：觀看頁與主播預覽的畫面。
+    "static/js/crowd-lightsticks.js", "static/css/crowd-lightsticks.css",
     "static/js/share-qr.js", "static/css/share-qr.css", "static/js/vendor/qrcode.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",
