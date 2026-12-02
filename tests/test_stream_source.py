@@ -37,9 +37,14 @@ class StreamSourcePageTests(unittest.TestCase):
         self.assertIn("不開鏡頭", field)
         self.assertIn('data-host-name="主播甲"', page)
         self.assertIn('id="stream-source-note"', field)
-        # 放在「開始直播」按鈕的正上方。
-        self.assertLess(page.index('id="stream-source"'), page.index('id="start-broadcast"'))
-        self.assertLess(page.index('id="start-broadcast"') - page.index("</fieldset>", page.index('id="stream-source"')), 200)
+        # 開播前先選畫面來源：三欄儀表板（#112）把「開始直播」移到上方一列，畫面來源是左欄的第一個分區
+        # （原本放在「開始直播」按鈕的正上方）。
+        tools = page.split('<section class="studio-tools', 1)[1]
+        first_group = tools.split("<details", 2)[1]
+        self.assertIn('data-group="screen"', first_group.split(">", 1)[0])
+        self.assertIn('<fieldset id="stream-source"', first_group)
+        header = page.split('<header class="studio-header">', 1)[1].split("</header>", 1)[0]
+        self.assertIn('id="start-broadcast"', header)
 
     def test_module_loads_before_broadcast_and_thumbnail_note_exists(self):
         page = self.page()

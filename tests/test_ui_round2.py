@@ -10,9 +10,14 @@ from tests.helpers import login_user
 from tests.test_ui_refresh import STUDIO_IDS, WATCH_IDS, ids
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-STUDIO_ORDER = ["performance", "music", "lyrics", "captions", "filters", "screen", "cohost", "poll", "thumbnail"]
+# 三欄儀表板（#112，STUDIO-DASHBOARD.md）的左欄順序：畫面來源 → 麥克風與鏡頭 → 濾鏡 → AR 禮物與禮物特效 → 背景音樂與演出模式 → 其他設定。
+STUDIO_ORDER = ["screen", "av", "filters", "effects", "music", "performance", "cohost", "songs", "poll", "thumbnail",
+                "info", "latency", "lyrics", "captions"]
+# 小標不是 data-chip 的分區：演出模式沿用 performance.js 的開／關，點歌清單沿用 songs.js 寫入的等待數量。
+OWN_STATE = {"performance": "performance-state", "songs": "song-queue-count"}
 TABS = {
-    "interact": ["superchat-heading", "gift-board-heading", "song-queue"],
+    # 點歌清單（song-queue）在 #112 移到左欄「點歌清單」，見 test_song_queue_moved_to_the_left_column。
+    "interact": ["superchat-heading", "gift-board-heading"],
     "audience": ["audience", "dashboard"],
     "quality": ["quality-heading", "broadcast-quality"],
     "tips": ["guidance-heading"],
@@ -58,10 +63,23 @@ class StudioLayoutTests(unittest.TestCase):
 
     def test_every_group_has_a_status_chip(self):
         chips = re.findall(r'data-chip="([\w-]+)"', self.tools)
-        self.assertEqual(chips, [name for name in STUDIO_ORDER if name != "performance"])
+        self.assertEqual(chips, [name for name in STUDIO_ORDER if name not in OWN_STATE])
         self.assertIn('id="performance-state"', self.tools, "演出模式沿用原本的開／關小標")
+        for group, state in OWN_STATE.items():
+            with self.subTest(group=group):
+                summary = self.tools.split(f'data-group="{group}"', 1)[1].split("</summary>", 1)[0]
+                self.assertIn(f'id="{state}"', summary, "小標在分區標題列")
         for chip in re.findall(r"<span[^>]*data-chip=[^>]*>", self.tools):
             self.assertIn(" hidden", chip, "沒在用時不顯示")
+
+    def test_song_queue_moved_to_the_left_column(self):
+        # #112：點歌清單從「互動」分頁搬到左欄（節點本身，id 不變），等待數量是分區標題旁的小標。
+        group = self.tools.split('data-group="songs"', 1)[1].split("</details>", 1)[0]
+        for name in ("song-queue", "song-queue-heading", "song-queue-count", "song-queue-now", "song-finish",
+                     "song-skip-current", "song-queue-list", "song-queue-empty", "song-queue-status"):
+            with self.subTest(id=name):
+                self.assertIn(f'id="{name}"', group)
+                self.assertEqual(ids(self.page).count(name), 1)
 
     def test_all_ids_are_kept_and_unique(self):
         found = ids(self.page)
@@ -74,7 +92,8 @@ class StudioLayoutTests(unittest.TestCase):
         tablist = self.page.split('class="studio-tabs" role="tablist"', 1)[1].split("</div>", 1)[0]
         self.assertEqual(re.findall(r'data-tab="(\w+)"', tablist), list(TABS))
         self.assertEqual(re.findall(r'aria-selected="(\w+)"', tablist), ["true", "false", "false", "false"])
-        self.assertEqual(tablist.count('class="tab-dot"'), 2, "互動（點歌）與觀眾（連麥申請）有提示點")
+        # 觀眾（連麥申請）有提示點；點歌清單在 #112 移到左欄，新的點歌改在右欄活動紀錄，「互動」不再有提示點。
+        self.assertEqual(re.findall(r'class="tab-dot" data-dot="(\w+)"', tablist), ["audience"])
         for key, members in TABS.items():
             with self.subTest(tab=key):
                 opening = re.search(rf'<div id="studio-panel-{key}" class="studio-tab-panel" role="tabpanel"[^>]*>', self.page)

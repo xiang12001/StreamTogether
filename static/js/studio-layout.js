@@ -2,8 +2,9 @@
  *
  * - 左欄分區（<details data-group>）：預設全部收合；展開與收合記在這個瀏覽器（localStorage 失敗時照常運作，只是不記住）。
  * - 分區標題旁的狀態小標：看各分區既有按鈕的狀態（aria-pressed、文字、hidden、disabled）決定，例如「播放中」「上台中」。
+ *   三欄儀表板新增的分區（麥克風與鏡頭等）由 studio-dashboard.js 顯示，這裡只更新自己認得的小標。
  * - 預覽下方的分頁：「互動」「觀眾」「連線數據」「使用提示」；只切換 hidden，不移除元素。
- *   有新的點歌（互動）或連麥申請（觀眾）且該分頁沒在顯示時，標籤出現提示點，點開就消失。
+ *   有新的連麥申請（觀眾）且該分頁沒在顯示時，標籤出現提示點，點開就消失。點歌清單已移到左欄，新的點歌在右欄活動紀錄。
  * 不 import 其他檔案；所有文字以 textContent 寫入。
  */
 export const STUDIO_GROUPS_KEY = "streamtogether.studioGroups";
@@ -114,6 +115,8 @@ export class StatusChips {
   update() {
     const texts = chipTexts(readStudio(this.doc));
     for (const [name, chip] of this.chips) {
+      // 這裡不認得的小標（三欄儀表板新增的分區）由 studio-dashboard.js 負責，不動。
+      if (!Object.hasOwn(texts, name)) continue;
       const value = texts[name] || "";
       if (chip.textContent !== value) chip.textContent = value;
       if (chip.hidden !== !value) chip.hidden = !value;
@@ -201,7 +204,7 @@ export function initStudioLayout(doc = globalThis.document) {
   const tabs = new StudioTabs({
     tabs: doc.querySelectorAll(".studio-tabs [role=tab]"), panels: doc.querySelectorAll(".studio-tab-panel"),
   });
-  watchList(doc.getElementById("song-queue-list"), { onNew: () => tabs.notify("interact"), onEmpty: () => tabs.clear("interact") });
+  // 點歌清單已移到左欄（STUDIO-DASHBOARD.md），新的點歌在右欄活動紀錄；分頁只為連麥申請亮提示點。
   watchList(doc.getElementById("cohost-requests"), { onNew: () => tabs.notify("audience"), onEmpty: () => tabs.clear("audience") });
   return { memory, chips, tabs };
 }

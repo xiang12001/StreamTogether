@@ -1801,6 +1801,8 @@ socket.on("gift:show", (data) => {
   gifts.show(data);
   superchats.show(data);
   speaker.say(data);
+  // 右欄活動紀錄（studio-dashboard.js，STUDIO-DASHBOARD.md）：沿用這個事件記一筆送禮；沒載入時不動作。
+  globalThis.StreamTogetherActivity?.gift?.(data);
 });
 socket.on("gift:leaderboard", (data) => { if (streamId) leaderboard.apply(data); });
 // 聊天訊息只在自己直播且主播開啟彈幕時疊在預覽上。

@@ -66,19 +66,25 @@
     <script type="module" src="{{ url_for('static', filename='js/lyrics.js') }}"></script>
     {# 版面輔助（studio-layout.js，#78）：左欄收合記憶與狀態小標、預覽下方的分頁；只處理顯示。 #}
     <script type="module" src="{{ url_for('static', filename='js/studio-layout.js') }}"></script>
+    {# 三欄儀表板（studio-dashboard.js，STUDIO-DASHBOARD.md）：主按鈕的焦點、新分區的狀態小標、右欄的活動紀錄。
+       只處理顯示；活動紀錄沿用 notify.js 收到的同一批事件，不另接 socket。 #}
+    <script type="module" src="{{ url_for('static', filename='js/studio-dashboard.js') }}"></script>
     {% include '_platform_head.html' %}
     <script src="{{ url_for('static', filename='js/channel-settings.js') }}" defer></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/gift-fx.css') }}">
     {# 主播後台版面：放在最後，覆寫 media.css、chat.css 的舊版面。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/chat-compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}">
+    {# 三欄儀表板（1280px 以上）、按鈕分主次、麥克風與鏡頭的圖示按鈕：在 studio.css 之後、polish.css 之前。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/studio-dashboard.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
   <body data-channel="{{ socket_channel }}">
     {% from '_icons.html' import icon %}
     {% include '_account_nav.html' %}
-    {# 桌面：左欄功能分區（可收合）｜中間預覽與控制｜右欄聊天室管理；窄螢幕依序排成預覽 → 功能 → 聊天室。 #}
+    {# 1280px 以上（STUDIO-DASHBOARD.md）：上方一列狀態與「開始／停止直播」；左欄快速操作（可收合）｜中間預覽與預覽控制｜
+       右欄活動紀錄與聊天室；整頁一個視窗高、各欄自己捲動。較窄時依序排成預覽 → 功能 → 聊天室。 #}
     <main class="live-page studio-page">
       {# LIVE 徽章由 media.css 依攝影機按鈕是否啟用切換：broadcast.js 只在開播成功後啟用它。 #}
       <header class="studio-header">
@@ -104,6 +110,17 @@
           <button id="notify-desktop" class="secondary-button notify-control" type="button" aria-pressed="false">開啟桌面通知</button>
           <button id="notify-sound" class="secondary-button notify-control" type="button" aria-pressed="false">提示音：關</button>
         </div>
+        {# 唯一的主按鈕（STUDIO-DASHBOARD.md）：「開始直播」與「停止直播」同時只顯示可以按的那一個（studio-dashboard.css），
+           按鈕本身、啟用條件與開播流程都由 broadcast.js 照舊處理。麥克風與鏡頭在左欄「麥克風與鏡頭」。 #}
+        <div class="media-controls studio-controls studio-golive" role="group" aria-label="直播控制">
+          <button id="start-broadcast" type="button">開始直播</button>
+          <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
+        </div>
+        <div class="studio-status-line">
+          <h3 id="status-heading" class="visually-hidden">直播狀態</h3>
+          <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
+          <p id="broadcast-error" class="media-error" role="alert"></p>
+        </div>
       </header>
 
       <div class="studio-layout">
@@ -115,32 +132,6 @@
               <div id="hype-meter" class="hype-meter" hidden>
                 <span id="hype-level" class="hype-level">熱度列車 0 級</span>
                 <div id="hype-track" class="hype-track" role="progressbar" aria-label="熱度列車" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="hype-fill" class="hype-fill"></span></div>
-              </div>
-              <div class="preview-tools">
-                <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
-                {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住；文字與 aria-pressed 由 broadcast.js 設定。 #}
-                <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關本機預覽上的彈幕">彈幕：開</button>
-                {# 斗內語音只在這台電腦播放；偏好與觀眾頁分開記住。 #}
-                <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
-                {# 只關預覽上的禮物動畫；斗內大卡片、語音與排行榜照常。偏好與觀眾頁分開記住。 #}
-                <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關本機預覽上的禮物特效">禮物特效：開</button>
-                {# 預覽特效（gift-fx.js，GIFT-3D.md）：選一級就在這個預覽上播放，不送任何事件、不扣點。 #}
-                <select id="gift-preview" class="gift-preview" aria-label="預覽禮物特效" title="在本機預覽上播放一段禮物特效（不送出、不扣款）">
-                  <option value="">預覽特效</option>
-                  <option value="crown">皇冠級</option>
-                  <option value="rocket">火箭級</option>
-                  <option value="cake">蛋糕級</option>
-                  <option value="rose">玫瑰級</option>
-                  {# AR 預覽（ar-studio.js）：畫在送出的畫面上，只在本機；AR 禮物開啟並開播後才能選。 #}
-                  <optgroup id="ar-preview-options" label="AR（開啟 AR 禮物後）" disabled>
-                    <option value="ar-crown">AR 皇冠</option>
-                    <option value="ar-rocket">AR 火箭</option>
-                    <option value="ar-cake">AR 派對帽</option>
-                    <option value="ar-rose">AR 玫瑰</option>
-                  </optgroup>
-                </select>
-                {# AR 禮物（ar-studio.js）：觀眾送禮時把禮物畫在送出的畫面上（大家看到同一個畫面）；預設關，偏好存在這台電腦。 #}
-                <button id="ar-toggle" class="secondary-button ar-toggle" type="button" aria-pressed="false" title="觀眾送禮時把禮物戴在你頭上，畫進送給觀眾的畫面（只在畫面來源是鏡頭時）">AR 禮物：關</button>
               </div>
             </div>
             <div class="video-stage">
@@ -172,111 +163,151 @@
               {# 瀏覽器擋下語音時由 broadcast.js 顯示；點這裡或頁面任何地方都會開始念。 #}
               <button id="tts-unlock" class="tts-unlock" type="button" hidden>{{ icon('speaker') }}點一下啟用語音</button>
             </div>
-            {# 畫面來源（不露臉直播，#84）：鏡頭（預設）／螢幕／螢幕＋我的鏡頭；記在這個瀏覽器，直播中也能切換（觀眾不斷線）。
-               選「螢幕」時只要求分享螢幕與麥克風，不開鏡頭。文字與狀態由 stream-source.js 設定；不支援分享螢幕的瀏覽器停用後兩項。 #}
-            <fieldset id="stream-source" class="latency-mode-field stream-source-field" data-host-name="{{ current_user.username }}" aria-describedby="stream-source-note">
-              <legend>畫面來源</legend>
-              <div class="latency-mode-options stream-source-options">
-                <label class="latency-mode-option"><input type="radio" name="stream-source" value="camera" checked><span><strong>鏡頭</strong><span class="muted">鏡頭＋麥克風</span></span></label>
-                <label class="latency-mode-option"><input type="radio" name="stream-source" value="screen"><span><strong>螢幕</strong><span class="muted">只分享螢幕和麥克風，不開鏡頭（不露臉）</span></span></label>
-                <label class="latency-mode-option"><input type="radio" name="stream-source" value="screen-camera"><span><strong>螢幕＋我的鏡頭</strong><span class="muted">分享螢幕，我的鏡頭在角落小視窗</span></span></label>
-              </div>
-              <p id="stream-source-note" class="stats-note" aria-live="polite" hidden></p>
-            </fieldset>
-            <div class="media-controls studio-controls" role="group" aria-label="直播控制">
-              <button id="start-broadcast" type="button">開始直播</button>
-              <button id="stop-broadcast" class="secondary-button" type="button" disabled>停止直播</button>
-              <button id="toggle-camera" class="secondary-button" type="button" disabled>關閉攝影機</button>
-              <button id="toggle-mic" class="secondary-button" type="button" disabled>麥克風靜音</button>
-              {# 前後鏡頭切換（#65）：直播中且有兩個以上鏡頭時由 camera-switch.js 顯示；只有一個鏡頭時一直隱藏。 #}
-              <button id="switch-camera" class="secondary-button" type="button" hidden aria-describedby="switch-camera-note">切換鏡頭</button>
-            </div>
-            <p id="switch-camera-note" class="stats-note switch-camera-note" aria-live="polite" hidden></p>
-            <p id="broadcast-error" class="media-error" role="alert"></p>
-            <h3 id="status-heading" class="visually-hidden">直播狀態</h3>
-            <p id="broadcast-status" class="media-status" role="status">尚未開播。按下「開始直播」後，允許使用攝影機與麥克風。</p>
-            {# 標題只存在伺服器記憶體，停播即清除；開播時一起送出，直播中按「更新標題」（或 Enter）即時修改。
-               停播後輸入框保留文字，方便下次開播。 #}
-            <div class="title-field stream-title-field">
-              <div class="title-field-heading">
-                <label for="stream-title">直播標題</label>
-                <span class="muted">選填；直播中修改後按「更新標題」，觀眾立即看到</span>
-              </div>
-              <input id="stream-title" name="stream-title" type="text" autocomplete="off" value="{{ profile.stream_title if profile else '' }}" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count stream-title-status">
-              <output id="stream-title-count" class="title-count" for="stream-title">0 / 40 字</output>
-              <button id="update-title" class="secondary-button update-title" type="button" disabled>更新標題</button>
-              <p id="stream-title-status" class="stats-note title-status" aria-live="polite"></p>
-            </div>
-            {# 直播分類（#72）：預設「聊天」；開播時一起送出，直播中改選立即更新（和標題一樣存在伺服器記憶體）。由 stream-category.js 處理。 #}
-            <div class="title-field stream-category-field">
-              <div class="title-field-heading">
-                <label for="stream-category">分類</label>
-                <span class="muted">首頁「瀏覽分類」與觀看頁都會顯示；直播中也能改</span>
-              </div>
-              <select id="stream-category" name="stream-category" aria-describedby="stream-category-status">
-                {% for code, label in stream_categories %}<option value="{{ code }}"{% if code == default_stream_category %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            {# 預覽控制：只影響這個瀏覽器的預覽，不送給觀眾。禮物特效與 AR 禮物的開關在左欄「AR 禮物、禮物特效」。 #}
+            <div class="preview-tools" role="group" aria-label="預覽控制">
+              <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
+              {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住；文字與 aria-pressed 由 broadcast.js 設定。 #}
+              <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關本機預覽上的彈幕">彈幕：開</button>
+              {# 斗內語音只在這台電腦播放；偏好與觀眾頁分開記住。 #}
+              <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+              {# 預覽特效（gift-fx.js，GIFT-3D.md）：選一級就在這個預覽上播放，不送任何事件、不扣點。 #}
+              <select id="gift-preview" class="gift-preview" aria-label="預覽禮物特效" title="在本機預覽上播放一段禮物特效（不送出、不扣款）">
+                <option value="">預覽特效</option>
+                <option value="crown">皇冠級</option>
+                <option value="rocket">火箭級</option>
+                <option value="cake">蛋糕級</option>
+                <option value="rose">玫瑰級</option>
+                {# AR 預覽（ar-studio.js）：畫在送出的畫面上，只在本機；AR 禮物開啟並開播後才能選。 #}
+                <optgroup id="ar-preview-options" label="AR（開啟 AR 禮物後）" disabled>
+                  <option value="ar-crown">AR 皇冠</option>
+                  <option value="ar-rocket">AR 火箭</option>
+                  <option value="ar-cake">AR 派對帽</option>
+                  <option value="ar-rose">AR 玫瑰</option>
+                </optgroup>
               </select>
-              <p id="stream-category-status" class="stats-note title-status" aria-live="polite"></p>
-            </div>
-            {# 直播延遲（#80）：一般／低延遲／超低延遲，預設低延遲；記在這個瀏覽器。直播中切換時改鏡頭格式、位元率與編碼器，
-               觀眾端改播放緩衝，都不重新協商、觀眾不中斷。文字與狀態由 latency-mode.js 設定。 #}
-            <fieldset id="latency-mode" class="latency-mode-field" aria-describedby="latency-mode-status">
-              <legend>直播延遲</legend>
-              <div class="latency-mode-options">
-                <label class="latency-mode-option"><input type="radio" name="latency-mode" value="normal"><span><strong>一般</strong><span class="muted">畫質優先（最高 1080p），觀眾端多留緩衝，網路不穩時比較不卡</span></span></label>
-                <label class="latency-mode-option"><input type="radio" name="latency-mode" value="low" checked><span><strong>低延遲</strong><span class="muted">畫質和延遲取平衡（720p／30 fps）</span></span></label>
-                <label class="latency-mode-option"><input type="radio" name="latency-mode" value="ultra"><span><strong>超低延遲</strong><span class="muted">延遲最低（720p／60 fps），網路不穩時較容易卡、畫質可能略降</span></span></label>
-              </div>
-              <p id="latency-mode-effects" class="stats-note latency-mode-effects" aria-live="polite" hidden></p>
-              <details class="latency-mode-advanced">
-                <summary>進階：解析度與幀率</summary>
-                <div class="latency-mode-selects">
-                  <label for="latency-resolution">解析度
-                    <select id="latency-resolution"><option value="auto">依直播延遲</option><option value="720">720p</option><option value="1080">1080p</option></select>
-                  </label>
-                  <label for="latency-fps">幀率
-                    <select id="latency-fps"><option value="auto">依直播延遲</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
-                  </label>
-                </div>
-                <p class="stats-note">鏡頭不支援時會用最接近的格式；實際拿到的格式顯示在「連線數據」分頁。</p>
-              </details>
-              <p id="latency-mode-status" class="stats-note" aria-live="polite"></p>
-            </fieldset>
-            {# 延遲測試放在預覽下方：測試期間預覽也留在畫面內。文字由 broadcast.js 設定。 #}
-            <div class="latency-test-row">
-              <button id="latency-test" class="secondary-button latency-test-button" type="button" aria-describedby="latency-test-status" disabled>延遲測試</button>
-              <p id="latency-test-status" class="stats-note latency-test-status" aria-live="polite">開播後可測量「畫面送出到觀眾顯示」的實際延遲；約 13 秒，結果顯示在各觀眾頁。</p>
-              {# 測試期間提醒會有測試音（latency-audio.js）。 #}
-              <p id="latency-tone-note" class="stats-note latency-tone-note" aria-live="polite" hidden></p>
             </div>
           </section>
         </div>
 
-        {# 左欄：功能分區，<details> 原生收合，收起時 JavaScript 照常運作；左欄跟著頁面一起捲動（#78）。
-           螢幕分享、濾鏡與背景音樂都在這台電腦處理後送出；以 replaceTrack 替換送出的軌道，觀眾不需要重新連線。 #}
+        {# 左欄：快速操作（STUDIO-DASHBOARD.md），<details> 原生收合，收起時 JavaScript 照常運作。1280px 以上在欄內自己捲動，
+           較窄時跟著頁面一起捲動（#78）。螢幕分享、濾鏡與背景音樂都在這台電腦處理後送出；以 replaceTrack 替換送出的軌道，觀眾不需要重新連線。 #}
         <section class="studio-tools effects-panel" aria-labelledby="effects-heading">
-          <h2 id="effects-heading" class="studio-tools-title">直播功能<span class="muted">直播中可隨時切換，觀眾不會斷線</span></h2>
+          <h2 id="effects-heading" class="studio-tools-title">快速操作<span class="muted">直播中可隨時切換，觀眾不會斷線</span></h2>
           {# 放在分區外面：收合時也看得到錯誤。 #}
           {# AR 禮物的狀態（自動關閉的原因、分享螢幕時暫停）；沒有訊息時隱藏。 #}
           <p id="ar-status" class="stats-note ar-status" role="status" aria-live="polite" hidden></p>
           <p id="effects-error" class="media-error" role="alert"></p>
 
-          {# 分區順序（#78）：唱歌最常用的在上面。全部預設收合；展開與收合記在這個瀏覽器（studio-layout.js），
-             標題旁的狀態小標也由它依各分區的按鈕狀態顯示。收起時 JavaScript 照常運作。 #}
-          {# 演出模式（#39）：唱歌與演奏用的音質。文字、狀態與按鈕由 performance.js 設定。 #}
-          <details id="performance-group" class="studio-group studio-slot" data-slot="performance-mode" data-group="performance">
-            <summary><h3 id="performance-heading">{{ icon('wave') }}演出模式</h3><span id="performance-state" class="studio-state">關</span></summary>
-            <section class="studio-group-body performance-panel" aria-labelledby="performance-heading">
-              <button id="performance-toggle" class="secondary-button performance-toggle" type="button" aria-pressed="false" aria-describedby="performance-note">演出模式：關</button>
-              <label class="monitor-field" for="performance-echo">
-                <input id="performance-echo" type="checkbox" checked>
-                <span>保留回音消除（沒戴耳機時請勾選）</span>
-              </label>
-              <p id="performance-status" class="stats-note" aria-live="polite">開播前或直播中都可以切換，觀眾不會斷線。</p>
-              <p id="performance-bitrate" class="stats-note"></p>
-              <p id="performance-error" class="media-error" role="alert"></p>
-              <p id="performance-note" class="stats-note">唱歌或演奏時開啟：關閉降噪與自動增益，送給每位觀眾的聲音提高到 128 kbps（一般約 32 kbps）。建議戴耳機；沒戴耳機時保留回音消除，否則可能有回音或嘯叫。背景音樂混音照常使用。切換時聲音可能中斷不到一秒。</p>
-            </section>
+          {# 分區順序（STUDIO-DASHBOARD.md）：畫面來源 → 麥克風與鏡頭 → 濾鏡 → AR 禮物與禮物特效 → 背景音樂與演出模式 → 其他設定。
+             全部預設收合；展開與收合記在這個瀏覽器（studio-layout.js），標題旁的狀態小標由 studio-layout.js 與 studio-dashboard.js 顯示。 #}
+
+          {# 畫面來源：開播前選擇送出鏡頭或螢幕；直播中分享螢幕與「我的鏡頭」小視窗也在這裡（原本的「螢幕分享與鏡頭」）。 #}
+          <details class="studio-group" data-group="screen">
+            <summary><h3>{{ icon('screen') }}畫面來源</h3><span class="studio-state studio-chip" data-chip="screen" hidden></span></summary>
+            <div class="studio-group-body">
+              {# 畫面來源（不露臉直播，#84）：鏡頭（預設）／螢幕／螢幕＋我的鏡頭；記在這個瀏覽器，直播中也能切換（觀眾不斷線）。
+                 選「螢幕」時只要求分享螢幕與麥克風，不開鏡頭。文字與狀態由 stream-source.js 設定；不支援分享螢幕的瀏覽器停用後兩項。
+                 左欄第一個分區：開播前先選好畫面來源，再按上方的「開始直播」。 #}
+              <fieldset id="stream-source" class="latency-mode-field stream-source-field" data-host-name="{{ current_user.username }}" aria-describedby="stream-source-note">
+                <legend>畫面來源</legend>
+                <div class="latency-mode-options stream-source-options">
+                  <label class="latency-mode-option"><input type="radio" name="stream-source" value="camera" checked><span><strong>鏡頭</strong><span class="muted">鏡頭＋麥克風</span></span></label>
+                  <label class="latency-mode-option"><input type="radio" name="stream-source" value="screen"><span><strong>螢幕</strong><span class="muted">只分享螢幕和麥克風，不開鏡頭（不露臉）</span></span></label>
+                  <label class="latency-mode-option"><input type="radio" name="stream-source" value="screen-camera"><span><strong>螢幕＋我的鏡頭</strong><span class="muted">分享螢幕，我的鏡頭在角落小視窗</span></span></label>
+                </div>
+                <p id="stream-source-note" class="stats-note" aria-live="polite" hidden></p>
+              </fieldset>
+              {# 按鈕文字、aria-pressed 與說明由 broadcast.js 設定；瀏覽器沒有 getDisplayMedia（例如手機）時停用並說明原因。 #}
+              <div class="screen-share-row">
+                <button id="toggle-screen" class="secondary-button screen-share-button" type="button" aria-pressed="false" disabled>分享螢幕</button>
+                <div class="screen-options">
+                  <label class="monitor-field" for="screen-pip">
+                    <input id="screen-pip" type="checkbox" checked>
+                    <span>顯示我的鏡頭</span>
+                  </label>
+                  <label class="monitor-field" for="screen-audio">
+                    <input id="screen-audio" type="checkbox">
+                    <span>一併分享分頁聲音</span>
+                  </label>
+                </div>
+              </div>
+              <p id="screen-note" class="stats-note" aria-live="polite">直播中可隨時分享螢幕或切回鏡頭，觀眾不會斷線。分頁聲音只在 Chrome／Edge 分享分頁時可用。</p>
+              {# 鏡頭小視窗（#43）：分享螢幕時疊在畫面上；隨時可改，設定由 pip.js 記在這個瀏覽器。 #}
+              <div class="pip-options" role="group" aria-labelledby="pip-heading">
+                <h4 id="pip-heading" class="section-label">我的鏡頭（分享螢幕時）</h4>
+                <div class="pip-row" role="group" aria-label="大小">
+                  <button id="pip-size-small" class="secondary-button" type="button" aria-pressed="true">小</button>
+                  <button id="pip-size-medium" class="secondary-button" type="button" aria-pressed="false">中</button>
+                  <button id="pip-size-large" class="secondary-button" type="button" aria-pressed="false">大</button>
+                </div>
+                <div class="pip-row" role="group" aria-label="形狀">
+                  <button id="pip-shape-rectangle" class="secondary-button" type="button" aria-pressed="true">長方形</button>
+                  <button id="pip-shape-circle" class="secondary-button" type="button" aria-pressed="false">圓形</button>
+                </div>
+                <div class="pip-row pip-corners" role="group" aria-label="移到角落">
+                  <button id="pip-corner-top-left" class="secondary-button" type="button">左上</button>
+                  <button id="pip-corner-top-right" class="secondary-button" type="button">右上</button>
+                  <button id="pip-corner-bottom-left" class="secondary-button" type="button">左下</button>
+                  <button id="pip-corner-bottom-right" class="secondary-button" type="button">右下</button>
+                </div>
+                <p class="stats-note">分享螢幕時，也可以在預覽畫面上直接拖曳鏡頭。觀眾看到的位置和預覽相同。</p>
+              </div>
+            </div>
+          </details>
+
+          {# 麥克風與鏡頭（STUDIO-DASHBOARD.md，從預覽下方移來）：圖示按鈕。按鈕文字（也是無障礙名稱）、aria-pressed 與啟用條件
+             照舊由 broadcast.js 設定；靜音或關閉時（aria-pressed="true"）圖示變紅並劃斜線（studio-dashboard.css），
+             分區標題旁的小標也會顯示「靜音」「鏡頭關」（studio-dashboard.js）。 #}
+          <details class="studio-group" data-group="av">
+            <summary><h3 id="av-heading">{{ icon('mic') }}麥克風與鏡頭</h3><span class="studio-state studio-chip" data-chip="av" hidden></span></summary>
+            <div class="studio-group-body av-panel">
+              <div class="av-controls" role="group" aria-labelledby="av-heading">
+                <div class="av-item"><button id="toggle-mic" class="secondary-button av-button" type="button" disabled>麥克風靜音</button><span class="av-label" aria-hidden="true">麥克風</span></div>
+                <div class="av-item"><button id="toggle-camera" class="secondary-button av-button" type="button" disabled>關閉攝影機</button><span class="av-label" aria-hidden="true">鏡頭</span></div>
+                {# 前後鏡頭切換（#65）：直播中且有兩個以上鏡頭時由 camera-switch.js 顯示；只有一個鏡頭時一直隱藏。 #}
+                <div class="av-item"><button id="switch-camera" class="secondary-button av-button" type="button" hidden aria-describedby="switch-camera-note">切換鏡頭</button><span class="av-label" aria-hidden="true">切換鏡頭</span></div>
+              </div>
+              <p id="switch-camera-note" class="stats-note switch-camera-note" aria-live="polite" hidden></p>
+              <p class="stats-note">開播後才能按。紅色加斜線：觀眾聽不到你的聲音，或看不到你的鏡頭。</p>
+            </div>
+          </details>
+
+          <details class="studio-group" data-group="filters">
+            <summary><h3>{{ icon('filter') }}濾鏡</h3><span class="studio-state studio-chip" data-chip="filters" hidden></span></summary>
+            <div class="studio-group-body">
+              {# 按鈕由 broadcast.js 依 studio-effects.js 的 FILTERS 產生；瀏覽器不支援時自動改回原始畫面。 #}
+              <div id="filter-bar" class="filter-bar" role="group" aria-label="濾鏡（直播中才能切換）"></div>
+              {# 進階濾鏡（濾鏡加強）：按鈕由 filters-plus.js 產生，與上面共用同一條 canvas；iPhone 相容模式效果相同。 #}
+              <h4 class="section-label filter-extra-label">進階</h4>
+              <div id="filter-bar-extra" class="filter-bar filter-bar-extra" role="group" aria-label="進階濾鏡（直播中才能切換）"></div>
+              {# 分享螢幕時才顯示：濾鏡暫停，切回鏡頭後恢復原本的選擇。 #}
+              <p id="filter-note" class="stats-note" hidden></p>
+              {# 鏡頭調整（#86 的 B2）：調鏡頭本身的設定，不經畫面處理、不增加延遲；範圍與顯示由 camera-adjust.js 設定，鏡頭不支援的項目隱藏。 #}
+              <section class="camera-adjust-panel" aria-labelledby="camera-adjust-heading">
+                <h4 id="camera-adjust-heading" class="section-label">鏡頭調整</h4>
+                <div id="camera-adjust" class="camera-adjust" hidden>
+                  <label class="camera-adjust-row"><span>亮度</span><input type="range" data-setting="brightness" aria-label="鏡頭亮度"><output></output></label>
+                  <label class="camera-adjust-row"><span>曝光</span><input type="range" data-setting="exposure" aria-label="鏡頭曝光"><output></output></label>
+                  <label class="camera-adjust-row"><span>白平衡</span><input type="range" data-setting="white-balance" aria-label="鏡頭白平衡（色溫）"><output></output></label>
+                  <button id="camera-adjust-reset" class="secondary-button" type="button">恢復預設</button>
+                </div>
+                <p id="camera-adjust-note" class="stats-note" aria-live="polite">開播後可以調整（依鏡頭支援的項目）。</p>
+              </section>
+            </div>
+          </details>
+
+          {# AR 禮物與禮物特效（STUDIO-DASHBOARD.md，從預覽標題列移來）：文字與 aria-pressed 照舊由 ar-studio.js、broadcast.js 設定。
+             AR 禮物的狀態訊息在左欄最上方（#ar-status），收合時也看得到。預覽特效的選單在預覽下方。 #}
+          <details class="studio-group" data-group="effects">
+            <summary><h3>{{ icon('gift') }}AR 禮物、禮物特效</h3><span class="studio-state studio-chip" data-chip="effects" hidden></span></summary>
+            <div class="studio-group-body effects-group-body">
+              {# AR 禮物（ar-studio.js）：觀眾送禮時把禮物畫在送出的畫面上（大家看到同一個畫面）；預設關，偏好存在這台電腦。 #}
+              <button id="ar-toggle" class="secondary-button ar-toggle" type="button" aria-pressed="false" title="觀眾送禮時把禮物戴在你頭上，畫進送給觀眾的畫面（只在畫面來源是鏡頭時）">AR 禮物：關</button>
+              <p class="stats-note">觀眾送禮時把禮物戴在你頭上，畫進送給觀眾的畫面（只在畫面來源是鏡頭時）。</p>
+              {# 只關預覽上的禮物動畫；斗內大卡片、語音與排行榜照常。偏好與觀眾頁分開記住。 #}
+              <button id="gift-fx-toggle" class="secondary-button gift-fx-toggle" type="button" aria-pressed="true" title="開關本機預覽上的禮物特效">禮物特效：開</button>
+              <p class="stats-note">只影響這個預覽上的禮物動畫；斗內大卡片、語音與排行榜照常。</p>
+            </div>
           </details>
 
           <details class="studio-group" data-group="music">
@@ -315,6 +346,188 @@
               </label>
               <p id="music-ducking-note" class="stats-note" aria-live="polite"></p>
               <p id="music-note" class="stats-note">音樂與麥克風混音後送給觀眾，循環播放；麥克風靜音時音樂照常播放。音檔只在這台電腦讀取，不會上傳。</p>
+            </div>
+          </details>
+
+          {# 演出模式（#39）：唱歌與演奏用的音質。文字、狀態與按鈕由 performance.js 設定。 #}
+          <details id="performance-group" class="studio-group studio-slot" data-slot="performance-mode" data-group="performance">
+            <summary><h3 id="performance-heading">{{ icon('wave') }}演出模式</h3><span id="performance-state" class="studio-state">關</span></summary>
+            <section class="studio-group-body performance-panel" aria-labelledby="performance-heading">
+              <button id="performance-toggle" class="secondary-button performance-toggle" type="button" aria-pressed="false" aria-describedby="performance-note">演出模式：關</button>
+              <label class="monitor-field" for="performance-echo">
+                <input id="performance-echo" type="checkbox" checked>
+                <span>保留回音消除（沒戴耳機時請勾選）</span>
+              </label>
+              <p id="performance-status" class="stats-note" aria-live="polite">開播前或直播中都可以切換，觀眾不會斷線。</p>
+              <p id="performance-bitrate" class="stats-note"></p>
+              <p id="performance-error" class="media-error" role="alert"></p>
+              <p id="performance-note" class="stats-note">唱歌或演奏時開啟：關閉降噪與自動增益，送給每位觀眾的聲音提高到 128 kbps（一般約 32 kbps）。建議戴耳機；沒戴耳機時保留回音消除，否則可能有回音或嘯叫。背景音樂混音照常使用。切換時聲音可能中斷不到一秒。</p>
+            </section>
+          </details>
+
+          {% if config.COHOST_ENABLED %}
+          {# 連麥（#24）：核准觀眾的上台申請，或邀請在線的登入觀眾；同時最多一位來賓。文字、列表與按鈕由 cohost-host.js 設定。 #}
+          <details id="cohost-group" class="studio-group" data-group="cohost">
+            <summary><h3 id="cohost-heading">{{ icon('cohost') }}連麥</h3><span class="studio-state studio-chip" data-chip="cohost" hidden></span><span id="cohost-count" class="studio-state cohost-count" title="上台申請" hidden></span></summary>
+            <section class="studio-group-body cohost-panel" aria-labelledby="cohost-heading">
+              <p id="cohost-status" class="stats-note cohost-status" aria-live="polite">開播後可以核准觀眾的上台申請，或邀請在線的登入觀眾。</p>
+              <h4 class="section-label">上台申請</h4>
+              <ul id="cohost-requests" class="cohost-list" aria-label="上台申請"></ul>
+              <p id="cohost-requests-empty" class="stats-note">目前沒有申請。</p>
+              <button id="cohost-online-refresh" class="secondary-button" type="button" disabled>顯示在線的登入觀眾</button>
+              <div id="cohost-online-section" class="cohost-online" hidden>
+                <h4 class="section-label">在線的登入觀眾</h4>
+                <ul id="cohost-online" class="cohost-list" aria-label="在線的登入觀眾"></ul>
+                <p id="cohost-online-empty" class="stats-note">目前沒有其他登入的觀眾在線。</p>
+              </div>
+              <div id="cohost-controls" class="cohost-controls" hidden>
+                <p id="cohost-headphones" class="cohost-headphones" hidden>連麥時請戴耳機，避免來賓的聲音從喇叭再被麥克風收進去。</p>
+                <label class="volume-field" for="cohost-volume">
+                  <span>來賓音量</span>
+                  <input id="cohost-volume" type="range" min="0" max="100" step="1" value="100" disabled>
+                  <output id="cohost-volume-value" for="cohost-volume">100%</output>
+                </label>
+                <button id="cohost-mute" class="secondary-button" type="button" aria-pressed="false" disabled>靜音來賓</button>
+                <div id="cohost-pip-options" class="pip-options" role="group" aria-labelledby="cohost-pip-heading" hidden>
+                  <h4 id="cohost-pip-heading" class="section-label">分享螢幕時的來賓小視窗</h4>
+                  <div class="pip-row" role="group" aria-label="來賓畫面大小">
+                    <button id="cohost-pip-size-small" class="secondary-button" type="button" aria-pressed="false">小</button>
+                    <button id="cohost-pip-size-medium" class="secondary-button" type="button" aria-pressed="true">中</button>
+                    <button id="cohost-pip-size-large" class="secondary-button" type="button" aria-pressed="false">大</button>
+                  </div>
+                  <div class="pip-row" role="group" aria-label="來賓畫面形狀">
+                    <button id="cohost-pip-shape-rectangle" class="secondary-button" type="button" aria-pressed="true">長方形</button>
+                    <button id="cohost-pip-shape-circle" class="secondary-button" type="button" aria-pressed="false">圓形</button>
+                  </div>
+                  <div class="pip-row pip-corners" role="group" aria-label="來賓畫面移到角落">
+                    <button id="cohost-pip-corner-top-left" class="secondary-button" type="button">左上</button>
+                    <button id="cohost-pip-corner-top-right" class="secondary-button" type="button">右上</button>
+                    <button id="cohost-pip-corner-bottom-left" class="secondary-button" type="button">左下</button>
+                    <button id="cohost-pip-corner-bottom-right" class="secondary-button" type="button">右下</button>
+                  </div>
+                  <p class="stats-note">也可以在預覽畫面上直接拖曳來賓。觀眾看到的位置和預覽相同。</p>
+                </div>
+                <button id="cohost-end" class="secondary-button cohost-end" type="button" disabled>結束連麥</button>
+              </div>
+              <p class="stats-note">核准或邀請後，來賓要在自己的頁面按「上台」，觀眾才會看到來賓、聽到來賓的聲音。來賓聽到的直播聲音不含自己的聲音；兩邊的聊天室不合併，來賓的留言有「來賓」徽章。</p>
+            </section>
+          </details>
+          {% endif %}
+
+          {# 點歌清單（#57，從預覽下方的「互動」分頁移來）：觀眾花點數點歌；開始唱、跳過（退點）、唱完。由 songs.js 以 textContent 產生。
+             等待中的歌也會出現在右欄的活動紀錄，可以直接按「開始唱」「跳過（退款）」。標題旁的數量由 songs.js 寫入。 #}
+          <details class="studio-group" data-group="songs">
+            <summary><h3 id="song-queue-heading">{{ icon('play') }}點歌清單</h3><span id="song-queue-count" class="studio-state song-queue-count"></span></summary>
+            <section id="song-queue" class="song-queue studio-group-body" aria-labelledby="song-queue-heading">
+              <div class="song-now-row">
+                <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-queue-now">—</strong></p>
+                <div class="song-actions">
+                  <button id="song-finish" class="secondary-button" type="button" disabled>唱完了</button>
+                  <button id="song-skip-current" class="secondary-button" type="button" disabled>跳過（退款）</button>
+                </div>
+              </div>
+              <ol id="song-queue-list" class="song-list" aria-label="等待中的點歌"></ol>
+              <p id="song-queue-empty" class="stats-note">開播後，觀眾點的歌會出現在這裡。</p>
+              <p id="song-queue-status" class="stats-note" aria-live="polite"></p>
+            </section>
+          </details>
+
+          <details class="studio-group" data-group="poll">
+            <summary><h3>{{ icon('poll') }}投票</h3><span class="studio-state studio-chip" data-chip="poll" hidden></span></summary>
+            <div class="studio-group-body">
+              {% include '_poll_panel.html' %}
+            </div>
+          </details>
+
+          {# 首頁直播卡片的縮圖：自動每 30 秒抓一次送給觀眾的畫面、固定目前畫面，或上傳圖片。都在這台電腦縮小並重新壓成 JPEG
+             （不含照片的位置等資訊）後上傳；伺服器檢查格式與大小，只存在記憶體，停播後清除。狀態與預覽由 broadcast.js 設定。 #}
+          <details class="studio-group thumbnail-panel" data-group="thumbnail">
+            <summary><h3 id="thumbnail-heading">{{ icon('image') }}首頁縮圖</h3><span class="studio-state studio-chip" data-chip="thumbnail" hidden></span></summary>
+            <div class="studio-group-body">
+              <div class="thumbnail-layout">
+                <div class="thumbnail-frame">
+                  <img id="thumbnail-preview" class="thumbnail-preview" alt="目前的首頁縮圖" hidden>
+                  <span id="thumbnail-empty" class="thumbnail-empty">尚無縮圖</span>
+                </div>
+                <div class="thumbnail-controls">
+                  <div class="thumbnail-modes" role="group" aria-label="首頁縮圖來源（直播中才能切換）">
+                    <button id="thumbnail-auto" class="secondary-button" type="button" aria-pressed="false" disabled>自動</button>
+                    <button id="thumbnail-fix" class="secondary-button" type="button" aria-pressed="false" disabled>固定目前畫面</button>
+                    <button id="thumbnail-upload" class="secondary-button" type="button" aria-pressed="false" disabled>上傳圖片</button>
+                    <input id="thumbnail-file" class="visually-hidden" type="file" accept="image/*" tabindex="-1" aria-hidden="true" disabled>
+                  </div>
+                  <p id="thumbnail-note" class="stats-note">開播後可設定首頁直播卡片的縮圖；縮圖只在這一場有效，停播後清除。</p>
+                  <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
+              {# 分享螢幕時才顯示（stream-source.js，#84）：「自動」縮圖改用等待畫面，不把螢幕內容放上首頁。 #}
+              <p id="thumbnail-source-note" class="stats-note" hidden></p>
+                </div>
+              </div>
+              {% if profile %}<section class="profile-form studio-profile" aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">我的頻道資訊</h3><p class="muted">分類、標籤與介紹會顯示在目錄及頻道頁。儲存資料不會中斷直播；直播中的標題請使用「直播資訊」分區的「更新標題」。</p><a class="button secondary" href="{{ url_for('channel_settings') }}" target="_blank" rel="noopener">另開頻道與圖片設定</a><details><summary>編輯頻道與開播資訊</summary>{% include '_channel_form.html' %}</details></section>{% endif %}
+            </div>
+          </details>
+
+          {# 直播資訊（從預覽下方移來）：標題只存在伺服器記憶體，停播即清除；開播時一起送出，直播中按「更新標題」（或 Enter）即時修改。
+             停播後輸入框保留文字，方便下次開播。分類（#72）預設「聊天」，開播時一起送出，直播中改選立即更新；由 stream-category.js 處理。 #}
+          <details class="studio-group" data-group="info">
+            <summary><h3>{{ icon('summary') }}直播資訊</h3><span class="studio-state studio-chip" data-chip="info" hidden></span></summary>
+            <div class="studio-group-body">
+              <div class="title-field stream-title-field">
+                <div class="title-field-heading">
+                  <label for="stream-title">直播標題</label>
+                  <span class="muted">選填；直播中修改後按「更新標題」，觀眾立即看到</span>
+                </div>
+                <input id="stream-title" name="stream-title" type="text" autocomplete="off" value="{{ profile.stream_title if profile else '' }}" placeholder="例如：期末專題 Demo 彩排" aria-describedby="stream-title-count stream-title-status">
+                <output id="stream-title-count" class="title-count" for="stream-title">0 / 40 字</output>
+                <button id="update-title" class="secondary-button update-title" type="button" disabled>更新標題</button>
+                <p id="stream-title-status" class="stats-note title-status" aria-live="polite"></p>
+              </div>
+              <div class="title-field stream-category-field">
+                <div class="title-field-heading">
+                  <label for="stream-category">分類</label>
+                  <span class="muted">首頁「瀏覽分類」與觀看頁都會顯示；直播中也能改</span>
+                </div>
+                <select id="stream-category" name="stream-category" aria-describedby="stream-category-status">
+                  {% for code, label in stream_categories %}<option value="{{ code }}"{% if code == default_stream_category %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <p id="stream-category-status" class="stats-note title-status" aria-live="polite"></p>
+              </div>
+            </div>
+          </details>
+
+          {# 直播延遲（#80，從預覽下方移來）：一般／低延遲／超低延遲，預設低延遲；記在這個瀏覽器。直播中切換時改鏡頭格式、位元率與編碼器，
+             觀眾端改播放緩衝，都不重新協商、觀眾不中斷。文字與狀態由 latency-mode.js 設定。延遲測試的文字由 broadcast.js 設定。 #}
+          <details class="studio-group" data-group="latency">
+            <summary><h3>{{ icon('clock') }}直播延遲</h3><span class="studio-state studio-chip" data-chip="latency" hidden></span></summary>
+            <div class="studio-group-body">
+              <fieldset id="latency-mode" class="latency-mode-field" aria-describedby="latency-mode-status">
+                <legend>直播延遲</legend>
+                <div class="latency-mode-options">
+                  <label class="latency-mode-option"><input type="radio" name="latency-mode" value="normal"><span><strong>一般</strong><span class="muted">畫質優先（最高 1080p），觀眾端多留緩衝，網路不穩時比較不卡</span></span></label>
+                  <label class="latency-mode-option"><input type="radio" name="latency-mode" value="low" checked><span><strong>低延遲</strong><span class="muted">畫質和延遲取平衡（720p／30 fps）</span></span></label>
+                  <label class="latency-mode-option"><input type="radio" name="latency-mode" value="ultra"><span><strong>超低延遲</strong><span class="muted">延遲最低（720p／60 fps），網路不穩時較容易卡、畫質可能略降</span></span></label>
+                </div>
+                <p id="latency-mode-effects" class="stats-note latency-mode-effects" aria-live="polite" hidden></p>
+                <details class="latency-mode-advanced">
+                  <summary>進階：解析度與幀率</summary>
+                  <div class="latency-mode-selects">
+                    <label for="latency-resolution">解析度
+                      <select id="latency-resolution"><option value="auto">依直播延遲</option><option value="720">720p</option><option value="1080">1080p</option></select>
+                    </label>
+                    <label for="latency-fps">幀率
+                      <select id="latency-fps"><option value="auto">依直播延遲</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
+                    </label>
+                  </div>
+                  <p class="stats-note">鏡頭不支援時會用最接近的格式；實際拿到的格式顯示在「連線數據」分頁。</p>
+                </details>
+                <p id="latency-mode-status" class="stats-note" aria-live="polite"></p>
+              </fieldset>
+              {# 延遲測試：測試期間預覽仍在中間欄。 #}
+              <div class="latency-test-row">
+                <button id="latency-test" class="secondary-button latency-test-button" type="button" aria-describedby="latency-test-status" disabled>延遲測試</button>
+                <p id="latency-test-status" class="stats-note latency-test-status" aria-live="polite">開播後可測量「畫面送出到觀眾顯示」的實際延遲；約 13 秒，結果顯示在各觀眾頁。</p>
+                {# 測試期間提醒會有測試音（latency-audio.js）。 #}
+                <p id="latency-tone-note" class="stats-note latency-tone-note" aria-live="polite" hidden></p>
+              </div>
             </div>
           </details>
 
@@ -368,154 +581,6 @@
               <p class="stats-note">字幕使用瀏覽器的語音辨識。雲端辨識時，Chrome 會把語音送到 Google、Edge 送到微軟處理；裝置端辨識不外送。字幕不會存檔。唱歌時建議關閉字幕。</p>
             </section>
           </details>
-
-          <details class="studio-group" data-group="filters">
-            <summary><h3>{{ icon('filter') }}濾鏡</h3><span class="studio-state studio-chip" data-chip="filters" hidden></span></summary>
-            <div class="studio-group-body">
-              {# 按鈕由 broadcast.js 依 studio-effects.js 的 FILTERS 產生；瀏覽器不支援時自動改回原始畫面。 #}
-              <div id="filter-bar" class="filter-bar" role="group" aria-label="濾鏡（直播中才能切換）"></div>
-              {# 進階濾鏡（濾鏡加強）：按鈕由 filters-plus.js 產生，與上面共用同一條 canvas；iPhone 相容模式效果相同。 #}
-              <h4 class="section-label filter-extra-label">進階</h4>
-              <div id="filter-bar-extra" class="filter-bar filter-bar-extra" role="group" aria-label="進階濾鏡（直播中才能切換）"></div>
-              {# 分享螢幕時才顯示：濾鏡暫停，切回鏡頭後恢復原本的選擇。 #}
-              <p id="filter-note" class="stats-note" hidden></p>
-              {# 鏡頭調整（#86 的 B2）：調鏡頭本身的設定，不經畫面處理、不增加延遲；範圍與顯示由 camera-adjust.js 設定，鏡頭不支援的項目隱藏。 #}
-              <section class="camera-adjust-panel" aria-labelledby="camera-adjust-heading">
-                <h4 id="camera-adjust-heading" class="section-label">鏡頭調整</h4>
-                <div id="camera-adjust" class="camera-adjust" hidden>
-                  <label class="camera-adjust-row"><span>亮度</span><input type="range" data-setting="brightness" aria-label="鏡頭亮度"><output></output></label>
-                  <label class="camera-adjust-row"><span>曝光</span><input type="range" data-setting="exposure" aria-label="鏡頭曝光"><output></output></label>
-                  <label class="camera-adjust-row"><span>白平衡</span><input type="range" data-setting="white-balance" aria-label="鏡頭白平衡（色溫）"><output></output></label>
-                  <button id="camera-adjust-reset" class="secondary-button" type="button">恢復預設</button>
-                </div>
-                <p id="camera-adjust-note" class="stats-note" aria-live="polite">開播後可以調整（依鏡頭支援的項目）。</p>
-              </section>
-            </div>
-          </details>
-
-          <details class="studio-group" data-group="screen">
-            <summary><h3>{{ icon('screen') }}螢幕分享與鏡頭</h3><span class="studio-state studio-chip" data-chip="screen" hidden></span></summary>
-            <div class="studio-group-body">
-              {# 按鈕文字、aria-pressed 與說明由 broadcast.js 設定；瀏覽器沒有 getDisplayMedia（例如手機）時停用並說明原因。 #}
-              <div class="screen-share-row">
-                <button id="toggle-screen" class="secondary-button screen-share-button" type="button" aria-pressed="false" disabled>分享螢幕</button>
-                <div class="screen-options">
-                  <label class="monitor-field" for="screen-pip">
-                    <input id="screen-pip" type="checkbox" checked>
-                    <span>顯示我的鏡頭</span>
-                  </label>
-                  <label class="monitor-field" for="screen-audio">
-                    <input id="screen-audio" type="checkbox">
-                    <span>一併分享分頁聲音</span>
-                  </label>
-                </div>
-              </div>
-              <p id="screen-note" class="stats-note" aria-live="polite">直播中可隨時分享螢幕或切回鏡頭，觀眾不會斷線。分頁聲音只在 Chrome／Edge 分享分頁時可用。</p>
-              {# 鏡頭小視窗（#43）：分享螢幕時疊在畫面上；隨時可改，設定由 pip.js 記在這個瀏覽器。 #}
-              <div class="pip-options" role="group" aria-labelledby="pip-heading">
-                <h4 id="pip-heading" class="section-label">我的鏡頭（分享螢幕時）</h4>
-                <div class="pip-row" role="group" aria-label="大小">
-                  <button id="pip-size-small" class="secondary-button" type="button" aria-pressed="true">小</button>
-                  <button id="pip-size-medium" class="secondary-button" type="button" aria-pressed="false">中</button>
-                  <button id="pip-size-large" class="secondary-button" type="button" aria-pressed="false">大</button>
-                </div>
-                <div class="pip-row" role="group" aria-label="形狀">
-                  <button id="pip-shape-rectangle" class="secondary-button" type="button" aria-pressed="true">長方形</button>
-                  <button id="pip-shape-circle" class="secondary-button" type="button" aria-pressed="false">圓形</button>
-                </div>
-                <div class="pip-row pip-corners" role="group" aria-label="移到角落">
-                  <button id="pip-corner-top-left" class="secondary-button" type="button">左上</button>
-                  <button id="pip-corner-top-right" class="secondary-button" type="button">右上</button>
-                  <button id="pip-corner-bottom-left" class="secondary-button" type="button">左下</button>
-                  <button id="pip-corner-bottom-right" class="secondary-button" type="button">右下</button>
-                </div>
-                <p class="stats-note">分享螢幕時，也可以在預覽畫面上直接拖曳鏡頭。觀眾看到的位置和預覽相同。</p>
-              </div>
-            </div>
-          </details>
-
-          {% if config.COHOST_ENABLED %}
-          {# 連麥（#24）：核准觀眾的上台申請，或邀請在線的登入觀眾；同時最多一位來賓。文字、列表與按鈕由 cohost-host.js 設定。 #}
-          <details id="cohost-group" class="studio-group" data-group="cohost">
-            <summary><h3 id="cohost-heading">{{ icon('cohost') }}連麥</h3><span class="studio-state studio-chip" data-chip="cohost" hidden></span><span id="cohost-count" class="studio-state cohost-count" title="上台申請" hidden></span></summary>
-            <section class="studio-group-body cohost-panel" aria-labelledby="cohost-heading">
-              <p id="cohost-status" class="stats-note cohost-status" aria-live="polite">開播後可以核准觀眾的上台申請，或邀請在線的登入觀眾。</p>
-              <h4 class="section-label">上台申請</h4>
-              <ul id="cohost-requests" class="cohost-list" aria-label="上台申請"></ul>
-              <p id="cohost-requests-empty" class="stats-note">目前沒有申請。</p>
-              <button id="cohost-online-refresh" class="secondary-button" type="button" disabled>顯示在線的登入觀眾</button>
-              <div id="cohost-online-section" class="cohost-online" hidden>
-                <h4 class="section-label">在線的登入觀眾</h4>
-                <ul id="cohost-online" class="cohost-list" aria-label="在線的登入觀眾"></ul>
-                <p id="cohost-online-empty" class="stats-note">目前沒有其他登入的觀眾在線。</p>
-              </div>
-              <div id="cohost-controls" class="cohost-controls" hidden>
-                <p id="cohost-headphones" class="cohost-headphones" hidden>連麥時請戴耳機，避免來賓的聲音從喇叭再被麥克風收進去。</p>
-                <label class="volume-field" for="cohost-volume">
-                  <span>來賓音量</span>
-                  <input id="cohost-volume" type="range" min="0" max="100" step="1" value="100" disabled>
-                  <output id="cohost-volume-value" for="cohost-volume">100%</output>
-                </label>
-                <button id="cohost-mute" class="secondary-button" type="button" aria-pressed="false" disabled>靜音來賓</button>
-                <div id="cohost-pip-options" class="pip-options" role="group" aria-labelledby="cohost-pip-heading" hidden>
-                  <h4 id="cohost-pip-heading" class="section-label">分享螢幕時的來賓小視窗</h4>
-                  <div class="pip-row" role="group" aria-label="來賓畫面大小">
-                    <button id="cohost-pip-size-small" class="secondary-button" type="button" aria-pressed="false">小</button>
-                    <button id="cohost-pip-size-medium" class="secondary-button" type="button" aria-pressed="true">中</button>
-                    <button id="cohost-pip-size-large" class="secondary-button" type="button" aria-pressed="false">大</button>
-                  </div>
-                  <div class="pip-row" role="group" aria-label="來賓畫面形狀">
-                    <button id="cohost-pip-shape-rectangle" class="secondary-button" type="button" aria-pressed="true">長方形</button>
-                    <button id="cohost-pip-shape-circle" class="secondary-button" type="button" aria-pressed="false">圓形</button>
-                  </div>
-                  <div class="pip-row pip-corners" role="group" aria-label="來賓畫面移到角落">
-                    <button id="cohost-pip-corner-top-left" class="secondary-button" type="button">左上</button>
-                    <button id="cohost-pip-corner-top-right" class="secondary-button" type="button">右上</button>
-                    <button id="cohost-pip-corner-bottom-left" class="secondary-button" type="button">左下</button>
-                    <button id="cohost-pip-corner-bottom-right" class="secondary-button" type="button">右下</button>
-                  </div>
-                  <p class="stats-note">也可以在預覽畫面上直接拖曳來賓。觀眾看到的位置和預覽相同。</p>
-                </div>
-                <button id="cohost-end" class="secondary-button cohost-end" type="button" disabled>結束連麥</button>
-              </div>
-              <p class="stats-note">核准或邀請後，來賓要在自己的頁面按「上台」，觀眾才會看到來賓、聽到來賓的聲音。來賓聽到的直播聲音不含自己的聲音；兩邊的聊天室不合併，來賓的留言有「來賓」徽章。</p>
-            </section>
-          </details>
-          {% endif %}
-
-          <details class="studio-group" data-group="poll">
-            <summary><h3>{{ icon('poll') }}投票</h3><span class="studio-state studio-chip" data-chip="poll" hidden></span></summary>
-            <div class="studio-group-body">
-              {% include '_poll_panel.html' %}
-            </div>
-          </details>
-
-          {# 首頁直播卡片的縮圖：自動每 30 秒抓一次送給觀眾的畫面、固定目前畫面，或上傳圖片。都在這台電腦縮小並重新壓成 JPEG
-             （不含照片的位置等資訊）後上傳；伺服器檢查格式與大小，只存在記憶體，停播後清除。狀態與預覽由 broadcast.js 設定。 #}
-          <details class="studio-group thumbnail-panel" data-group="thumbnail">
-            <summary><h3 id="thumbnail-heading">{{ icon('image') }}首頁縮圖</h3><span class="studio-state studio-chip" data-chip="thumbnail" hidden></span></summary>
-            <div class="studio-group-body">
-              <div class="thumbnail-layout">
-                <div class="thumbnail-frame">
-                  <img id="thumbnail-preview" class="thumbnail-preview" alt="目前的首頁縮圖" hidden>
-                  <span id="thumbnail-empty" class="thumbnail-empty">尚無縮圖</span>
-                </div>
-                <div class="thumbnail-controls">
-                  <div class="thumbnail-modes" role="group" aria-label="首頁縮圖來源（直播中才能切換）">
-                    <button id="thumbnail-auto" class="secondary-button" type="button" aria-pressed="false" disabled>自動</button>
-                    <button id="thumbnail-fix" class="secondary-button" type="button" aria-pressed="false" disabled>固定目前畫面</button>
-                    <button id="thumbnail-upload" class="secondary-button" type="button" aria-pressed="false" disabled>上傳圖片</button>
-                    <input id="thumbnail-file" class="visually-hidden" type="file" accept="image/*" tabindex="-1" aria-hidden="true" disabled>
-                  </div>
-                  <p id="thumbnail-note" class="stats-note">開播後可設定首頁直播卡片的縮圖；縮圖只在這一場有效，停播後清除。</p>
-                  <p id="thumbnail-status" class="stats-note thumbnail-status" aria-live="polite"></p>
-              {# 分享螢幕時才顯示（stream-source.js，#84）：「自動」縮圖改用等待畫面，不把螢幕內容放上首頁。 #}
-              <p id="thumbnail-source-note" class="stats-note" hidden></p>
-                </div>
-              </div>
-              {% if profile %}<section class="profile-form studio-profile" aria-labelledby="channel-settings-heading"><h3 id="channel-settings-heading">我的頻道資訊</h3><p class="muted">分類、標籤與介紹會顯示在目錄及頻道頁。儲存資料不會中斷直播；直播中的標題請使用預覽下方的「更新標題」。</p><a class="button secondary" href="{{ url_for('channel_settings') }}" target="_blank" rel="noopener">另開頻道與圖片設定</a><details><summary>編輯頻道與開播資訊</summary>{% include '_channel_form.html' %}</details></section>{% endif %}
-            </div>
-          </details>
         </section>
 
         <div class="studio-cards">
@@ -533,9 +598,10 @@
             <button id="stream-summary-close" class="secondary-button" type="button">關閉摘要</button>
           </section>
           {# 預覽下方的卡片分成四個分頁（#78）：只切換顯示（hidden），元素都留在頁面上，JavaScript 照常更新。
-             切換與提示點由 studio-layout.js 處理；預設「互動」。有新的點歌（互動）或連麥申請（觀眾）時，標籤出現提示點。 #}
+             切換與提示點由 studio-layout.js 處理；預設「互動」。有新的連麥申請（觀眾）時，標籤出現提示點。
+             點歌清單移到左欄「點歌清單」，新的點歌在右欄活動紀錄（STUDIO-DASHBOARD.md），「互動」不再有提示點。 #}
           <div class="studio-tabs" role="tablist" aria-label="直播資訊">
-            <button id="studio-tab-interact" class="studio-tab" type="button" role="tab" aria-selected="true" aria-controls="studio-panel-interact" data-tab="interact">{{ icon('sparkle') }}<span>互動</span><span class="tab-dot" data-dot="interact" hidden><span class="visually-hidden">（有新的點歌）</span></span></button>
+            <button id="studio-tab-interact" class="studio-tab" type="button" role="tab" aria-selected="true" aria-controls="studio-panel-interact" data-tab="interact">{{ icon('sparkle') }}<span>互動</span></button>
             <button id="studio-tab-audience" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-audience" data-tab="audience" tabindex="-1">{{ icon('users') }}<span>觀眾</span><span class="tab-dot" data-dot="audience" hidden><span class="visually-hidden">（有新的連麥申請）</span></span></button>
             <button id="studio-tab-quality" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-quality" data-tab="quality" tabindex="-1">{{ icon('gauge') }}<span>連線數據</span></button>
             <button id="studio-tab-tips" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-tips" data-tab="tips" tabindex="-1">{{ icon('bulb') }}<span>使用提示</span></button>
@@ -552,20 +618,6 @@
               <h3 id="gift-board-heading" class="card-title">{{ icon('trophy') }}本場斗內排行榜<span class="muted">前 5 名</span></h3>
               <ol id="gift-leaderboard" class="gift-leaderboard"></ol>
               <p id="gift-leaderboard-empty" class="media-note">開播後顯示本場排行榜。</p>
-            </section>
-            {# 點歌清單（#57）：觀眾花點數點歌；開始唱、跳過（退點）、唱完。由 songs.js 以 textContent 產生。 #}
-            <section id="song-queue" class="song-queue card" aria-labelledby="song-queue-heading">
-              <h2 id="song-queue-heading" class="card-title">{{ icon('music') }}點歌清單<span id="song-queue-count" class="muted"></span></h2>
-              <div class="song-now-row">
-                <p class="song-now-line"><span class="section-label">正在唱</span> <strong id="song-queue-now">—</strong></p>
-                <div class="song-actions">
-                  <button id="song-finish" class="secondary-button" type="button" disabled>唱完了</button>
-                  <button id="song-skip-current" class="secondary-button" type="button" disabled>跳過（退款）</button>
-                </div>
-              </div>
-              <ol id="song-queue-list" class="song-list" aria-label="等待中的點歌"></ol>
-              <p id="song-queue-empty" class="stats-note">開播後，觀眾點的歌會出現在這裡。</p>
-              <p id="song-queue-status" class="stats-note" aria-live="polite"></p>
             </section>
           </div>
           <div id="studio-panel-audience" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-audience" data-tab="audience" hidden>
@@ -622,10 +674,23 @@
           </div>
         </div>
 
-        <aside class="studio-side" aria-label="聊天室">
+        <aside class="studio-side" aria-label="活動紀錄與聊天室">
+          {# 活動紀錄（studio-dashboard.js，STUDIO-DASHBOARD.md）：送禮、上台申請、點歌、連麥進出，最新在上、每筆有時間。
+             資料沿用 notify.js 收到的同一批事件（送禮沿用 broadcast.js 既有的 gift:show），不另接 socket；只存在這一頁，
+             重新整理後只剩本場仍有效的上台申請與點歌。上台申請與點歌的按鈕呼叫原本的功能（和通知、左欄的按鈕相同）。
+             通知照常跳出，這裡是補充。內容一律以 textContent 產生。 #}
+          <section id="studio-activity" class="studio-activity card" aria-labelledby="activity-heading">
+            <h2 id="activity-heading" class="card-title">{{ icon('bolt') }}活動紀錄<span class="muted">最新在上</span></h2>
+            <ol id="activity-list" class="activity-list" aria-labelledby="activity-heading"></ol>
+            <p id="activity-empty" class="stats-note activity-empty">開播後，送禮、上台申請、點歌與連麥進出會出現在這裡。</p>
+          </section>
           <section id="host-chat" class="host-chat card" data-username="{{ current_user.username }}" aria-labelledby="host-chat-heading">
             <h2 id="host-chat-heading" class="card-title">{{ icon('shield') }}聊天室管理</h2>
-            <p class="stats-note">開播後可刪除、置頂本場留言：滑鼠移到留言上或按 Tab 鍵就會出現按鈕。所有人即時同步；原始紀錄保留供管理查核，禮物通知不在此功能範圍。</p>
+            {# 管理說明收在一行裡（STUDIO-DASHBOARD.md）：右欄高度有限，留給聊天內容。 #}
+            <details class="host-chat-help">
+              <summary>管理說明</summary>
+              <p class="stats-note">開播後可刪除、置頂本場留言：滑鼠移到留言上或按 Tab 鍵就會出現按鈕。所有人即時同步；原始紀錄保留供管理查核，禮物通知不在此功能範圍。</p>
+            </details>
             {% include '_chat_panel.html' %}
           </section>
         </aside>
