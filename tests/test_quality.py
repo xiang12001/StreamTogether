@@ -175,11 +175,11 @@ class QualityTests(unittest.TestCase):
         self.assertNotIn("viewer_quality", self.room.state())
         # host_name／started_at 是直播資訊列的欄位（live_info.py）；畫質選擇不加任何欄位。
         # reconnecting／resume_deadline 是 #22 主播斷線寬限的欄位（方案 A），與畫質無關。
-        # ar_effects 是 #108 AR 禮物特效的欄位，與畫質無關。
+        # ar_effects 是 #108 AR 禮物特效的欄位，與畫質無關；crowd 是 #114 應援棒人海的開關與顏色，也與畫質無關。
         self.assertEqual(set(self.room.state()), {"live", "broadcaster_id", "stream_id", "title", "host_name",
                                                   "started_at", "camera_enabled", "mic_enabled", "screen_sharing",
                                                   "reconnecting", "resume_deadline", "category", "latency_mode",
-                                                  "ar_effects"},
+                                                  "ar_effects", "crowd"},
                          "stream:state 沒有畫質欄位")
 
     def test_set_does_not_touch_the_database(self):

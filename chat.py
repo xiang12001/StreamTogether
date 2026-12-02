@@ -244,6 +244,10 @@ def register_chat_handlers(socketio):
             hype_add = current_app.extensions.get("hype_add")
             if hype_add is not None:
                 hype_add("chat")
+            # 應援棒人海（crowd.py）：留言讓同一個分頁的那根跳一下（以同一條 engine.io 連線找到觀看連線）。
+            crowd_action = current_app.extensions.get("crowd_action")
+            if crowd_action is not None:
+                crowd_action("chat", request.sid, CHAT_NAMESPACE)
         return result
 
     def save_and_broadcast(data=None):

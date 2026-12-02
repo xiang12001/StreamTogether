@@ -29,6 +29,8 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "AR-GIFTS.md",
               "STUDIO-DASHBOARD.md",
               "WATCH-LAYOUT.md",
+              # 應援棒人海（#114）：伺服器模組與說明文件。
+              "crowd.py", "CROWD-LIGHTSTICKS.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -46,6 +48,7 @@ PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.p
                          "room_migration.py", "channel_migration.py",
                          "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "captions.py",
                          "cohost.py", "connection_stats.py", "audience.py", "songs.py", "hype.py", "stream_categories.py", "latency_modes.py",
+                         "crowd.py",
                          "schema.sql", "schema.mysql.sql", "requirements.txt")
 PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
     "README.md", "DEPLOY.md", "coturn/PORTS.md", "package_release.py",

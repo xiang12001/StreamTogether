@@ -14,6 +14,7 @@ from flask_socketio import SocketIO
 from auth import get_current_user, login_required, register_auth, session_token_hash
 from captions import register_caption_handlers
 from cohost import register_cohost_handlers
+from crowd import register_crowd_handlers
 from connection_stats import register_connection_stats_handlers
 from audience import register_audience_handlers
 from songs import register_song_handlers
@@ -172,6 +173,8 @@ def create_app(test_config=None):
         register_audience_handlers(routed_socketio)
         register_song_handlers(routed_socketio)
         register_hype_handlers(routed_socketio)
+        # 應援棒人海（crowd.py）：總開關、每秒統計與成員。
+        register_crowd_handlers(routed_socketio)
 
     def revoke_live_connections(token_hash):
         # HTTP 登出後，Socket.IO 的 session 副本仍存在；主動關閉相同登入的舊連線。
