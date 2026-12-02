@@ -458,6 +458,8 @@ async function sendGift(code) {
     if (socket.id === sid && Number.isInteger(result.balance)) balance = result.balance;
     // 送出成功才清空留言；送出期間輸入框已鎖住，所以清掉的就是剛送出的內容。
     if (socket.id === sid && giftMessage.value === draft) giftMessage.value = "";
+    // 觀看頁版面（watch-layout.js，#110）：送禮選單關閉並顯示成功提示；沒載入時不動作。
+    if (socket.id === sid) globalThis.StreamTogetherWatchLayout?.giftSent?.(code);
   } catch (failure) {
     if (socket.id !== sid) return;
     if (failure.code === "ACK_TIMEOUT") {

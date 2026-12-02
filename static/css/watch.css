@@ -474,8 +474,8 @@
   text-align: left;
 }
 
-/* ===== 約 1100px 以下：聊天室在播放器下方 ===== */
-@media (max-width: 68.75rem) {
+/* ===== 1200px 以下：聊天室在播放器下方（#110） ===== */
+@media (max-width: 74.99rem) {
   .watch-layout {
     grid-template-columns: minmax(0, 1fr);
   }
