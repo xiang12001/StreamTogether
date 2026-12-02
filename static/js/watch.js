@@ -15,7 +15,14 @@ import {
   isQuality, normalizeQuality, loadQualityPreference, storeQualityPreference, qualityNoteText,
 } from "./viewer-quality.js";
 
+import { CohostLayout } from "./cohost-layout.js";
+
 const video = document.getElementById("remote-video");
+const cohostLayout = new CohostLayout({
+  video, canvas: document.getElementById("cohost-layout-canvas"),
+  button: document.getElementById("cohost-layout-toggle"),
+});
+let splitLayoutStream = null;
 // 直播資訊列（影片正下方）：標題、主播名稱、已直播時間與觀看人數都由伺服器推送，這裡只以 textContent 顯示。
 const heading = document.getElementById("streamer-heading");
 const DEFAULT_HEADING = "StreamTogether 直播間";
@@ -292,7 +299,13 @@ giftMessage.addEventListener("input", () => {
   updateControls();
 });
 
+function updateCohostLayout() {
+  cohostLayout.setAvailable(socket.connected && roomState.live === true && !roomState.screen_sharing
+    && splitLayoutStream !== null && splitLayoutStream === roomState.stream_id);
+}
+
 function updateControls() {
+  updateCohostLayout();
   // 主播恢復中（#22）先不重新配對：主播回來後會自動處理。
   retry.disabled = !socket.connected || retrying || !roomState.live || hostRecovering !== null;
   // 沒在直播或連線中斷時停用表情；伺服器同樣會拒絕。
@@ -657,6 +670,7 @@ function closePeer() {
     peer = null;
   }
   video.srcObject = null;
+  cohostLayout.sync();
   play.hidden = true;
   renderStats(null);
   announceStats(null);
@@ -975,7 +989,13 @@ window.addEventListener("pageshow", (event) => {
 
 // 連麥（#24）：cohost-guest.js 由 watch.html 在這個檔案之前載入；在這裡的事件之後註冊，收到 stream:state 時
 // 這頁的直播狀態已先更新。沒載入時不動作。
-globalThis.StreamTogetherCohostGuest?.attach({ socket, configuration: () => configuration, state: () => roomState });
+globalThis.StreamTogetherCohostGuest?.attach({
+  socket, configuration: () => configuration, state: () => roomState,
+  setSplitLayout: (streamId) => {
+    splitLayoutStream = streamId;
+    updateCohostLayout();
+  },
+});
 // 連線品質回報（stats-report.js，#23）：沿用每秒的 getStats 報告，約每 5 秒送一次給主播的儀表板；沒載入時不動作。
 // 點歌（songs.js，#57）：清單、點歌與退點通知；沒載入時不動作。
 globalThis.StreamTogetherSongs?.attachViewer?.({ socket, state: () => roomState });

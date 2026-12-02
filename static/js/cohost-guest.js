@@ -65,6 +65,7 @@ export class CohostGuest {
     this.stage = null;
     this.media = null;
     this.active = null;
+    this.activeRevision = 0;
     this.message = "";
     this.errorText = "";
     // 主播拒絕、結束連麥或邀請過期等結果：卡片暫時留著讓觀眾看到，下次按「申請上台」時收起（#78）。
@@ -84,7 +85,7 @@ export class CohostGuest {
     return this.secure() && typeof this.mediaDevices()?.getUserMedia === "function";
   }
 
-  // watch.js 提供：socket、configuration()（ICE 設定）、state()（目前的 stream:state）。
+  // watch.js 提供 socket、configuration()、state()，並接收支援並排的場次。
   attach(page) {
     this.page = page;
     const { socket } = page;
@@ -116,8 +117,12 @@ export class CohostGuest {
       if (matches) this.cleanup(guestEndMessage(data.reason, data.by));
     });
     socket.on("cohost:state", (data) => {
-      if (data?.stream_id !== this.liveStream()) return;
-      this.active = data.active ? { name: String(data.name || "") } : null;
+      const stream = this.liveStream();
+      if (!stream || data?.stream_id !== stream) return;
+      this.activeRevision += 1;
+      this.active = data.active ? {
+        stream, name: String(data.name || ""), splitLayout: data.split_layout === true,
+      } : null;
       this.render();
     });
     socket.on("stream:state", (state) => {
@@ -150,13 +155,25 @@ export class CohostGuest {
   async joined() {
     const socket = this.page?.socket;
     if (!socket?.connected) return;
+    const sid = socket.id;
+    const stream = this.liveStream();
+    const revision = ++this.activeRevision;
+    const current = () => this.page?.socket === socket && socket.connected
+      && socket.id === sid && this.liveStream() === stream;
     try {
       const hello = await request(socket, "cohost:hello", {});
+      if (!current() || (hello.stream_id ?? null) !== stream) return;
       this.loggedIn = hello.logged_in === true;
       this.requested = hello.requested === true;
-      this.joinedStream = hello.stream_id ?? null;
-      this.active = hello.active?.phase === "live" ? { name: String(hello.active.name || "") } : null;
+      this.joinedStream = stream;
+      // 等候 ACK 時可能已收到更新的連麥狀態。
+      if (revision === this.activeRevision) {
+        this.active = stream && hello.active?.phase === "live" ? {
+          stream, name: String(hello.active.name || ""), splitLayout: hello.active.split_layout === true,
+        } : null;
+      }
     } catch (failure) {
+      if (!current()) return;
       if (failure?.code !== "COHOST_DISABLED") this.errorText = mediaErrorMessage(failure);
     }
     this.render();
@@ -374,7 +391,9 @@ export class CohostGuest {
 
   render() {
     const { el } = this;
-    const live = !!this.liveStream();
+    const stream = this.liveStream();
+    const live = !!stream;
+    const active = this.active?.stream === stream ? this.active : null;
     const canRequest = live && this.loggedIn && this.supported() && !this.invite && !this.stage;
     // 「申請上台」在資訊列（#78）；卡片只在申請中、受邀、上台中，或有結果與錯誤要看時顯示。
     const busy = this.requested || this.pending || !!this.invite || !!this.stage;
@@ -416,9 +435,10 @@ export class CohostGuest {
     if (el.status && el.status.textContent !== status) el.status.textContent = status;
     if (el.error && el.error.textContent !== this.errorText) el.error.textContent = this.errorText;
     if (el.badge) {
-      el.badge.hidden = !this.active;
-      el.badge.textContent = this.active ? `與 ${this.active.name} 連麥中` : "";
+      el.badge.hidden = !active;
+      el.badge.textContent = active ? `與 ${active.name} 連麥中` : "";
     }
+    this.page?.setSplitLayout?.(active?.splitLayout === true ? stream : null);
     this.syncInviteNotice();
   }
 

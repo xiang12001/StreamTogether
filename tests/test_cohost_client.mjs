@@ -7,6 +7,7 @@ import {
   AudioMixer, DEFAULT_GUEST_PIP, DEFAULT_PIP, FilterPipeline, normalizePip, pipLayout,
 } from "../static/js/studio-effects.js";
 import { PipControls } from "../static/js/pip.js";
+import { CohostLayout } from "../static/js/cohost-layout.js";
 import { CohostHost, GUEST_PIP_STORAGE_KEY, endMessage } from "../static/js/cohost-host.js";
 import {
   CohostGuest, GUEST_AUDIO_BITRATE_BPS, GUEST_MEDIA_CONSTRAINTS, GUEST_VIDEO_BITRATE_BPS, guestEndMessage,
@@ -181,13 +182,28 @@ test("close() 一併停止 mix-minus 與來賓輸入", () => {
 // ===== 畫面 =====
 function fakeCanvas() {
   const draws = [];
+  const fills = [];
+  const clips = [];
+  const saved = [];
+  let offset = [0, 0];
+  const destination = ([x, y, width, height]) => [offset[0] + x, offset[1] + y, width, height];
   const context = {
     filter: "none", globalAlpha: 1, globalCompositeOperation: "source-over", fillStyle: "",
-    drawImage(source, ...args) { draws.push({ source, args }); },
-    fillRect() {}, save() {}, restore() {}, beginPath() {}, arc() {}, closePath() {}, clip() { draws.push({ clip: true }); },
+    drawImage(source, ...args) {
+      draws.push({ source, args, destination: destination(args.slice(-4)) });
+    },
+    fillRect(...rect) { fills.push(destination(rect)); },
+    fillText() {},
+    save() { saved.push(offset); },
+    restore() { offset = saved.pop(); },
+    translate(x, y) { offset = [offset[0] + x, offset[1] + y]; },
+    beginPath() {},
+    arc() {},
+    closePath() {},
+    clip() { clips.push(true); },
   };
   return {
-    width: 0, height: 0, draws,
+    width: 0, height: 0, draws, fills, clips,
     getContext: () => context,
     captureStream: () => ({ getVideoTracks: () => [track("video", "canvas")], getTracks: () => [] }),
   };
@@ -206,11 +222,11 @@ test("FilterPipeline 在我的鏡頭之上畫來賓：預設左下角、大小�
   assert.deepEqual(drawn[0].args, [0, 0, 640, 360, box.x, box.y, box.width, box.height]);
   assert.equal(box.x, Math.round(Math.min(1280, 720) * 0.035), "左邊");
   assert.ok(box.y > 720 / 2, "下方");
-  assert.equal(canvas.draws.some((item) => item.clip), false, "長方形不裁切");
+  assert.equal(canvas.clips.length, 0, "長方形不裁切");
   // 改成圓形、清掉來賓。
   pipeline.setGuest(guest, { shape: "circle" });
   pipeline.draw();
-  assert.equal(canvas.draws.some((item) => item.clip), true);
+  assert.equal(canvas.clips.length, 1);
   canvas.draws.length = 0;
   pipeline.setGuest(null);
   pipeline.draw();
@@ -227,6 +243,106 @@ test("來賓還沒有畫面時只略過來賓，主畫面照常", async () => {
   assert.equal(canvas.draws.filter((item) => item.source === camera).length, 1);
   assert.equal(pipeline.drawGuest(1280, 720), false);
   pipeline.stop();
+});
+
+test("送出的左右並排皆保留完整畫面，直式來賓維持比例置中", async (t) => {
+  const canvas = fakeCanvas();
+  const camera = { videoWidth: 1280, videoHeight: 720 };
+  const guest = { videoWidth: 360, videoHeight: 640 };
+  const pipeline = new FilterPipeline(camera, canvas, { createWorker: () => null });
+  t.after(() => pipeline.stop());
+  pipeline.setGuest(guest, null, { split: true });
+
+  await pipeline.start("original");
+
+  assert.deepEqual([canvas.width, canvas.height], [1280, 720]);
+  assert.deepEqual(canvas.draws.map(({ source, destination }) => [source, destination]), [
+    [camera, [0, 180, 640, 360]],
+    [guest, [858.75, 180, 202.5, 360]],
+  ]);
+  assert.equal(canvas.draws[1].args.length, 4, "完整模式不裁切直式來賓");
+});
+
+test("來賓關鏡頭時保留右側，離開後主播恢復滿版", async (t) => {
+  const canvas = fakeCanvas();
+  const camera = { videoWidth: 1280, videoHeight: 720 };
+  const pipeline = new FilterPipeline(camera, canvas, { createWorker: () => null });
+  t.after(() => pipeline.stop());
+  pipeline.setGuest(null, null, { split: true });
+
+  await pipeline.start("original");
+
+  assert.deepEqual(canvas.draws.map(({ source, destination }) => [source, destination]), [
+    [camera, [0, 180, 640, 360]],
+  ]);
+  assert.ok(canvas.fills.some((rect) => rect.join(",") === "640,180,640,360"), "右側應有來賓佔位");
+
+  canvas.draws.length = 0;
+  pipeline.setGuest(null);
+  pipeline.draw();
+
+  assert.deepEqual(canvas.draws.map(({ source, destination }) => [source, destination]), [
+    [camera, [0, 0, 1280, 720]],
+  ]);
+});
+
+test("觀眾預設填滿、可切換完整畫面，並分開保存各自偏好", (t) => {
+  const savedStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (savedStorage) Object.defineProperty(globalThis, "localStorage", savedStorage);
+    else delete globalThis.localStorage;
+  });
+  const choiceKey = "streamtogether.cohost.fill";
+
+  function viewer(saved = new Map()) {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+    } });
+    const video = Object.assign(element("video"), {
+      srcObject: {}, videoWidth: 1280, videoHeight: 720, paused: true, readyState: 2,
+    });
+    const classes = new Set();
+    video.classList = {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      toggle: (name, active) => { if (active) classes.add(name); else classes.delete(name); },
+    };
+    const button = element("button");
+    const canvas = fakeCanvas();
+    const layout = new CohostLayout({ video, canvas, button });
+    return { layout, button, canvas, video, saved, classes };
+  }
+
+  const first = viewer();
+  assert.equal(first.button.hidden, true);
+  first.layout.setAvailable(true);
+  assert.equal(first.button.hidden, false);
+  assert.equal(first.canvas.hidden, false);
+  assert.equal(first.classes.has("cohost-fill-video"), true);
+  assert.deepEqual(first.canvas.draws.map(({ args }) => args), [
+    [160, 180, 320, 360, 0, 0, 640, 720],
+    [800, 180, 320, 360, 640, 0, 640, 720],
+  ]);
+
+  const stream = first.video.srcObject;
+  first.button.click();
+  assert.equal(first.canvas.hidden, true, "完整畫面直接使用原始影片");
+  assert.equal(first.classes.has("cohost-fill-video"), false);
+  assert.equal(first.video.srcObject, stream);
+  assert.equal(first.saved.get(choiceKey), "off");
+
+  const reloaded = viewer(first.saved);
+  reloaded.layout.setAvailable(true);
+  assert.equal(reloaded.canvas.hidden, true, "重新開頁保留完整畫面");
+
+  const second = viewer();
+  second.layout.setAvailable(true);
+  assert.equal(second.canvas.hidden, false, "另一位觀眾仍從填滿開始");
+  assert.equal(first.canvas.hidden, true);
+  second.layout.setAvailable(false);
+  assert.equal(second.canvas.hidden, true);
+  assert.equal(second.button.hidden, true);
 });
 
 test("小視窗設定支援第二份：來賓用自己的預設值與儲存位置", () => {
@@ -346,7 +462,7 @@ test("主播端：開始順序是先換 mix-minus、再接來賓聲音、再加�
     description: { type: "answer", sdp: "test-only-answer" } }]);
   const order = log.filter((item) => !item.startsWith("volume") && item !== "answerOffer");
   assert.deepEqual(order, ["ensureMixer", "enableMixMinus", "replace:viewer-a:minus", "setGuest", "syncVideo:guest"]);
-  assert.deepEqual(socket.events("cohost:ready"), [{ stream_id: "stream-1", connection_id: "conn-1" }]);
+  assert.deepEqual(socket.events("cohost:ready"), [{ stream_id: "stream-1", connection_id: "conn-1", split_layout: true }]);
   assert.equal(cohost.session.phase, "live");
   assert.equal(cohost.audioFor("viewer-a"), minus, "來賓重新連線時也拿不含自己的混音");
   assert.equal(cohost.audioFor("viewer-b"), null);
@@ -497,9 +613,13 @@ function setupGuest({ loggedIn = true, replies = {}, live = true } = {}) {
     setTimer: () => 0, clearTimer: () => {}, now: () => now,
   });
   let state = { live, stream_id: live ? "stream-1" : null };
-  guest.attach({ socket, configuration: () => ({ iceServers: [] }), state: () => state });
+  const splitLayouts = [];
+  guest.attach({
+    socket, configuration: () => ({ iceServers: [] }), state: () => state,
+    setSplitLayout: (stream) => splitLayouts.push(stream),
+  });
   return {
-    guest, socket, factory, captured, elements, log,
+    guest, socket, factory, captured, elements, log, splitLayouts,
     setState(next) { state = next; socket.fire("stream:state", next); },
     advance(ms) { now += ms; },
   };
@@ -623,6 +743,29 @@ test("來賓端：其他場次的邀請不採用；所有人看到「與某某�
   assert.equal(setup.elements.badge.textContent, "與 <i>甲</i> 連麥中");
   setup.socket.fire("cohost:state", { stream_id: "stream-1", active: false, name: "", guest: null });
   assert.equal(setup.elements.badge.hidden, true);
+});
+
+test("觀眾中途加入可取得同台版面，換場或收到舊主播狀態時清除", async () => {
+  const setup = setupGuest({
+    replies: {
+      "cohost:hello": {
+        ok: true, logged_in: true, requested: false, stream_id: "stream-1",
+        active: { phase: "live", name: "來賓", split_layout: true },
+      },
+    },
+  });
+  await setup.guest.joined();
+  assert.equal(setup.splitLayouts.at(-1), "stream-1");
+
+  setup.socket.fire("cohost:state", { stream_id: "stream-1", active: true, name: "舊版來賓" });
+  assert.equal(setup.splitLayouts.at(-1), null);
+  setup.socket.fire("cohost:state", { stream_id: "stream-1", active: true, name: "來賓", split_layout: true });
+  assert.equal(setup.splitLayouts.at(-1), "stream-1");
+
+  setup.setState({ live: true, stream_id: "stream-2" });
+  assert.equal(setup.splitLayouts.at(-1), null);
+  setup.socket.fire("cohost:state", { stream_id: "stream-1", active: true, name: "來賓", split_layout: true });
+  assert.equal(setup.splitLayouts.at(-1), null);
 });
 
 test("來賓端：上行 failed 時自動下台並通知伺服器", async () => {

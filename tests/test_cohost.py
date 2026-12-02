@@ -169,6 +169,38 @@ class CohostScenarios:
         self.assertEqual(self.call(late, "cohost:hello")["active"],
                          {"phase": "live", "name": GUEST_NAME, "guest": self.key_from_state(host)})
 
+    def test_ready_advertises_split_layout_only_for_literal_true(self):
+        host, guest, state = self.setup_live()
+        watcher = self.viewer(self.other_http)
+        stream_id = state["stream_id"]
+        cases = (
+            ({}, {}),
+            ({"split_layout": 1}, {}),
+            ({"split_layout": "true"}, {}),
+            ({"split_layout": True}, {"split_layout": True}),
+        )
+
+        for options, capability in cases:
+            with self.subTest(options=options):
+                accepted = self.accept(host, guest, state)
+                link = {"stream_id": stream_id, "connection_id": accepted["connection_id"]}
+                ready = self.call(host, "cohost:ready", {**link, **options})
+                self.assertTrue(ready["ok"], ready)
+
+                public = {"name": GUEST_NAME, "guest": self.key_from_state(host), **capability}
+                self.assertEqual(self.received(watcher, "cohost:state"), [
+                    {"stream_id": stream_id, "active": True, **public},
+                ])
+                late = self.viewer()
+                self.assertEqual(self.call(late, "cohost:hello")["active"], {"phase": "live", **public})
+
+                self.assertTrue(self.call(guest, "cohost:end", link)["ok"])
+                self.assertEqual(self.received(watcher, "cohost:state"), [
+                    {"stream_id": stream_id, "active": False, "name": "", "guest": None},
+                ])
+                self.assertIsNone(self.call(late, "cohost:hello")["active"])
+                late.disconnect(namespace=NS)
+
     def key_from_state(self, host):
         return self.room_extensions()["cohost"].session["key"]
 
