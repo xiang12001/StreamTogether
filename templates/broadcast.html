@@ -82,6 +82,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio-dashboard.css') }}">
     {# 應援棒人海：預覽區的人海與左欄的總開關；在 polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
+    {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
@@ -525,12 +527,15 @@
               </div>
               <div class="title-field stream-category-field">
                 <div class="title-field-heading">
-                  <label for="stream-category">分類</label>
+                  <label id="stream-category-label" for="stream-category">分類</label>
                   <span class="muted">首頁「瀏覽分類」與觀看頁都會顯示；直播中也能改</span>
                 </div>
                 <select id="stream-category" name="stream-category" aria-describedby="stream-category-status">
                   {% for code, label in stream_categories %}<option value="{{ code }}"{% if code == default_stream_category %} selected{% endif %}>{{ label }}</option>{% endfor %}
                 </select>
+                {# 質感主題（PREMIUM-THEME.md）：可點選的封面小圖（radio 群組），由 stream-category.js 產生並和上面的 select 同步；
+                   JavaScript 沒載入時維持隱藏，照常使用 select。 #}
+                <div id="stream-category-covers" class="category-cover-picker" role="radiogroup" aria-labelledby="stream-category-label" aria-describedby="stream-category-status" hidden></div>
                 <p id="stream-category-status" class="stats-note title-status" aria-live="polite"></p>
               </div>
             </div>

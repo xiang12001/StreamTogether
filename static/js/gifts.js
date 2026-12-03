@@ -107,7 +107,13 @@ export class GiftAlerts {
     action.textContent = `送了 ${event.name}`;
     const count = doc.createElement("span");
     count.className = "gift-alert-count";
-    body.append(sender, action, count);
+    // 質感主題（PREMIUM-THEME.md）：金色的「禮物・NT$金額」；放在最後（前三個節點的順序不變），畫面上由 CSS 排到禮物名稱後面。
+    const price = doc.createElement("span");
+    price.className = "gift-alert-price";
+    // 價格不明時 alertEvent 給 0：不顯示金額。
+    price.hidden = !(Number.isInteger(event.price) && event.price > 0);
+    price.textContent = price.hidden ? "" : `・${formatTWD(event.price)}`;
+    body.append(sender, action, count, price);
     element.append(emoji, body);
     this.container.replaceChildren(element);
     this.current = { event, element, count, timer: globalThis.setTimeout(() => this.next(), duration) };

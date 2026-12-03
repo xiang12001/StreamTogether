@@ -31,6 +31,8 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "WATCH-LAYOUT.md",
               # 應援棒人海（#114）：伺服器模組與說明文件。
               "crowd.py", "CROWD-LIGHTSTICKS.md",
+              # 質感主題與分類封面：說明文件（設計稿 docs/design/premium/ 只是參考，不打包）。
+              "PREMIUM-THEME.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
@@ -67,6 +69,11 @@ PRODUCTION_ASSET_FILES = (
     "templates/stress_crowd.html",
     "static/css/platform.css", "static/css/shell.css", "static/css/watch.css", "static/css/home.css", "static/css/studio.css", "static/css/polish.css", "static/css/categories.css",
     "static/css/chat-compact.css",
+    # 質感主題（PREMIUM-THEME.md）：細節樣式與 Inter 4.1 可變字型（OFL，授權一起附上；雜湊由 tests/test_premium_theme.py 鎖定）。
+    "static/css/premium.css", "static/fonts/InterVariable.woff2", "static/fonts/Inter-LICENSE.txt",
+    # 直播分類的封面插畫（300×400 SVG，不含 script、外部連結或嵌入圖片；tests/test_premium_theme.py 檢查）。
+    "static/img/categories/singing.svg", "static/img/categories/instrument.svg", "static/img/categories/chatting.svg",
+    "static/img/categories/gaming.svg", "static/img/categories/learning.svg", "static/img/categories/other.svg",
     "static/js/shell.js", "static/js/sidebar.js", "static/js/watch-ui.js",
     "static/js/directory.js", "static/js/channel-settings.js", "static/js/platform.js",
     "static/css/style.css", "static/css/chat.css", "static/css/media.css", "static/css/auth.css",
@@ -128,8 +135,10 @@ def release_files(root, *, production=False):
         paths += [root / name for name in PRODUCTION_ASSET_FILES]
     else:
         # .mjs／.wasm／.tflite：AR 禮物特效的 MediaPipe 模組、wasm 與模型（static/js/vendor/mediapipe）。
+        # .woff2：Inter 字型（static/fonts）；.svg：分類封面插畫（static/img/categories）。
         for directory, suffixes in (("templates", {".html"}),
-                                    ("static", {".css", ".js", ".md", ".txt", ".mjs", ".wasm", ".tflite"}),
+                                    ("static", {".css", ".js", ".md", ".txt", ".mjs", ".wasm", ".tflite",
+                                                ".woff2", ".svg"}),
                                     ("tests", {".py", ".mjs"})):
             paths += [path for path in (root / directory).rglob("*") if path.is_file() and path.suffix in suffixes]
     for path in sorted(paths):

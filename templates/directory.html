@@ -11,6 +11,8 @@
     <script type="module" src="{{ url_for('static', filename='js/directory.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/category-browser.js') }}"></script>
+    {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>

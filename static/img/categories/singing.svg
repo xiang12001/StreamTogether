@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
+<!-- 直播分類封面（PREMIUM-THEME.md）：唱歌：麥克風與音波。照 docs/design/premium/Home.dc.html，深色底 #0F0A1C、分類光色 #E879F9。 -->
+<rect width="300" height="400" fill="#0F0A1C"/>
+<defs>
+<radialGradient id="glow" cx="50%" cy="40%" r="60%">
+<stop offset="0" stop-color="#E879F9" stop-opacity="0.6"/>
+<stop offset="1" stop-color="#0F0A1C" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="300" height="400" fill="url(#glow)"/>
+<g fill="none" stroke-linecap="round" stroke-width="7">
+<rect x="128" y="96" width="44" height="96" rx="22" stroke="#FDF4FF"/>
+<path d="M104 160a46 46 0 0 0 92 0M150 206v40M124 250h52" stroke="#FDF4FF"/>
+<path d="M80 120a90 90 0 0 0 0 90M226 120a90 90 0 0 1 0 90M58 100a120 120 0 0 0 0 130M248 100a120 120 0 0 1 0 130" stroke="#F0ABFC" stroke-width="5" opacity="0.8"/>
+</g>
+</svg>

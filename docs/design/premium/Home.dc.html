@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>首頁・分類封面</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#07070A}
+a{color:#C4B5FD;text-decoration:none}a:hover{color:#EDE9FE}
+button{font-family:inherit;cursor:pointer}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+</style>
+</helmet>
+<div style="min-height: 940px; background: #07070A; color: #F4F4F6; font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif; display: flex; flex-direction: column">
+
+<header style="height: 64px; display: flex; align-items: center; gap: 28px; padding: 0 24px; border-bottom: 1px solid rgba(255,255,255,0.06); background: rgba(7,7,10,0.85)">
+<a href="#" style="display: flex; align-items: center; gap: 10px; color: #F4F4F6">
+<span style="width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, #8B5CF6, #E879F9); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(139,92,246,0.45)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="#fff"></path></svg></span>
+<span style="font-weight: 800; font-size: 17px; letter-spacing: -0.02em">StreamTogether</span>
+</a>
+<nav style="display: flex; gap: 4px; font-size: 14px; font-weight: 500">
+<a href="#" style="color: #F4F4F6; padding: 8px 14px; border-radius: 8px; background: rgba(255,255,255,0.06)">首頁</a>
+<a href="#" style="color: #A3A3B2; padding: 8px 14px; border-radius: 8px">觀看直播</a>
+<a href="#" style="color: #A3A3B2; padding: 8px 14px; border-radius: 8px">聊天室</a>
+</nav>
+<div style="flex: 1"></div>
+<button type="button" style="height: 40px; padding: 0 18px; border-radius: 10px; border: 0; color: #fff; font-weight: 600; font-size: 14px; background: linear-gradient(135deg, #8B5CF6, #A855F7); box-shadow: 0 6px 24px rgba(139,92,246,0.35), inset 0 1px 0 rgba(255,255,255,0.25)">開始直播</button>
+<span style="width: 36px; height: 36px; border-radius: 50%; background: #1E1B2E; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; color: #C4B5FD">明</span>
+</header>
+
+<main style="width: 100%; max-width: 1280px; margin: 0 auto; box-sizing: border-box; padding: 40px 32px 56px; display: flex; flex-direction: column; gap: 48px">
+
+<section style="display: flex; flex-wrap: wrap; align-items: center; gap: 40px">
+<div style="flex: 3 1 520px; min-width: 0; position: relative">
+<div style="position: absolute; inset: -30px; background: radial-gradient(ellipse at 35% 45%, rgba(124,58,237,0.5), transparent 60%), radial-gradient(ellipse at 75% 60%, rgba(232,121,249,0.3), transparent 60%); filter: blur(45px); pointer-events: none"></div>
+<a href="#" style="position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 20px; overflow: hidden; background: #050307; box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 30px 80px rgba(0,0,0,0.6); color: #FFFFFF">
+<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true">
+<defs>
+<radialGradient id="haze" cx="50%" cy="38%" r="62%"><stop offset="0" stop-color="#7C3AED" stop-opacity="0.6"></stop><stop offset="0.55" stop-color="#2E1065" stop-opacity="0.35"></stop><stop offset="1" stop-color="#050307" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F5F3FF" stop-opacity="0.6"></stop><stop offset="1" stop-color="#C4B5FD" stop-opacity="0"></stop></linearGradient>
+<radialGradient id="spot" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#EDE9FE" stop-opacity="0.55"></stop><stop offset="1" stop-color="#7C3AED" stop-opacity="0"></stop></radialGradient>
+</defs>
+<rect width="1600" height="900" fill="#07040D"></rect>
+<rect width="1600" height="900" fill="url(#haze)"></rect>
+<polygon points="360,0 500,0 900,760 630,760" fill="url(#beam)" opacity="0.45"></polygon>
+<polygon points="1100,0 1240,0 970,760 700,760" fill="url(#beam)" opacity="0.35"></polygon>
+<ellipse cx="800" cy="726" rx="380" ry="72" fill="url(#spot)"></ellipse>
+<g stroke="#E9E4FF" stroke-width="6" fill="none" stroke-linecap="round"><line x1="800" y1="372" x2="800" y2="716"></line><line x1="800" y1="716" x2="742" y2="764"></line><line x1="800" y1="716" x2="858" y2="764"></line></g>
+<rect x="785" y="318" width="30" height="58" rx="15" fill="#F5F3FF"></rect>
+</svg>
+<span style="position: absolute; top: 16px; left: 16px; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; background: #FF375F; font-size: 12px; font-weight: 700; letter-spacing: 0.08em"><span style="width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: pulse 1.6s infinite"></span>LIVE</span>
+<span style="position: absolute; bottom: 16px; left: 16px; height: 26px; padding: 0 10px; border-radius: 7px; background: rgba(0,0,0,0.5); display: flex; align-items: center; font-size: 12px; font-weight: 600">23 人正在看</span>
+</a>
+</div>
+<div style="flex: 2 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: 0.14em; color: #FF6B87"><span style="width: 8px; height: 8px; border-radius: 50%; background: #FF375F; box-shadow: 0 0 12px #FF375F"></span>正在直播</span>
+<h1 style="margin: 0; font-size: 44px; font-weight: 900; letter-spacing: -0.03em; line-height: 1.12">週三夜晚・<br>不插電翻唱</h1>
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="width: 44px; height: 44px; border-radius: 50%; padding: 2px; background: linear-gradient(135deg, #FF375F, #E879F9); display: flex"><span style="flex: 1; border-radius: 50%; background: #1E1B2E; border: 2px solid #07070A; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; color: #EDE9FE">示</span></span>
+<span><span style="display: block; font-size: 15px; font-weight: 700">示範主播</span><span style="display: block; font-size: 13px; color: #A3A3B2">唱歌・已直播 1:24:08</span></span>
+</div>
+<div style="display: flex; gap: 12px; margin-top: 8px">
+<a href="#" style="height: 48px; padding: 0 24px; border-radius: 12px; color: #fff; font-size: 15px; font-weight: 700; background: linear-gradient(135deg, #8B5CF6, #C026D3); box-shadow: 0 10px 30px rgba(168,85,247,0.4), inset 0 1px 0 rgba(255,255,255,0.25); display: flex; align-items: center; gap: 8px"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="#fff"></path></svg>立即觀看</a>
+<button type="button" style="height: 48px; padding: 0 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #F4F4F6; font-size: 15px; font-weight: 600">分享</button>
+</div>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; align-items: baseline; justify-content: space-between">
+<h2 style="margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">瀏覽分類</h2>
+<span style="font-size: 14px; color: #A3A3B2">依現在的心情找直播</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px">
+
+<a href="#" style="position: relative; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #0F0A1C; box-shadow: 0 0 0 1px rgba(232,121,249,0.55), 0 24px 60px rgba(232,121,249,0.25); transform: translateY(-6px)">
+<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true"><defs><radialGradient id="g1" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#E879F9" stop-opacity="0.6"></stop><stop offset="1" stop-color="#0F0A1C" stop-opacity="0"></stop></radialGradient></defs><rect width="300" height="400" fill="url(#g1)"></rect><g fill="none" stroke-linecap="round" stroke-width="7"><rect x="128" y="96" width="44" height="96" rx="22" stroke="#FDF4FF"></rect><path d="M104 160a46 46 0 0 0 92 0M150 206v40M124 250h52" stroke="#FDF4FF"></path><path d="M80 120a90 90 0 0 0 0 90M226 120a90 90 0 0 1 0 90M58 100a120 120 0 0 0 0 130M248 100a120 120 0 0 1 0 130" stroke="#F0ABFC" stroke-width="5" opacity="0.8"></path></g></svg>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 16px; background: linear-gradient(transparent, rgba(8,5,16,0.92))"><span style="display: block; font-size: 20px; font-weight: 800">唱歌</span><span style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; font-weight: 600; color: #FFB3C4"><span style="width: 6px; height: 6px; border-radius: 50%; background: #FF375F"></span>1 個直播中</span></span>
+</a>
+
+<a href="#" style="position: relative; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #0F0A1C; box-shadow: 0 0 0 1px rgba(255,255,255,0.08)">
+<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true"><defs><radialGradient id="g2" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#F59E0B" stop-opacity="0.45"></stop><stop offset="1" stop-color="#0F0A1C" stop-opacity="0"></stop></radialGradient></defs><rect width="300" height="400" fill="url(#g2)"></rect><g fill="none" stroke="#FFF7ED" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><rect x="143" y="56" width="14" height="112" rx="5"></rect><path d="M150 168c-30 0-44 18-36 38-26 6-34 34-22 56 14 24 54 30 58 30s44-6 58-30c12-22 4-50-22-56 8-20-6-38-36-38z"></path><circle cx="150" cy="232" r="13"></circle></g><path d="M206 92v-34l34-9v34M206 92a9 9 0 1 1-1-1M240 83a9 9 0 1 1-1-1" fill="none" stroke="#FCD34D" stroke-width="5" stroke-linecap="round"></path></svg>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 16px; background: linear-gradient(transparent, rgba(8,5,16,0.92))"><span style="display: block; font-size: 20px; font-weight: 800">樂器演奏</span><span style="display: block; margin-top: 4px; font-size: 12px; color: #9C96AE">目前沒有直播</span></span>
+</a>
+
+<a href="#" style="position: relative; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #0F0A1C; box-shadow: 0 0 0 1px rgba(255,255,255,0.08)">
+<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true"><defs><radialGradient id="g3" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#2DD4BF" stop-opacity="0.45"></stop><stop offset="1" stop-color="#0F0A1C" stop-opacity="0"></stop></radialGradient></defs><rect width="300" height="400" fill="url(#g3)"></rect><g fill="none" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"><path d="M70 104h112a20 20 0 0 1 20 20v52a20 20 0 0 1-20 20h-58l-32 26v-26H70a20 20 0 0 1-20-20v-52a20 20 0 0 1 20-20z" stroke="#F0FDFA"></path><path d="M206 160h24a20 20 0 0 1 20 20v48a20 20 0 0 1-20 20h-12v24l-28-24h-50a20 20 0 0 1-20-20v-8" stroke="#5EEAD4"></path></g><g fill="#F0FDFA"><circle cx="96" cy="150" r="7"></circle><circle cx="126" cy="150" r="7"></circle><circle cx="156" cy="150" r="7"></circle></g></svg>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 16px; background: linear-gradient(transparent, rgba(8,5,16,0.92))"><span style="display: block; font-size: 20px; font-weight: 800">聊天</span><span style="display: block; margin-top: 4px; font-size: 12px; color: #9C96AE">目前沒有直播</span></span>
+</a>
+
+<a href="#" style="position: relative; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #0F0A1C; box-shadow: 0 0 0 1px rgba(255,255,255,0.08)">
+<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true"><defs><radialGradient id="g4" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#60A5FA" stop-opacity="0.5"></stop><stop offset="1" stop-color="#0F0A1C" stop-opacity="0"></stop></radialGradient></defs><rect width="300" height="400" fill="url(#g4)"></rect><path d="M92 150c8-16 26-22 58-22s50 6 58 22l18 70c6 26-22 36-38 18l-20-22h-36l-20 22c-16 18-44 8-38-18z" fill="none" stroke="#EFF6FF" stroke-width="7" stroke-linejoin="round"></path><path d="M106 178h36M124 160v36" stroke="#EFF6FF" stroke-width="7" stroke-linecap="round"></path><g fill="#93C5FD"><circle cx="180" cy="168" r="8"></circle><circle cx="198" cy="186" r="8"></circle></g><g fill="#60A5FA" opacity="0.7"><rect x="40" y="70" width="14" height="14"></rect><rect x="60" y="56" width="10" height="10"></rect><rect x="238" y="276" width="14" height="14"></rect><rect x="226" y="298" width="10" height="10"></rect></g></svg>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 16px; background: linear-gradient(transparent, rgba(8,5,16,0.92))"><span style="display: block; font-size: 20px; font-weight: 800">遊戲</span><span style="display: block; margin-top: 4px; font-size: 12px; color: #9C96AE">目前沒有直播</span></span>
+</a>
+
+<a href="#" style="position: relative; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #0F0A1C; box-shadow: 0 0 0 1px rgba(255,255,255,0.08)">
+<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true"><defs><radialGradient id="g5" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#34D399" stop-opacity="0.45"></stop><stop offset="1" stop-color="#0F0A1C" stop-opacity="0"></stop></radialGradient></defs><rect width="300" height="400" fill="url(#g5)"></rect><path d="M150 138c-26-16-58-16-84-8v124c26-8 58-8 84 8 26-16 58-16 84-8V130c-26-8-58-8-84 8zM150 138v124" fill="none" stroke="#ECFDF5" stroke-width="7" stroke-linejoin="round"></path><path d="M218 72l6 18 18 6-18 6-6 18-6-18-18-6 18-6zM84 86l4 12 12 4-12 4-4 12-4-12-12-4 12-4z" fill="#6EE7B7"></path></svg>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 16px; background: linear-gradient(transparent, rgba(8,5,16,0.92))"><span style="display: block; font-size: 20px; font-weight: 800">學習</span><span style="display: block; margin-top: 4px; font-size: 12px; color: #9C96AE">目前沒有直播</span></span>
+</a>
+
+<a href="#" style="position: relative; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #0F0A1C; box-shadow: 0 0 0 1px rgba(255,255,255,0.08)">
+<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true"><defs><radialGradient id="g6" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#A78BFA" stop-opacity="0.55"></stop><stop offset="1" stop-color="#0F0A1C" stop-opacity="0"></stop></radialGradient></defs><rect width="300" height="400" fill="url(#g6)"></rect><path d="M150 110l16 50 50 16-50 16-16 50-16-50-50-16 50-16z" fill="none" stroke="#F5F3FF" stroke-width="7" stroke-linejoin="round"></path><path d="M226 92l7 21 21 7-21 7-7 21-7-21-21-7 21-7zM78 232l6 17 17 6-17 6-6 17-6-17-17-6 17-6z" fill="#C4B5FD"></path></svg>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 16px; background: linear-gradient(transparent, rgba(8,5,16,0.92))"><span style="display: block; font-size: 20px; font-weight: 800">其他</span><span style="display: block; margin-top: 4px; font-size: 12px; color: #9C96AE">目前沒有直播</span></span>
+</a>
+
+</div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

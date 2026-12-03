@@ -70,6 +70,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
     {# 應援棒人海：在 watch-layout.css（疊加聊天欄讓位的變數）之後、polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
+    {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/polish.css') }}">
   </head>
@@ -219,7 +221,7 @@
               <li class="viewer-count" title="目前在直播間的觀看分頁數">{{ icon('eye', 16) }} <strong id="viewer-count">—</strong> 人觀看</li>
             </ul>
             {# 打開聊天室旁的送禮選單（watch-layout.js）；原本是跳到 #gift-panel。 #}
-            <button id="gift-open" class="button gift-jump" type="button" aria-controls="gift-panel" aria-expanded="false" aria-haspopup="dialog">🎁 送禮</button>
+            <button id="gift-open" class="button gift-jump" type="button" aria-controls="gift-panel" aria-expanded="false" aria-haspopup="dialog">{{ icon('gift') }}送禮</button>
             {# 分享直播（share-qr.js）：觀看網址與 QR code；視窗本身在頁面最後。頻道頁 /channels/<slug> 也用這一頁。 #}
             {% with share_part = 'button' %}{% include '_share.html' %}{% endwith %}
             {% if config.COHOST_ENABLED %}

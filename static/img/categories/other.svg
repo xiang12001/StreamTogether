@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
+<!-- 直播分類封面（PREMIUM-THEME.md）：其他：四角星。照 docs/design/premium/Home.dc.html，深色底 #0F0A1C、分類光色 #A78BFA。 -->
+<rect width="300" height="400" fill="#0F0A1C"/>
+<defs>
+<radialGradient id="glow" cx="50%" cy="40%" r="60%">
+<stop offset="0" stop-color="#A78BFA" stop-opacity="0.55"/>
+<stop offset="1" stop-color="#0F0A1C" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="300" height="400" fill="url(#glow)"/>
+<path d="M150 110l16 50 50 16-50 16-16 50-16-50-50-16 50-16z" fill="none" stroke="#F5F3FF" stroke-width="7" stroke-linejoin="round"/>
+<path d="M226 92l7 21 21 7-21 7-7 21-7-21-21-7 21-7zM78 232l6 17 17 6-17 6-6 17-6-17-17-6 17-6z" fill="#C4B5FD"/>
+</svg>
