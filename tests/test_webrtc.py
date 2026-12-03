@@ -115,6 +115,8 @@ class WebRTCTests(unittest.TestCase):
             "latency_mode": "low",
             # #108：AR 禮物特效，沒有直播時是關。
             "ar_effects": False,
+            # #124：延遲量測模式，沒有直播時是關。
+            "measure_mode": False,
             # #114：應援棒人海的總開關與顏色模式，沒有直播時是關、紫色。
             "crowd": {"enabled": False, "color": "purple"},
         })

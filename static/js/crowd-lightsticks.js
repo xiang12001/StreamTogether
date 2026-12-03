@@ -933,6 +933,8 @@ export class CrowdController {
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.personal = page === "studio" ? true : loadCrowdEnabled(storage);
+    // 延遲量測模式（measure-mode.js，觀看頁）：暫時隱藏，不改觀眾的偏好（personal）。
+    this.measure = false;
     this.live = false;
     this.streamId = null;
     this.master = false;
@@ -977,7 +979,13 @@ export class CrowdController {
   }
 
   visible() {
-    return crowdVisible({ live: this.live, master: this.master, personal: this.personal, page: this.page });
+    return !this.measure && crowdVisible({ live: this.live, master: this.master, personal: this.personal, page: this.page });
+  }
+
+  setMeasure(on) {
+    if (!!on === this.measure) return;
+    this.measure = !!on;
+    this.refresh();
   }
 
   onState(state) {

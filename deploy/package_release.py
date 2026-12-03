@@ -114,6 +114,8 @@ PRODUCTION_ASSET_FILES = (
     # 應援棒人海（CROWD-LIGHTSTICKS.md）：觀看頁與主播預覽的畫面。
     "static/js/crowd-lightsticks.js", "static/css/crowd-lightsticks.css",
     "static/js/crowd-stress.js", "static/css/crowd-stress.css",
+    # 延遲量測模式（#124，LOW-LATENCY.md）：主播後台的開關與觀看頁的精簡顯示、連線路徑提示的樣式。
+    "static/js/measure-mode.js", "static/css/measure-mode.css",
     "static/js/share-qr.js", "static/css/share-qr.css", "static/js/vendor/qrcode.js",
     "static/vendor/socket.io-4.8.4.min.js",
     "static/vendor/socket.io-LICENSE.txt",

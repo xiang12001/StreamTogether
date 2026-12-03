@@ -249,6 +249,8 @@ class RoomSocketIO:
                         "arfx:state",
                         # 應援棒人海（crowd.py）的主播總開關：和 arfx:state 相同列入帳號寫入額度。
                         "crowd:state",
+                        # 延遲量測模式（live_info.py）的開關與「讓觀眾重新連線以套用」：和 arfx:state 相同。
+                        "measure:state", "measure:reconnect",
                         "latency:start", "latency:mark", "latency:stop", "quality:report",
                         "cohost:request", "cohost:invite", "cohost:reject", "cohost:accept", "cohost:decline",
                         "song:request", "song:start", "song:skip", "song:finish"})

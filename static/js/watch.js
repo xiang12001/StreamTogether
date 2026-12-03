@@ -246,6 +246,8 @@ function renderHeading() {
   globalThis.StreamTogetherCategoryTag?.render?.(roomState);
   globalThis.StreamTogetherSidebar?.state?.(roomState);
   globalThis.StreamTogetherLatencyMode?.state?.(roomState);
+  // 延遲量測模式（measure-mode.js，#124）：主播開啟時切到精簡顯示；沒載入時不動作。
+  globalThis.StreamTogetherMeasure?.state?.(roomState);
   // 沒開播、斷線或舊版伺服器沒有開播時間時顯示「—」並停止計時。
   const elapsed = roomState.live ? elapsedSince(roomState.started_at, { offset: serverOffset }) : null;
   if (elapsed === null) uptime.stop();
@@ -1034,6 +1036,8 @@ globalThis.StreamTogetherSongs?.attachViewer?.({ socket, state: () => roomState 
 globalThis.StreamTogetherHype?.attach({ socket, live: () => (roomState.live ? roomState.stream_id : null) });
 // 應援棒人海（crowd-lightsticks.js，#114）：開關、每秒統計與畫面都在那個檔案；沒載入時不動作。
 globalThis.StreamTogetherCrowd?.attach?.({ socket });
+// 延遲量測模式（measure-mode.js）：主播按「讓觀眾重新連線以套用」時收到 measure:reconnect；沒載入時不動作。
+globalThis.StreamTogetherMeasure?.attach?.({ socket });
 // 點歌扣點或退點後更新送禮區的點數（伺服器回覆的餘額）。
 window.addEventListener("streamtogether:points", (event) => {
   if (!Number.isInteger(event.detail?.balance)) return;

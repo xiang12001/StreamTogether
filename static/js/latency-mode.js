@@ -83,7 +83,11 @@ export function captureTarget(choice) {
 
 /** getUserMedia／applyConstraints 的影像條件：ideal 只是盡量符合；resizeMode none 讓鏡頭用原生格式，瀏覽器不再縮放。 */
 export function captureVideoConstraints(choice) {
-  const target = captureTarget(choice);
+  return constraintsFor(captureTarget(choice));
+}
+
+/** 指定的解析度與幀率（{ width, height, fps }）對應的影像條件；延遲量測模式也用這個。 */
+export function constraintsFor(target) {
   return {
     width: { ideal: target.width }, height: { ideal: target.height },
     frameRate: { ideal: target.fps, max: target.fps }, resizeMode: "none",
@@ -208,6 +212,8 @@ export class LatencyModeHost {
     this.checkTimer = null;
     this.micTimer = null;
     this.checked = new WeakSet();
+    // 延遲量測模式（measure-mode.js）暫時指定的擷取；null 時照記住的選擇。
+    this.measure = null;
     for (const radio of elements.radios || []) {
       radio.checked = radio.value === this.choice.mode;
       radio.addEventListener("change", () => { if (radio.checked) void this.change({ mode: radio.value }); });
@@ -235,8 +241,30 @@ export class LatencyModeHost {
     return { latency_mode: this.choice.mode };
   }
 
+  // 實際要的解析度與幀率：延遲量測模式開著時用它指定的，否則照選擇。
+  target() {
+    return this.measure ?? captureTarget(this.choice);
+  }
+
   captureVideo() {
-    return captureVideoConstraints(this.choice);
+    return constraintsFor(this.target());
+  }
+
+  // 延遲量測模式：暫時改用指定的擷取（不改記住的選擇）；null 回到原本的設定。直播中用 applyConstraints 套用，不重新協商。
+  async setMeasure(target) {
+    this.measure = target ? Object.freeze({ width: target.width, height: target.height, fps: target.fps }) : null;
+    const camera = this.host?.live?.() ? this.host.camera?.() : null;
+    if (camera) {
+      try {
+        await camera.applyConstraints?.(constraintsFor(this.target()));
+      } catch {
+        this.message = "鏡頭不支援這個解析度或幀率，維持目前的格式。";
+      }
+      this.host.captureChanged?.();
+      await this.host.rebalance?.();
+    }
+    this.render();
+    return camera?.getSettings?.() ?? null;
   }
 
   captureAudio() {
@@ -350,7 +378,7 @@ export class LatencyModeHost {
     const camera = this.host.camera?.();
     if (camera && (before.resolution !== this.choice.resolution || before.fps !== this.choice.fps || before.mode !== this.choice.mode)) {
       try {
-        await camera.applyConstraints?.(captureVideoConstraints(this.choice));
+        await camera.applyConstraints?.(constraintsFor(this.target()));
       } catch {
         this.message = "鏡頭不支援這個解析度或幀率，維持目前的格式。";
       }
@@ -413,7 +441,7 @@ export class LatencyModeHost {
     }
     if (el.resolution) el.resolution.disabled = busy;
     if (el.fps) el.fps.disabled = busy;
-    const delay = effectDelayMs(this.host?.effects?.(), { relay: this.relay, fps: captureTarget(this.choice).fps });
+    const delay = effectDelayMs(this.host?.effects?.(), { relay: this.relay, fps: this.target().fps });
     if (el.effects) {
       const text = delay ? `目前的效果（濾鏡、頻譜、鏡頭小視窗或連麥）約增加 ${delay} ms 延遲；不需要時關掉延遲最低。` : "";
       if (el.effects.textContent !== text) el.effects.textContent = text;
@@ -429,6 +457,8 @@ export class LatencyModeViewer {
     this.receivers = new Set();
     this.mode = null;
     this.bufferNote = bufferNote;
+    // 延遲量測模式（measure-mode.js）：主播開啟時播放緩衝一律 0。
+    this.measure = false;
   }
 
   get current() {
@@ -436,7 +466,14 @@ export class LatencyModeViewer {
   }
 
   bufferMs() {
+    if (this.measure) return 0;
     return this.mode ? LATENCY_MODES[this.mode].viewerBufferMs : 0;
+  }
+
+  setMeasure(on) {
+    if (!!on === this.measure) return;
+    this.measure = !!on;
+    for (const receiver of [...this.receivers]) this.apply(receiver);
   }
 
   // watch.js 的 ontrack（已設好低延遲播放之後）：記住 receiver，套用目前模式的緩衝。

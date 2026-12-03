@@ -103,6 +103,9 @@ class LiveRoom:
     # AR 禮物特效（AR-GIFTS.md）：主播的 AR 正畫在送出的畫面上；觀眾頁據此把禮物改成精簡演出。
     # 由 live_info.py 的 arfx:state 更新；每一場從關閉開始。
     ar_effects: bool = False
+    # 延遲量測模式（LOW-LATENCY.md）：主播直接送鏡頭、用最快的擷取；觀眾頁據此切到精簡顯示。
+    # 由 live_info.py 的 measure:state 更新；每一場從關閉開始。
+    measure_mode: bool = False
     # 應援棒人海（crowd.py，CROWD-LIGHTSTICKS.md）：主播的總開關與顏色模式；由 crowd:state 更新，每一場從關閉開始。
     crowd_enabled: bool = False
     crowd_color: str = DEFAULT_CROWD_COLOR
@@ -214,6 +217,7 @@ class LiveRoom:
             "mic_enabled": self.mic_enabled,
             "screen_sharing": self.screen_sharing,
             "ar_effects": self.ar_effects,
+            "measure_mode": self.measure_mode,
             # 應援棒人海（crowd.py）：觀看頁據此決定畫不畫、用什麼顏色；人海的成員與動作另由 crowd:stats 每秒送。
             "crowd": {"enabled": self.crowd_enabled, "color": self.crowd_color},
             # 主播斷線寬限（#22）：觀看頁據此顯示「正在恢復」與倒數，不關閉仍可用的影音。
@@ -395,6 +399,7 @@ def register_webrtc_handlers(socketio):
         live_room.mic_enabled = False
         live_room.screen_sharing = False
         live_room.ar_effects = False
+        live_room.measure_mode = False
         live_room.crowd_enabled = False
         live_room.crowd_color = DEFAULT_CROWD_COLOR
         # 延遲測試跟著這一場結束；觀眾頁收到停播的 stream:state 會自行中斷測試。
@@ -528,6 +533,8 @@ def register_webrtc_handlers(socketio):
             live_room.screen_sharing = False
             # AR 禮物也從關閉開始；主播頁開播後若開著 AR，會送 arfx:state。
             live_room.ar_effects = False
+            # 延遲量測模式也從關閉開始；主播頁開播後若開著，會送 measure:state。
+            live_room.measure_mode = False
             # 應援棒人海也從關閉開始；主播頁開播後若開著，會送 crowd:state。
             live_room.crowd_enabled = False
             live_room.crowd_color = DEFAULT_CROWD_COLOR

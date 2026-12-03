@@ -45,6 +45,8 @@
     <script type="module" src="{{ url_for('static', filename='js/latency-mode.js') }}"></script>
     {# 3D 禮物特效（gift-fx.js，GIFT-3D.md）須在 watch.js 之前：它建立 globalThis.StreamTogetherGiftFx；Three.js 第一次需要時才載入。 #}
     <script type="module" src="{{ url_for('static', filename='js/gift-fx.js') }}"></script>
+    {# 延遲量測模式（measure-mode.js，#124）須在 watch.js 之前：它建立 globalThis.StreamTogetherMeasure。 #}
+    <script type="module" src="{{ url_for('static', filename='js/measure-mode.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/watch.js') }}"></script>
     {# 畫質徽章（#80）：沿用 watch.js 的 getStats 報告。 #}
     <script type="module" src="{{ url_for('static', filename='js/quality-badge.js') }}"></script>
@@ -70,6 +72,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/watch-layout.css') }}">
     {# 應援棒人海：在 watch-layout.css（疊加聊天欄讓位的變數）之後、polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/measure-mode.css') }}">
     {# 質感播放器（PREMIUM-PLAYER.md）：自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理。
        player-controls.js 只處理播放器的控制與顯示，不碰連線、Socket.IO 與送禮；樣式在 watch-layout.css、crowd-lightsticks.css 之後。 #}
     <script type="module" src="{{ url_for('static', filename='js/player-controls.js') }}"></script>
@@ -143,6 +146,8 @@
               <span class="badge badge-live"><span class="badge-on">LIVE</span><span class="badge-off">未開播</span></span>
               <span class="stage-viewers"><svg viewBox="0 0 24 24" width="16" height="16" focusable="false"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5Z"></path></svg><span id="stage-viewers">—</span></span>
             </div>
+            {# 延遲量測模式（measure-mode.js，#124）：主播開啟時顯示在影片上方中間；觀看頁同時切到精簡顯示。 #}
+            <span id="measure-badge" class="measure-badge" hidden>延遲量測模式</span>
             {# 畫質徽章（#80）：右上角「解析度 · 幀率 · 畫面延遲 · 聲音延遲 · 延遲模式」，由 quality-badge.js 每秒更新；
                齒輪選單可以關掉。延遲是估計值（網路單程＋接收緩衝＋解碼），完整延遲請看「實測延遲」。 #}
             <div id="quality-badge" class="quality-badge" title="估計值：網路單程（RTT/2）＋接收緩衝＋解碼，不含主播端的擷取與編碼；完整延遲請看下方「實測延遲」。" hidden></div>
