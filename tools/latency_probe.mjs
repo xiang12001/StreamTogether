@@ -15,7 +15,7 @@
 //     @540p60（合成鏡頭改用這個解析度與幀率）、@read=4（觀眾端每 4 格讀一次方塊，其餘只記 captureTime）、
 //     @fakecam（改用 Chrome 假鏡頭，只看內建延遲測試）、@noise=0.035（感光雜訊強度）、
 //     @view=compact／element／native（觀眾端精簡顯示、播放器全螢幕、影片原生全螢幕；要有畫面的 Chrome）、
-//     @vp8（觀眾連上前讓主播改用 VP8）。
+//     @vp8（觀眾連上前讓主播改用 VP8）、@measure（觀眾連上前開延遲量測模式）。
 //   其他：--headed=1（有畫面的 Chrome）、--viewer=1920x1080（觀看頁大小）、--host-real=1（主播用真的鏡頭，回合加 @fakecam）、
 //   --viewer-flags="…"（觀眾端 Chrome 的額外啟動旗標，例如實驗 2 的 --force-fieldtrials）。
 //   結果寫在 <結果資料夾>/<name>.json；用 tools/latency_summary.mjs 依回合分組列出中位數。
@@ -444,6 +444,13 @@ async function startBroadcast(spec) {
   await evaluate(host, "document.getElementById('start-broadcast').click(), true");
   await waitFor(host, "!document.getElementById('stop-broadcast').disabled", 30000);
   // @vp8：觀眾連上前讓主播改用 VP8（latency-mode.js 原本只在偵測到軟體 H.264 時這樣做）。
+  // @measure：觀眾連上前開延遲量測模式（主播頁的按鈕）；之後連上的觀眾直接套用（Opus 每包 10 ms、精簡顯示）。
+  if (spec.viewer.measure) {
+    await waitFor(host, "!!document.getElementById('measure-toggle') && !document.getElementById('measure-toggle').disabled", 15000);
+    await evaluate(host, "document.getElementById('measure-toggle').click(), true");
+    await waitFor(host, "document.getElementById('measure-toggle').textContent === '延遲量測模式：開'", 20000);
+    await sleep(1500);
+  }
   // 要等主播頁真的進入直播（live() 有值）才設定；開播中呼叫的 sync() 會把它重設回 H.264。
   if (spec.viewer.vp8) {
     await waitFor(host, "!!globalThis.StreamTogetherLatencyMode?.host?.live?.()", 15000);
