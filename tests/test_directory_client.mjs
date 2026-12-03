@@ -33,9 +33,14 @@ function element(tag = "div") {
 function nodes(node) { return [node, ...node.children.flatMap(nodes)]; }
 function byClass(node, className) { return nodes(node).find((item) => item.className.split(" ").includes(className)); }
 
-function directory(fetcher, search = "") {
+function directoryDocument() {
   const ids = Object.fromEntries(["directory-status", "directory-grid", "directory-empty", "directory-pagination"].map((id) => [id, element()]));
   const document = { visibilityState: "visible", createElement: element, getElementById: (id) => ids[id] };
+  return { ids, document };
+}
+
+function directory(fetcher, search = "") {
+  const { ids, document } = directoryDocument();
   const timers = new Map(), canceled = [];
   let sequence = 0;
   const options = { document, location: { origin, search }, fetcher,
@@ -93,6 +98,61 @@ test("觀看人數只顯示非負整數，分類不明時有預設文字", () =>
   }
   const card = renderChannelCard({ createElement: element }, sample({ viewers: 12, following: true }), origin);
   assert.equal(byClass(card, "muted").textContent, "科技 · 12 人觀看 · 已追蹤");
+});
+
+test("目錄的預設函式透過 globalThis 執行，並維持 15 秒輪詢", async () => {
+  const { fetch, setTimeout, clearTimeout } = globalThis;
+  const { ids, document } = directoryDocument();
+  const location = { origin, search: "?q=test" };
+  const timers = new Map();
+  const canceled = [];
+  const requests = [];
+  let sequence = 0;
+
+  try {
+    globalThis.fetch = async function (url) {
+      assert.equal(this, globalThis, "fetch receiver");
+      requests.push(url);
+      return response({ items: [sample()], total: 1, page: 1, pages: 1 });
+    };
+    globalThis.setTimeout = function (callback, delay) {
+      assert.equal(this, globalThis, "setTimeout receiver");
+      assert.equal(delay, 15000);
+      const id = ++sequence;
+      timers.set(id, callback);
+      return id;
+    };
+    globalThis.clearTimeout = function (id) {
+      assert.equal(this, globalThis, "clearTimeout receiver");
+      canceled.push(id);
+      timers.delete(id);
+    };
+
+    const controller = new DirectoryController({ document, location });
+    controller.start();
+    assert.deepEqual([...timers.keys()], [1]);
+    assert.deepEqual(requests, []);
+
+    controller.queue();
+    assert.equal(canceled.at(-1), 1);
+    assert.deepEqual([...timers.keys()], [2]);
+
+    const refresh = timers.get(2);
+    timers.delete(2);
+    refresh();
+    await turn();
+    assert.deepEqual(requests, ["/api/channels?q=test"]);
+    assert.equal(ids["directory-grid"].children[0].href, "/channels/ch-safe");
+    assert.deepEqual([...timers.keys()], [3]);
+
+    controller.stop();
+    assert.equal(canceled.at(-1), 3);
+    assert.equal(timers.size, 0);
+  } finally {
+    globalThis.fetch = fetch;
+    globalThis.setTimeout = setTimeout;
+    globalThis.clearTimeout = clearTimeout;
+  }
 });
 
 test("目錄重複 start 與並行 refresh 不會重複抓取", async () => {
