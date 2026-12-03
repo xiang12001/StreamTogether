@@ -260,6 +260,12 @@ const HOST_INJECT = String.raw`(() => {
     audio = { context, track: audioTrack };
     return audio;
   }
+  function cloneAudio(source) {
+    const track = source.clone();
+    track.getSettings = source.getSettings;
+    track.applyConstraints = source.applyConstraints;
+    return track;
+  }
   const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   // 保持一條真的（假裝置）擷取：瀏覽器才會在 getStats 回報編碼器名稱（只在擷取中的頁面公開）。
   let exposure = null;
@@ -277,7 +283,8 @@ const HOST_INJECT = String.raw`(() => {
       if (timer === null) timer = requestAnimationFrame(loop);
       out.addTrack(track);
     }
-    if (constraints.audio) out.addTrack((await makeAudio()).track);
+    // 每次給一條複製的軌道：演出模式等會重新取得麥克風、再停掉舊的，真的麥克風每次也是新軌道。
+    if (constraints.audio) out.addTrack(cloneAudio((await makeAudio()).track));
     return out;
   };
   navigator.mediaDevices.enumerateDevices = async () => [
