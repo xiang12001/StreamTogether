@@ -7,7 +7,6 @@
 from pathlib import Path
 import json
 import tempfile
-import time
 import unittest
 
 from app import create_app, socketio
@@ -28,8 +27,17 @@ OTHER_NAME = "觀眾乙"
 
 
 class FakeClock:
+    """測試用時鐘：從固定的 1000.0 開始，只有測試呼叫 advance 時才前進。
+
+    不用 time.monotonic() 當起點：CI 的虛擬機剛開機，起點常落在 2 的次方附近（例如 246.72…），
+    「起點 + 10 - 起點」會算成 9.99999999999997，限流與期限的邊界判斷就跟著起點變動。
+    冷卻秒數的進位另有測試刻意從大起點開始（COOLDOWN_CLOCK_STARTS）。
+    """
+
+    START = 1000.0
+
     def __init__(self):
-        self.now = time.monotonic()
+        self.now = self.START
 
     def __call__(self):
         return self.now
@@ -534,7 +542,8 @@ class CohostScenarios:
 
     # ===== 冷卻秒數 =====
     # 剩餘秒數 = (拒絕當下的時鐘 + 60) - 現在的時鐘。加 60 跨過 2 的次方時，和會少一個精確位元，
-    # 相減可能得到 60.00000000001455，舊算法無條件進位成 61；假時鐘從 time.monotonic() 開始，CI 上因此偶爾失敗。
+    # 相減可能得到 60.00000000001455，舊算法無條件進位成 61；以前共用的假時鐘從 time.monotonic() 開始，CI 上因此偶爾失敗。
+    # 共用的假時鐘現在從固定的 1000.0 開始，這兩個測試仍刻意從下面的大起點開始，檢查進位不受起點影響。
     # 起點由小到大、彼此相隔超過冷卻時間：123456.789 與 1_000_000.1 相減剛好 60；
     # 131040.123 與 1_048_570.123 在舊算法下立刻再試回 61、過 1 秒回 60。
     COOLDOWN_CLOCK_STARTS = (123456.789, 131040.123, 1_000_000.1, 1_048_570.123)
