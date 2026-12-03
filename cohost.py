@@ -13,6 +13,7 @@
 - #22（主播短暫斷線）進入寬限時呼叫 extensions["cohost_end"]（end_cohost）直接結束連麥。
 """
 
+import math
 import time
 from uuid import uuid4
 
@@ -76,8 +77,9 @@ class CohostState:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         now = lambda: self.clock()  # noqa: E731 - 限流器建立後仍跟著測試替換的時鐘
-        # sid → {user_id, name, token, key, at}；只登記登入的觀看頁。
+        # sid → {user_id, name, token, key, order}；只登記登入的觀看頁。
         self.presence = {}
+        self.registration_order = 0
         # 帳號 id → {sid, name, key, token, at}；依時間排序。
         self.requests = {}
         # 申請所屬的場次；換場時清空。
@@ -101,7 +103,8 @@ class CohostState:
         if left <= 0:
             self.cooldown.pop((user_id, kind), None)
             return 0
-        return int(left) + (0 if left == int(left) else 1)
+        # 期限與現在相減可能略大於完整冷卻時間（例如 60.00000000000001）。
+        return min(COOLDOWN_SECONDS, math.ceil(left))
 
     def start_cooldown(self, user_id, kind):
         self.cooldown[(user_id, kind)] = self.clock() + COOLDOWN_SECONDS
@@ -201,9 +204,12 @@ def register_cohost_handlers(socketio):
         )
 
     def register(member_sid, user, token_hash):
-        state().presence[member_sid] = {
+        cohost = state()
+        # 呼叫端持有房間鎖，同一時刻登記也有明確的順序。
+        cohost.registration_order += 1
+        cohost.presence[member_sid] = {
             "user_id": user["id"], "name": user["username"], "token": token_hash,
-            "key": author_key(user["id"]), "at": state().clock(),
+            "key": author_key(user["id"]), "order": cohost.registration_order,
         }
 
     def online(cohost, live_room):
@@ -213,7 +219,7 @@ def register_cohost_handlers(socketio):
         for sid, member in cohost.presence.items():
             if sid not in live_room.viewers or member["user_id"] in (live_room.broadcaster_user_id, guest_id):
                 continue
-            if member["user_id"] not in seen or member["at"] > seen[member["user_id"]]["at"]:
+            if member["user_id"] not in seen or member["order"] > seen[member["user_id"]]["order"]:
                 seen[member["user_id"]] = member
         return [{"guest": member["key"], "name": member["name"], "requested": user_id in cohost.requests}
                 for user_id, member in sorted(seen.items(), key=lambda item: item[1]["name"])]
@@ -391,7 +397,7 @@ def register_cohost_handlers(socketio):
         for sid, member in candidates:
             if requested and requested["sid"] == sid:
                 return sid, member
-        return max(candidates, key=lambda item: item[1]["at"])
+        return max(candidates, key=lambda item: item[1]["order"])
 
     @on("cohost:invite")
     @host_event

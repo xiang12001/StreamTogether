@@ -1,0 +1,60 @@
+name: StreamTogether regression
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run Python regression on isolated SQLite
+        shell: bash
+        env:
+          STREAMTOGETHER_TEST_MYSQL: '0'
+          DATABASE_BACKEND: sqlite
+          MULTIROOM_ENABLED: '0'
+          TURN_ENABLED: '0'
+          WEBRTC_STUN_URLS: ''
+          PYTHON_DOTENV_DISABLED: 'true'
+        run: |
+          test ! -e .env
+          test ! -L .env
+          test ! -e .flaskenv
+          test ! -L .flaskenv
+          export TMPDIR="$(mktemp -d "$RUNNER_TEMP/streamtogether-python.XXXXXX")"
+          export SQLITE_PATH="$TMPDIR/ci.sqlite3"
+          python -m pip check
+          timeout --signal=TERM --kill-after=10s 15m python -m unittest discover -s tests -v
+
+  javascript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run all Node.js tests
+        shell: bash
+        run: |
+          export TMPDIR="$(mktemp -d "$RUNNER_TEMP/streamtogether-node.XXXXXX")"
+          timeout --signal=TERM --kill-after=10s 8m node --test tests/*.mjs

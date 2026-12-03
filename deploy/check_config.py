@@ -90,6 +90,8 @@ def validate_settings(settings):
         errors.append("SESSION_COOKIE_SECURE：HTTPS 正式環境必須為 1。")
     if str(settings.get("DATABASE_BACKEND", "")).lower() != "mysql":
         errors.append("DATABASE_BACKEND：此正式部署範本使用 mysql，本機 SQLite 設定不需更改。")
+    elif settings.get("MULTIROOM_ENABLED") != "0":
+        errors.append("MULTIROOM_ENABLED：正式 MySQL 部署必須明確設定為 0（單房間）。")
     if settings.get("MYSQL_HOST") != "127.0.0.1":
         errors.append("MYSQL_HOST：此單機範本只允許 127.0.0.1，不對外連線 MySQL。")
     if str(settings.get("MYSQL_PORT", "3306")) != "3306":

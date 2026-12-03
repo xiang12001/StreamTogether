@@ -10,7 +10,7 @@ import zipfile
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "database.py",
+ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "database.py", "check.py",
               "gifts.py", "webrtc.py", "turn.py", "schema.sql", "schema.mysql.sql", "requirements.txt",
               "interactions.py", "interaction_store.py", "HOST-INTERACTIONS.md",
               "latency.py", "LATENCY-TEST.md", "quality.py", "VIEWER-QUALITY.md", "TWITCH-UI.md",
@@ -46,7 +46,7 @@ DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile"
                 "migrate_points_superchat.py", "rollback_points_superchat.py", "migrate_interactions.py")
 
 # 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
-PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "gifts.py", "webrtc.py", "turn.py",
+PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "check.py", "gifts.py", "webrtc.py", "turn.py",
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
                          "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py", "rooms.py",
                          "room_migration.py", "channel_migration.py",
@@ -60,6 +60,7 @@ PRODUCTION_DEPLOY_FILES = tuple(name for name in DEPLOY_FILES if name not in (
 PRODUCTION_ASSET_FILES = (
     "templates/index.html", "templates/chat.html", "templates/broadcast.html", "templates/watch.html",
     "templates/login.html", "templates/register.html", "templates/logout.html",
+    "templates/check.html", "static/js/check.js", "static/css/check.css",
     "templates/_account_nav.html", "templates/_chat_panel.html",
     "templates/_poll_panel.html",
     "templates/directory.html", "templates/channel_settings.html", "templates/channel_error.html",
