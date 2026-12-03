@@ -8,7 +8,6 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
-import time
 import unittest
 from uuid import uuid4
 
@@ -34,10 +33,16 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 
 
 class FakeClock:
-    """替換限流器的時鐘：從建立當下的 time.monotonic() 開始，只有測試呼叫 advance 時才前進。"""
+    """替換限流器的時鐘：從固定的 1000.0 開始，只有測試呼叫 advance 時才前進。
+
+    不用 time.monotonic() 當起點：CI 的虛擬機剛開機，起點常落在 2 的次方附近（例如 246.72…），
+    「起點 + 10 - 起點」會算成 9.99999999999997，限流與期限的邊界判斷就跟著起點變動。
+    """
+
+    START = 1000.0
 
     def __init__(self):
-        self.now = time.monotonic()
+        self.now = self.START
 
     def __call__(self):
         return self.now
