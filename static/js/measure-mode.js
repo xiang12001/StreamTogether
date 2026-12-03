@@ -3,7 +3,7 @@
  * 主播後台一鍵開關（預設關，不記住；停播時自動還原）：
  * - 直接送鏡頭：暫時關閉需要畫面合成的效果（濾鏡、AR 禮物、音樂頻譜、分享螢幕時的鏡頭小視窗），
  *   記住原本的狀態，關閉量測模式時還原。連麥與分享螢幕不會自動結束，只提示。
- * - 擷取：改成 MEASURE_CAPTURE（實驗結果見 docs/reports/latency-final-report.md）；鏡頭不支援時瀏覽器用最接近的格式，
+ * - 擷取：改成 MEASURE_CAPTURE（720p／30 fps，實驗結果見 docs/reports/latency-final-report.md）；鏡頭不支援時瀏覽器用最接近的格式，
  *   畫面上顯示實際拿到的解析度與幀率。不改「直播延遲」記住的選擇。
  * - 聲音：演出模式（關降噪與自動增益、Opus 每包 10 ms）；暫停背景音樂、麥克風音量 100%，聲音直接送麥克風、不經混音器。
  * - 需要重新協商才生效的設定（Opus 每包 10 ms）只影響新的連線：主播按「讓觀眾重新連線以套用」才通知觀眾
@@ -15,8 +15,10 @@
  */
 import { request } from "./webrtc-common.js";
 
-// 量測模式的擷取（實驗 1 決定，見報告）：目前 720p／60 fps；鏡頭不支援 60 fps 時瀏覽器給最接近的幀率（通常是 30）。
-export const MEASURE_CAPTURE = Object.freeze({ width: 1280, height: 720, fps: 60 });
+// 量測模式的擷取（實驗 1，docs/reports/latency-final-report.md 3.1）：720p／30 fps。合成畫面、1 位觀眾時 41.0 ms，
+// 540p60 48.9 ms、720p60 56.9 ms（60 fps 時觀眾端的接收緩衝比較大）。鏡頭不支援時瀏覽器給最接近的格式，畫面上顯示實際幀率。
+// RTP playout-delay（實驗 2）不採用：網頁無法讓送出端設定 min／max。
+export const MEASURE_CAPTURE = Object.freeze({ width: 1280, height: 720, fps: 30 });
 // 聲音：演出模式關降噪與自動增益；回音消除要不要關由實驗 3 決定（見報告），目前維持開啟。
 export const MEASURE_ECHO_CANCELLATION = true;
 // 觀看頁控制列：一般 3 秒（watch-ui.js 的 IDLE_DELAY_MS）、量測模式 1 秒淡出。

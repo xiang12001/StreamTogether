@@ -107,7 +107,7 @@ function hostSetup(t, { live = "s1", filter = "grayscale", music = true, micVolu
   const host = new MeasureModeHost(el, { send, doc, setTimer: () => 1, clearTimer: () => {} });
   host.attach({
     socket: {}, live: () => env.live, busy: () => false, preview: null,
-    camera: () => ({ getSettings: () => ({ width: 1280, height: 720, frameRate: 60 }) }),
+    camera: () => ({ getSettings: () => ({ width: 1280, height: 720, frameRate: 30 }) }),
     filter: {
       original: "original", current: () => env.filter,
       select: async (code) => { calls.push(["filter", code]); env.filter = code; },
@@ -136,7 +136,7 @@ test("開啟：通知伺服器，暫停需要畫面合成的效果、聲音不�
   assert.equal(setup.el.toggle.getAttribute("aria-pressed"), "true");
   assert.match(setup.el.status.textContent, /已開啟/);
   assert.equal(setup.el.capture.hidden, false);
-  assert.match(setup.el.capture.textContent, /1280×720，鏡頭設定 60 fps/);
+  assert.match(setup.el.capture.textContent, /1280×720，鏡頭設定 30 fps/);
 });
 
 test("關閉：通知伺服器後依相反順序還原，回到開啟前的濾鏡、AR、頻譜、小視窗、音樂、音量、演出模式與擷取", async (t) => {
@@ -208,10 +208,19 @@ test("「讓觀眾重新連線以套用」：送 measure:reconnect，顯示人�
   assert.match(failing.el.reconnectStatus.textContent, /太頻繁/);
 });
 
-test("擷取說明：實際幀率、鏡頭不支援 60 fps 時的退路、光線不足的提醒", () => {
-  assert.equal(captureText({ width: 1280, height: 720, frameRate: 60 }, 59.6), "擷取：1280×720，鏡頭設定 60 fps，實際約 60 fps。");
-  assert.match(captureText({ width: 1280, height: 720, frameRate: 30 }, 30), /鏡頭不支援 60 fps，已用最接近的 30 fps/);
-  assert.match(captureText({ width: 1280, height: 720, frameRate: 60 }, 41), /光線不足/);
+test("量測模式的擷取是實驗 1 的 720p／30 fps；不採用 playout-delay（網頁無法設定）", () => {
+  assert.deepEqual({ ...MEASURE_CAPTURE }, { width: 1280, height: 720, fps: 30 });
+  assert.ok(Object.isFrozen(MEASURE_CAPTURE));
+  assert.deepEqual(constraintsFor(MEASURE_CAPTURE), {
+    width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, resizeMode: "none",
+  });
+});
+
+test("擷取說明：實際幀率、鏡頭不支援時的退路、光線不足的提醒", () => {
+  assert.equal(captureText({ width: 1280, height: 720, frameRate: 30 }, 29.6), "擷取：1280×720，鏡頭設定 30 fps，實際約 30 fps。");
+  assert.match(captureText({ width: 640, height: 480, frameRate: 15 }, 15), /鏡頭不支援 30 fps，已用最接近的 15 fps/);
+  assert.match(captureText({ width: 1280, height: 720, frameRate: 30 }, 21), /光線不足/);
+  assert.match(captureText({ width: 1280, height: 720, frameRate: 60 }, 60, { width: 1280, height: 720, fps: 60 }), /實際約 60 fps。$/);
   assert.equal(captureText({}, null), "");
   assert.deepEqual(pendingNotes({}), []);
   assert.equal(pendingNotes({ cohost: true, sharing: true, echoOff: true }).length, 3);
