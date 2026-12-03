@@ -532,6 +532,44 @@ class CohostScenarios:
         chat = self.connect_chat(self.other_http)
         self.assertEqual([item["name"] for item in chat.get_received("/chat")], ["chat:history"])
 
+    # ===== 冷卻秒數 =====
+    # 剩餘秒數 = (拒絕當下的時鐘 + 60) - 現在的時鐘。加 60 跨過 2 的次方時，和會少一個精確位元，
+    # 相減可能得到 60.00000000001455，舊算法無條件進位成 61；假時鐘從 time.monotonic() 開始，CI 上因此偶爾失敗。
+    # 起點由小到大、彼此相隔超過冷卻時間：123456.789 與 1_000_000.1 相減剛好 60；
+    # 131040.123 與 1_048_570.123 在舊算法下立刻再試回 61、過 1 秒回 60。
+    COOLDOWN_CLOCK_STARTS = (123456.789, 131040.123, 1_000_000.1, 1_048_570.123)
+
+    def test_reject_cooldown_seconds_with_large_clock(self):
+        host, guest, state = self.setup_live()
+        clock = self.clock()
+        stream = {"stream_id": state["stream_id"]}
+        for start in self.COOLDOWN_CLOCK_STARTS:
+            with self.subTest(start=start):
+                clock.now = start
+                self.assertTrue(self.call(guest, "cohost:request", stream)["ok"])
+                key = self.sync(host, state)["requests"][0]["guest"]
+                self.assertTrue(self.call(host, "cohost:reject", {**stream, "guest": key})["ok"])
+                again = self.call(guest, "cohost:request", stream)
+                self.assertEqual(again["code"], "COOLDOWN")
+                self.assertEqual(again["retry_in"], COOLDOWN_SECONDS)
+                clock.advance(1)
+                self.assertEqual(self.call(guest, "cohost:request", stream)["retry_in"], COOLDOWN_SECONDS - 1)
+
+    def test_decline_cooldown_seconds_with_large_clock(self):
+        host, guest, state = self.setup_live()
+        clock = self.clock()
+        for start in self.COOLDOWN_CLOCK_STARTS:
+            with self.subTest(start=start):
+                clock.now = start
+                invited = self.invite(host, guest, state)
+                self.assertTrue(self.call(guest, "cohost:decline", {"invite_id": invited["invite_id"]})["ok"])
+                retry = {"stream_id": state["stream_id"], "guest": self.key(host, state)}
+                again = self.call(host, "cohost:invite", retry)
+                self.assertEqual(again["code"], "COOLDOWN")
+                self.assertEqual(again["retry_in"], COOLDOWN_SECONDS)
+                clock.advance(1)
+                self.assertEqual(self.call(host, "cohost:invite", retry)["retry_in"], COOLDOWN_SECONDS - 1)
+
 
 class DisabledCohostTests(unittest.TestCase):
     def setUp(self):

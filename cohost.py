@@ -95,15 +95,16 @@ class CohostState:
         self.event_limiter = SlidingWindowLimiter(*EVENT_LIMIT, clock=now)
 
     def cooling(self, user_id, kind):
-        """回傳剩餘冷卻秒數（無條件進位）；沒有冷卻時為 0。"""
+        """回傳剩餘冷卻秒數（先四捨五入到毫秒再無條件進位，最多 COOLDOWN_SECONDS）；沒有冷卻時為 0。"""
         until = self.cooldown.get((user_id, kind))
         if until is None:
             return 0
-        left = until - self.clock()
+        # 時鐘數值大時，期限與現在相減有浮點誤差（例如 60.00000000001455、59.00000000001455），
+        # 直接無條件進位會多出 1 秒；先四捨五入到毫秒去掉誤差。
+        left = round(until - self.clock(), 3)
         if left <= 0:
             self.cooldown.pop((user_id, kind), None)
             return 0
-        # 期限與現在相減可能略大於完整冷卻時間（例如 60.00000000000001）。
         return min(COOLDOWN_SECONDS, math.ceil(left))
 
     def start_cooldown(self, user_id, kind):
