@@ -51,10 +51,11 @@ class NameColorTests(unittest.TestCase):
     def test_palette_is_readable_on_every_dark_background(self):
         tokens = css_tokens()
         backgrounds = {name: tokens[name] for name in ("--bg", "--surface", "--surface-2")}
-        # 禮物通知行：--gold-soft 疊在聊天區底色上；禮物特效：media.css 的漸層兩端疊在黑色影片上。
-        backgrounds["gift-line"] = blend((245, 185, 66, 0.14), tokens["--bg"])
-        backgrounds["gift-alert-start"] = blend((42, 31, 69, 0.94), "#000000")
-        backgrounds["gift-alert-end"] = blend((24, 24, 31, 0.9), "#000000")
+        # 質感主題（PREMIUM-THEME.md）後：禮物通知行是淡金漸層膠囊，取最金的一端疊在聊天區底色上；
+        # 禮物特效是半透明玻璃卡片（premium.css），取最亮的情況：疊在白色的影片畫面上。
+        backgrounds["gift-line"] = blend((233, 199, 123, 0.14), tokens["--bg"])
+        backgrounds["gift-alert-on-white-video"] = blend((18, 14, 28, 0.88), "#ffffff")
+        backgrounds["gift-alert-on-black-video"] = blend((18, 14, 28, 0.88), "#000000")
         # 帳號顏色與訪客（舊匿名訊息）的灰色都要在每種底色上至少 5:1（WCAG AA 一般文字為 4.5:1）。
         for color in (*NAME_COLORS, tokens["--text-muted"]):
             for name, background in backgrounds.items():
@@ -63,9 +64,13 @@ class NameColorTests(unittest.TestCase):
         self.assertGreaterEqual(contrast("#ffffff", tokens["--broadcaster"]), 4.5, "主播徽章的白字")
 
     def test_alert_background_in_test_matches_media_css(self):
-        media = (BASE_DIR / "static/css/media.css").read_text(encoding="utf-8")
-        self.assertIn("rgba(42, 31, 69, 0.94), rgba(24, 24, 31, 0.9)", media,
-                      "禮物特效底色改了，請同步更新上面的對比測試")
+        # 禮物特效與禮物通知行的底色現在由 premium.css 決定（在 media.css、chat.css 之後載入）。
+        premium = (BASE_DIR / "static/css/premium.css").read_text(encoding="utf-8")
+        alert = premium.split(".live-page .gift-alert {", 1)[1].split("}", 1)[0]
+        self.assertIn("background: rgba(18, 14, 28, 0.88);", alert, "禮物特效底色改了，請同步更新上面的對比測試")
+        line = premium.split(".chat-message.chat-gift {", 1)[1].split("}", 1)[0]
+        self.assertIn("rgba(233, 199, 123, 0.14), rgba(233, 199, 123, 0.04)", line,
+                      "禮物通知行底色改了，請同步更新上面的對比測試")
 
     def test_palette_format_matches_frontend_checks(self):
         self.assertEqual(len(set(NAME_COLORS)), len(NAME_COLORS))

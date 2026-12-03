@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
+<!-- 直播分類封面（PREMIUM-THEME.md）：聊天：兩個對話泡泡。照 docs/design/premium/Home.dc.html，深色底 #0F0A1C、分類光色 #2DD4BF。 -->
+<rect width="300" height="400" fill="#0F0A1C"/>
+<defs>
+<radialGradient id="glow" cx="50%" cy="40%" r="60%">
+<stop offset="0" stop-color="#2DD4BF" stop-opacity="0.45"/>
+<stop offset="1" stop-color="#0F0A1C" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect width="300" height="400" fill="url(#glow)"/>
+<g fill="none" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+<path d="M70 104h112a20 20 0 0 1 20 20v52a20 20 0 0 1-20 20h-58l-32 26v-26H70a20 20 0 0 1-20-20v-52a20 20 0 0 1 20-20z" stroke="#F0FDFA"/>
+<path d="M206 160h24a20 20 0 0 1 20 20v48a20 20 0 0 1-20 20h-12v24l-28-24h-50a20 20 0 0 1-20-20v-8" stroke="#5EEAD4"/>
+</g>
+<g fill="#F0FDFA">
+<circle cx="96" cy="150" r="7"/>
+<circle cx="126" cy="150" r="7"/>
+<circle cx="156" cy="150" r="7"/>
+</g>
+</svg>

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>觀看頁・淺色</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F3F1F7}
+a{color:#6D28D9;text-decoration:none}a:hover{color:#4C1D95}
+button{font-family:inherit;cursor:pointer}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+</style>
+</helmet>
+<div style="min-height: 980px; background: #F3F1F7; color: #120E1C; font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif; display: flex; flex-direction: column">
+
+<header style="height: 64px; display: flex; align-items: center; gap: 28px; padding: 0 24px; border-bottom: 1px solid rgba(30,16,60,0.08); background: rgba(243,241,247,0.85); backdrop-filter: blur(20px)">
+<a href="#" style="display: flex; align-items: center; gap: 10px; color: #120E1C">
+<span style="width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, {{accent}}, #E879F9); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(139,92,246,0.45)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="#fff"></path></svg></span>
+<span style="font-weight: 800; font-size: 17px; letter-spacing: -0.02em">StreamTogether</span>
+</a>
+<nav style="display: flex; gap: 4px; font-size: 14px; font-weight: 500">
+<a href="#" style="color: #5E5870; padding: 8px 14px; border-radius: 8px">首頁</a>
+<a href="#" style="color: #120E1C; padding: 8px 14px; border-radius: 8px; background: rgba(30,16,60,0.08)">觀看直播</a>
+<a href="#" style="color: #5E5870; padding: 8px 14px; border-radius: 8px">聊天室</a>
+</nav>
+<div style="flex: 1"></div>
+<button type="button" aria-label="切換黑色主題" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(30,16,60,0.12); background: #FFFFFF; color: #5E5870; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"></path></svg></button>
+<button type="button" style="height: 40px; padding: 0 18px; border-radius: 10px; border: 0; color: #fff; font-weight: 600; font-size: 14px; background: linear-gradient(135deg, {{accent}}, #A855F7); box-shadow: 0 6px 24px rgba(139,92,246,0.35), inset 0 1px 0 rgba(255,255,255,0.25)">開始直播</button>
+<span style="width: 36px; height: 36px; border-radius: 50%; background: #EDE9FE; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; color: #6D28D9">明</span>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; gap: 24px; padding: 24px">
+
+<aside style="flex: 0 0 220px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.12em; color: #7D7690">正在直播</div>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: #FFFFFF; border: 1px solid rgba(30,16,60,0.08); box-shadow: 0 4px 16px rgba(30,16,60,0.06); color: #120E1C">
+<span style="width: 40px; height: 40px; border-radius: 50%; padding: 2px; background: linear-gradient(135deg, #FF375F, #E879F9); display: flex"><span style="flex: 1; border-radius: 50%; background: #EDE9FE; border: 2px solid #F3F1F7; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; color: #5B21B6">示</span></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; font-weight: 600">示範主播</span><span style="display: block; font-size: 12px; color: #5E5870">唱歌</span></span>
+<span style="font-size: 12px; color: #5E5870; display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #FF375F"></span>23</span>
+</a>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.12em; color: #7D7690; margin-top: 10px">分類</div>
+<div style="display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: #5E5870">
+<a href="#" style="color: #120E1C; padding: 8px 10px; border-radius: 8px">唱歌</a>
+<a href="#" style="color: #5E5870; padding: 8px 10px; border-radius: 8px">樂器演奏</a>
+<a href="#" style="color: #5E5870; padding: 8px 10px; border-radius: 8px">聊天</a>
+<a href="#" style="color: #5E5870; padding: 8px 10px; border-radius: 8px">遊戲</a>
+</div>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+<div style="position: relative">
+<sc-if value="{{ambient}}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; inset: -40px -30px -20px -30px; background: radial-gradient(ellipse at 30% 40%, rgba(124,58,237,0.55), transparent 60%), radial-gradient(ellipse at 75% 60%, rgba(232,121,249,0.35), transparent 60%); filter: blur(50px); opacity: 0.45; pointer-events: none"></div>
+</sc-if>
+<div style="position: relative; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; color: #FFFFFF; background: #050307; box-shadow: 0 0 0 1px rgba(30,16,60,0.08), 0 30px 70px rgba(46,16,101,0.28)">
+<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%" aria-hidden="true">
+<defs>
+<radialGradient id="haze" cx="50%" cy="38%" r="62%"><stop offset="0" stop-color="#7C3AED" stop-opacity="0.6"></stop><stop offset="0.55" stop-color="#2E1065" stop-opacity="0.35"></stop><stop offset="1" stop-color="#050307" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F5F3FF" stop-opacity="0.6"></stop><stop offset="1" stop-color="#C4B5FD" stop-opacity="0"></stop></linearGradient>
+<radialGradient id="spot" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#EDE9FE" stop-opacity="0.55"></stop><stop offset="1" stop-color="#7C3AED" stop-opacity="0"></stop></radialGradient>
+<pattern id="sticks" width="46" height="130" patternUnits="userSpaceOnUse"><circle cx="23" cy="34" r="17" fill="#A78BFA" opacity="0.22"></circle><rect x="18" y="16" width="10" height="34" rx="5" fill="#D8CCFF"></rect><rect x="21" y="48" width="4" height="70" rx="2" fill="#1A1033"></rect></pattern>
+</defs>
+<rect width="1600" height="900" fill="#07040D"></rect>
+<rect width="1600" height="900" fill="url(#haze)"></rect>
+<polygon points="360,0 500,0 900,760 630,760" fill="url(#beam)" opacity="0.45"></polygon>
+<polygon points="1100,0 1240,0 970,760 700,760" fill="url(#beam)" opacity="0.35"></polygon>
+<ellipse cx="800" cy="726" rx="380" ry="72" fill="url(#spot)"></ellipse>
+<g stroke="#E9E4FF" stroke-width="6" fill="none" stroke-linecap="round"><line x1="800" y1="372" x2="800" y2="716"></line><line x1="800" y1="716" x2="742" y2="764"></line><line x1="800" y1="716" x2="858" y2="764"></line></g>
+<rect x="785" y="318" width="30" height="58" rx="15" fill="#F5F3FF"></rect>
+<rect x="0" y="752" width="1600" height="148" fill="url(#sticks)"></rect>
+</svg>
+
+<div style="position: absolute; top: 16px; left: 16px; display: flex; gap: 8px">
+<span style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; background: #FF375F; font-size: 12px; font-weight: 700; letter-spacing: 0.08em"><span style="width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: pulse 1.6s infinite"></span>LIVE</span>
+<span style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; background: rgba(0,0,0,0.45); backdrop-filter: blur(10px); font-size: 12px; font-weight: 600"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path></svg>23</span>
+</div>
+
+<div style="position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 10px 18px 10px 12px; border-radius: 16px; background: rgba(18,14,28,0.7); backdrop-filter: blur(18px); border: 1px solid rgba(233,199,123,0.35); box-shadow: 0 12px 40px rgba(0,0,0,0.5), 0 0 30px rgba(233,199,123,0.15)">
+<span style="width: 44px; height: 44px; border-radius: 12px; background: radial-gradient(circle at 50% 40%, rgba(247,227,181,0.35), transparent 70%); display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.5 3.5L12 5l4.5 6.5L21 8l-2 10H5z" fill="#E9C77B" stroke="#F7E3B5" stroke-width="1"></path></svg></span>
+<span><span style="display: block; font-size: 12px; color: #C9C3D9">觀眾小美 送出</span><span style="display: block; font-size: 18px; font-weight: 800; background: linear-gradient(90deg, #F7E3B5, #D4A651); -webkit-background-clip: text; background-clip: text; color: transparent">皇冠・NT$500</span></span>
+<span style="font-size: 22px; font-weight: 800; font-style: italic; color: #F7E3B5">×2</span>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 12px; background: linear-gradient(transparent, rgba(0,0,0,0.75)); display: flex; align-items: center; gap: 6px">
+<button type="button" aria-label="暫停" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg></button>
+<button type="button" aria-label="音量" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"></path><path d="M16.5 8.5a5 5 0 0 1 0 7"></path></svg></button>
+<span style="width: 72px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.25)"><span style="display: block; width: 70%; height: 4px; border-radius: 2px; background: #fff"></span></span>
+<span style="font-size: 13px; font-weight: 600; margin-left: 10px; font-variant-numeric: tabular-nums; color: #EDEDF2">1:24:08</span>
+<span style="flex: 1"></span>
+<button type="button" aria-label="彈幕" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: rgba(255,255,255,0.12); color: #fff; display: flex; align-items: center; justify-content: center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path></svg></button>
+<button type="button" aria-label="字幕" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: rgba(255,255,255,0.12); color: #fff; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M10 10.5a2 2 0 1 0 0 3M17 10.5a2 2 0 1 0 0 3"></path></svg></button>
+<button type="button" aria-label="禮物特效" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="9" width="18" height="12" rx="2"></rect><path d="M12 9v12M3 13h18M12 9c-2-4-6-4-6-1s4 1 6 1c2 0 6 2 6-1s-4-3-6 1"></path></svg></button>
+<button type="button" aria-label="設定" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg></button>
+<button type="button" aria-label="劇場模式" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M15 5v14"></path></svg></button>
+<button type="button" aria-label="全螢幕" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></button>
+</div>
+</div>
+</div>
+
+<section style="display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 4px 4px 0">
+<span style="width: 64px; height: 64px; border-radius: 50%; padding: 3px; background: linear-gradient(135deg, #FF375F, #E879F9, {{accent}}); display: flex; flex: none"><span style="flex: 1; border-radius: 50%; background: #EDE9FE; border: 3px solid #F3F1F7; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 800; color: #5B21B6">示</span></span>
+<div style="flex: 1; min-width: 260px">
+<h1 style="margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.25">週三夜晚・不插電翻唱</h1>
+<div style="margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 14px; color: #5E5870">
+<span style="color: #6D28D9; font-weight: 600">示範主播</span>
+<span style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(109,40,217,0.22); background: rgba(139,92,246,0.10); color: #5B21B6; font-size: 12px; font-weight: 600"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>唱歌</span>
+<span style="font-variant-numeric: tabular-nums">已直播 1:24:08</span>
+</div>
+</div>
+<div style="display: flex; gap: 10px">
+<button type="button" style="height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(30,16,60,0.12); background: #FFFFFF; box-shadow: 0 1px 2px rgba(30,16,60,0.06); color: #120E1C; font-size: 14px; font-weight: 600">分享</button>
+<button type="button" style="height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(30,16,60,0.12); background: #FFFFFF; box-shadow: 0 1px 2px rgba(30,16,60,0.06); color: #120E1C; font-size: 14px; font-weight: 600">申請上台</button>
+<button type="button" style="height: 44px; padding: 0 20px; border-radius: 12px; border: 0; color: #fff; font-size: 14px; font-weight: 700; background: linear-gradient(135deg, {{accent}}, #C026D3); box-shadow: 0 8px 28px rgba(168,85,247,0.4), inset 0 1px 0 rgba(255,255,255,0.25); display: flex; align-items: center; gap: 8px"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="9" width="18" height="12" rx="2"></rect><path d="M12 9v12M3 13h18"></path></svg>送禮</button>
+</div>
+</section>
+
+<section style="display: flex; align-items: center; gap: 16px; padding: 16px 18px; border-radius: 16px; background: #FFFFFF; border: 1px solid rgba(30,16,60,0.08); box-shadow: 0 4px 16px rgba(30,16,60,0.05)">
+<span style="font-size: 13px; font-weight: 700; letter-spacing: 0.04em; background: linear-gradient(90deg, #A21CAF, #A86B12); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap">熱度列車 LV.3</span>
+<span style="flex: 1; height: 8px; border-radius: 4px; background: rgba(30,16,60,0.08); overflow: hidden"><span style="display: block; width: 68%; height: 8px; border-radius: 4px; background: linear-gradient(90deg, {{accent}}, #E879F9, #E9C77B); box-shadow: 0 0 16px rgba(232,121,249,0.6)"></span></span>
+<span style="font-size: 13px; color: #5E5870; font-variant-numeric: tabular-nums; white-space: nowrap">再 NT$320 升級</span>
+</section>
+</main>
+
+<aside style="flex: 1 1 320px; max-width: 360px; min-height: 760px; display: flex; flex-direction: column; border-radius: 18px; background: #FBFAFD; border: 1px solid rgba(30,16,60,0.08); box-shadow: 0 20px 50px rgba(46,16,101,0.10); overflow: hidden">
+<div style="height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; border-bottom: 1px solid rgba(30,16,60,0.08)">
+<span style="font-size: 15px; font-weight: 700">聊天室</span>
+<button type="button" aria-label="收起聊天室" style="width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: #5E5870; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M13 6l6 6-6 6M5 6l6 6-6 6"></path></svg></button>
+</div>
+<div style="margin: 12px 14px 0; padding: 10px 12px; border-radius: 12px; background: rgba(139,92,246,0.08); border: 1px solid rgba(109,40,217,0.2); font-size: 13px; line-height: 1.5; color: #4C1D95"><span style="font-weight: 700; color: #6D28D9">置頂</span>　今晚歌單：晴天、小幸運、告白氣球</div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; font-size: 14px; line-height: 1.55">
+<div><span style="font-weight: 700; color: #A21CAF">觀眾小美</span><span style="color: #2B2638">　晚安～剛下班就趕來了</span></div>
+<div><span style="font-weight: 700; color: #1D4ED8">觀眾小明</span><span style="color: #2B2638">　今天畫面好清楚</span></div>
+<div style="display: flex; gap: 6px; align-items: baseline"><span style="font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 5px; background: #FF375F; color: #fff">主播</span><span><span style="font-weight: 700; color: #6D28D9">示範主播</span><span style="color: #2B2638">　謝謝大家！下一首是晴天</span></span></div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: linear-gradient(90deg, rgba(212,166,81,0.18), rgba(212,166,81,0.05)); border: 1px solid rgba(168,107,18,0.3)"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.5 3.5L12 5l4.5 6.5L21 8l-2 10H5z" fill="#C48A2C"></path></svg><span style="font-size: 13px"><span style="font-weight: 700; color: #8A5A12">觀眾小美</span><span style="color: #6B4E1F">　送出皇冠 ×2・NT$1,000</span></span></div>
+<div><span style="font-weight: 700; color: #15803D">阿哲</span><span style="color: #2B2638">　這首好好聽，單曲循環</span></div>
+<div><span style="font-weight: 700; color: #1D4ED8">觀眾小明</span><span style="color: #2B2638">　+1 副歌直接起雞皮疙瘩</span></div>
+</div>
+<div style="padding: 14px; border-top: 1px solid rgba(30,16,60,0.08); display: flex; gap: 8px">
+<label style="flex: 1; display: flex; align-items: center; height: 44px; padding: 0 12px; border-radius: 12px; background: #F3F1F7; border: 1px solid rgba(30,16,60,0.10)"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">聊天訊息</span><input type="text" placeholder="說點什麼…" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #120E1C; font-size: 14px; font-family: inherit"></label>
+<button type="button" aria-label="送禮" style="width: 44px; height: 44px; border-radius: 12px; border: 1px solid rgba(168,107,18,0.35); background: rgba(212,166,81,0.12); color: #A86B12; display: flex; align-items: center; justify-content: center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3" y="9" width="18" height="12" rx="2"></rect><path d="M12 9v12M3 13h18M12 9c-2-4-6-4-6-1s4 1 6 1c2 0 6 2 6-1s-4-3-6 1"></path></svg></button>
+<button type="button" aria-label="送出訊息" style="width: 44px; height: 44px; border-radius: 12px; border: 0; color: #fff; background: linear-gradient(135deg, {{accent}}, #A855F7); display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12l16-8-6 16-2-6z"></path></svg></button>
+</div>
+</aside>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#8B5CF6","options":["#8B5CF6","#6366F1","#EC4899","#14B8A6"]},"ambient":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accent: this.props.accent ?? '#8B5CF6', ambient: this.props.ambient ?? true };
+  }
+}
+</script>
+</body>
+</html>

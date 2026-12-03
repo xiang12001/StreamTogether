@@ -88,8 +88,10 @@ class CohostScenarios:
         self.assertTrue(hello["ok"], hello)
         return client
 
-    def setup_live(self):
+    def setup_live(self, *, clock_start=None):
         host = self.connect(self.host_http)
+        if clock_start is not None:
+            self.clock().now = clock_start
         state = self.go_live(host)
         guest = self.viewer(self.guest_http)
         joined = self.received(host, "viewer:joined")
@@ -235,6 +237,8 @@ class CohostScenarios:
     def test_reject_starts_cooldown(self):
         host, guest, state = self.setup_live()
         clock = self.clock()
+        start = 4.285714285714286
+        clock.now = start
         stream = {"stream_id": state["stream_id"]}
         self.assertTrue(self.call(guest, "cohost:request", stream)["ok"])
         key = self.sync(host, state)["requests"][0]["guest"]
@@ -244,7 +248,11 @@ class CohostScenarios:
         again = self.call(guest, "cohost:request", stream)
         self.assertEqual(again["code"], "COOLDOWN")
         self.assertEqual(again["retry_in"], COOLDOWN_SECONDS)
-        clock.advance(COOLDOWN_SECONDS + 1)
+        clock.now = start + COOLDOWN_SECONDS - 0.25
+        almost_ready = self.call(guest, "cohost:request", stream)
+        self.assertEqual(almost_ready["code"], "COOLDOWN")
+        self.assertEqual(almost_ready["retry_in"], 1)
+        clock.now = start + COOLDOWN_SECONDS
         self.assertTrue(self.call(guest, "cohost:request", stream)["ok"])
 
     def test_request_rate_limit_counts_only_new_requests(self):
@@ -380,7 +388,7 @@ class CohostScenarios:
         self.invite(host, guest, state)
 
     def test_only_invited_connection_can_accept(self):
-        host, guest, state = self.setup_live()
+        host, guest, state = self.setup_live(clock_start=10.0)
         other = self.viewer(self.other_http)
         second_tab = self.viewer(self.guest_http)
         invited = self.invite(host, second_tab, state)
@@ -391,6 +399,18 @@ class CohostScenarios:
                          "GUEST_REQUIRED")
         self.assertEqual(self.call(second_tab, "cohost:accept", {"invite_id": "別的"})["code"], "INVITE_EXPIRED")
         self.assertTrue(self.call(second_tab, "cohost:accept", {"invite_id": invited["invite_id"]})["ok"])
+
+    def test_requesting_tab_has_priority_over_newer_connection(self):
+        host, requesting_tab, state = self.setup_live(clock_start=10.0)
+        stream = {"stream_id": state["stream_id"]}
+        self.assertTrue(self.call(requesting_tab, "cohost:request", stream)["ok"])
+        newer_tab = self.viewer(self.guest_http)
+
+        invite = self.invite(host, requesting_tab, state)
+        self.assertEqual(self.received(newer_tab, "cohost:invited"), [])
+        payload = {"invite_id": invite["invite_id"]}
+        self.assertEqual(self.call(newer_tab, "cohost:accept", payload)["code"], "GUEST_REQUIRED")
+        self.assertTrue(self.call(requesting_tab, "cohost:accept", payload)["ok"])
 
     def test_invite_requires_online_member_and_not_self(self):
         host, guest, state = self.setup_live()
