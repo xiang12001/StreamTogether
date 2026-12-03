@@ -354,7 +354,8 @@ test("舊 response 的延遲 JSON 不覆寫新卡片、分頁或替換新 timer"
   json.resolve({ items: [sample({ slug: "ch-old" })], total: 99, page: 1, pages: 9 });
   await oldJob;
   assert.equal(page.ids["directory-grid"].children[0].href, "/channels/ch-new");
-  assert.equal(page.ids["directory-status"].textContent, "共 1 個頻道 · 每頁最多 24 個");
+  // 目錄狀態拿掉了「每頁最多 24 個」（PREMIUM-PLAYER.md）；仍是新 response 的 1 個，不是舊 response 的 99 個。
+  assert.equal(page.ids["directory-status"].textContent, "共 1 個頻道");
   assert.equal(page.ids["directory-pagination"].children, pagination);
   assert.deepEqual([...page.timers.keys()], timerIds);
   const previous = new URL(pagination[0].href, origin);

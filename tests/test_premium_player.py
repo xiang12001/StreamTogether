@@ -142,24 +142,38 @@ class PremiumPlayerPageTests(unittest.TestCase):
                                'class="details-top"'):
                     self.assertIn(marker, details)
 
-    def test_watch_chat_is_tidied_but_other_pages_keep_their_chat(self):
-        user = self.pages["user"]
-        chat = user.split('id="watch-chat"', 1)[1].split('<div class="watch-details">', 1)[0]
+    def assert_tidy_chat(self, chat, username):
         self.assertNotIn("history-note", chat)
+        self.assertNotIn("進入時載入最近 50 則", chat)
         self.assertNotIn("chat-account", chat)
-        self.assertIn('placeholder="以 premium_viewer 的身分聊天…"', chat)
+        self.assertNotIn("發言帳號", chat)
+        self.assertIn(f'placeholder="以 {username} 的身分聊天…"', chat)
         self.assertIn('<p id="message-help" class="visually-hidden">', chat, "操作說明只留給螢幕閱讀器")
         self.assertIn('<output id="character-count" for="content">0 / 200 字</output>', chat)
+        # 連線狀態與字數由 data-tidy 決定顯示（premium.css、chat-tidy.js）。
+        self.assertIn('<p id="connection-status" class="connection-status" role="status" data-tidy="true">', chat)
+        self.assertIn(f'<form id="chat-form" data-username="{username}" data-tidy="true">', chat)
+
+    def test_watch_and_chat_pages_tidy_the_chat(self):
+        user = self.pages["user"]
+        chat = user.split('id="watch-chat"', 1)[1].split('<div class="watch-details">', 1)[0]
+        self.assert_tidy_chat(chat, "premium_viewer")
         # 送禮選單：底部說明縮成一行；餘額列不再重複。
         popover = chat.split('id="gift-panel"', 1)[1].split("</section>", 1)[0]
         self.assertIn('<p class="stats-note gift-demo-note">Demo 模擬金額，不會真的付款</p>', popover)
         self.assertNotIn("demo-money-note", popover)
         self.assertNotIn("每個帳號預設", popover)
-        # 聊天室頁（/chat）沒有 tidy_chat：說明與發言帳號照舊。
+        # 聊天室頁（/chat）比照觀看頁整理，字數顯示共用 chat-tidy.js。
         page = login_user(self.app, username="chat_page_viewer").get("/chat").get_data(as_text=True)
-        self.assertIn("history-note", page)
-        self.assertIn("發言帳號", page)
-        self.assertIn("想說些什麼？輸入 @ 可以提及最近發言的人", page)
+        self.assert_tidy_chat(page.split('class="chat-shell"', 1)[1], "chat_page_viewer")
+        self.assertNotIn("想說些什麼？輸入 @ 可以提及最近發言的人", page)
+        for html in (page, user):
+            with self.subTest(page="chat" if html is page else "watch"):
+                self.assertEqual(html.split("</head>", 1)[0].count("js/chat-tidy.js"), 1)
+        # 觀看頁的訪客沒有發言表單（/chat 要先登入），連線狀態照樣只在沒連上時顯示。
+        guest = self.pages["guest"]
+        self.assertIn('<p id="connection-status" class="connection-status" role="status" data-tidy="true">', guest)
+        self.assertNotIn('id="chat-form"', guest)
 
     def test_page_scripts_only_gain_hooks(self):
         watch = read("static/js/watch.js")
@@ -194,8 +208,8 @@ class PremiumPlayerPageTests(unittest.TestCase):
 
     def test_release_package_includes_new_files(self):
         package = read("deploy/package_release.py")
-        for name in ("static/js/player-controls.js", "static/js/ambient-light.js", "static/css/premium-player.css",
-                     "PREMIUM-PLAYER.md"):
+        for name in ("static/js/player-controls.js", "static/js/ambient-light.js", "static/js/chat-tidy.js",
+                     "static/css/premium-player.css", "PREMIUM-PLAYER.md"):
             with self.subTest(name=name):
                 self.assertIn(f'"{name}"', package)
 
@@ -228,9 +242,11 @@ class PremiumPlayerStyleTests(unittest.TestCase):
         self.assertRegex(css, r'#watch-page:not\(\[data-stats="on"\]\) \.crowd-layer:not\(\[data-sims="on"\]\) \.crowd-metrics \{\s*display: none;')
         self.assertIn('.stage-alert:not(:has(#watch-status[data-link="down"])) #retry-watch', css)
         self.assertIn('.stage-media-state:is([data-camera="false"], [data-mic="false"])', css)
-        self.assertRegex(css, r'\.watch-chat #connection-status\[data-connected="true"\] \{\s*display: none;')
-        self.assertIn('.watch-chat .composer-footer:not(:has(#character-count[data-show="true"]))', css)
+        # 聊天室整理與聊天室頁共用，在 premium.css（兩頁都載入）。
         premium = read("static/css/premium.css")
+        self.assertRegex(premium, r'#connection-status\[data-tidy="true"\]\[data-connected="true"\] \{\s*display: none;')
+        self.assertIn('#chat-form[data-tidy="true"] .composer-footer:not(:has(#character-count[data-show="true"]))', premium)
+        self.assertNotIn("#connection-status", css)
         self.assertRegex(premium, r"\.chat-gift \.gift-line-icon \{\s*display: none;")
         self.assertRegex(premium, r"\.chat-gift \.gift-line-amount \{\s*white-space: nowrap;")
 
@@ -247,10 +263,6 @@ class PremiumPlayerStyleTests(unittest.TestCase):
         self.assertNotIn(".player-bar", watch)
         self.assertNotIn("--bar-icon", watch)
         self.assertNotIn("--bar-icon", read("static/css/player-fullscreen.css"))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class StudioPreviewToggleTests(unittest.TestCase):
@@ -316,3 +328,79 @@ class HomeCleanupTests(unittest.TestCase):
         response = self.app.test_client().get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json().get("status"), "ok")
+
+
+class ReviewFollowupTests(unittest.TestCase):
+    """#120 審查後補的項目：齒輪圖示、首頁縮圖的留白、其他頁面的技術說明。"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.app = create_app({
+            "TESTING": True, "SECRET_KEY": "premium-player-test-only-key", "DATABASE_BACKEND": "sqlite",
+            "SQLITE_PATH": str(Path(directory.name) / "premium-player-followup.sqlite3"),
+        })
+
+    def test_settings_icon_is_a_gear_not_a_sun(self):
+        icons = read("templates/_icons.html")
+        self.assertEqual(icons.count("'gear':"), 1, "全站的「設定」共用同一個圖示")
+        page = self.app.test_client().get("/watch").get_data(as_text=True)
+        summary = page.split('<summary class="quality-gear control-button"', 1)[1].split("</summary>", 1)[0]
+        # 有齒的圓環（8 個齒，每個齒頂一段圓弧）＋中心圓；不再是圓心加 8 條放射線。
+        self.assertEqual(summary.count("A10.2 10.2 0 0 1"), 8)
+        self.assertIn('<path d="M12 15a3 3 0 1 0 0-6a3 3 0 1 0 0 6z"></path>', summary)
+        for ray in ("M12 2v3", "M2 12h3", "M4.9 4.9l2.1 2.1"):
+            with self.subTest(ray=ray):
+                self.assertNotIn(ray, summary)
+                self.assertNotIn(ray, icons)
+
+    def test_thumbnail_letterbox_uses_the_card_colour(self):
+        style = read("static/css/style.css")
+        root = style.split(":root {", 1)[1].split("}", 1)[0]
+        surface = re.search(r"--surface: (#[0-9a-f]{6});", root).group(1)
+        self.assertIn(f"--thumb-bg: {surface};", root, "黑色主題的卡片底色")
+        home = read("static/css/home.css")
+        self.assertRegex(home, r"\.home-featured \.live-card-preview:has\(> \.live-card-thumb:not\(\[hidden\]\)\) \{\s*"
+                               r"background: var\(--thumb-bg\);")
+        platform = read("static/css/platform.css")
+        image = platform.split(".channel-card-preview > img {", 1)[1].split("}", 1)[0]
+        self.assertIn("object-fit: contain;", image, "目錄卡片也完整顯示，連麥並排的縮圖不會被切掉半張臉")
+        self.assertIn(".channel-card-preview:has(> img:not([hidden])) { background: var(--thumb-bg); }", platform)
+
+    def test_side_by_side_cohost_thumbnail_drops_the_bars(self):
+        # 連麥並排時送出的畫面上下各有四分之一高的底色；縮圖只取中間兩格（tests/test_premium_player_client.mjs）。
+        broadcast = read("static/js/broadcast.js")
+        self.assertIn("const region = source === filterCanvas ? pipeline?.contentRegion?.() ?? null : null;", broadcast)
+        self.assertIn("return encodeThumbnail(source, { createCanvas: createThumbnailCanvas, region });", broadcast)
+        effects = read("static/js/studio-effects.js")
+        self.assertIn("const panel = this.splitGuest ? splitPanel(width, height) : null;", effects)
+
+    def test_auth_pages_drop_technical_notes(self):
+        for path in ("/login", "/register"):
+            page = self.app.test_client().get(path).get_data(as_text=True)
+            brand = page.split('class="auth-brand"', 1)[1].split("</section>", 1)[0]
+            with self.subTest(path=path):
+                self.assertNotIn("WebRTC", brand)
+                self.assertNotIn("主播與觀眾以", brand)
+                self.assertIn("<strong>低延遲</strong>", brand)
+        register = self.app.test_client().get("/register").get_data(as_text=True)
+        self.assertIn('<p id="username-help" class="auth-help">1～30 字，限文字、數字或底線。英文字母不分大小寫；聊天室顯示此名稱。</p>',
+                      register)
+        self.assertNotIn("正規化", register)
+
+    def test_channel_pages_drop_technical_notes(self):
+        # 只改說明文字；伺服器對圖片格式、大小、尺寸的檢查與移除中繼資料都不變（tests/test_channel_catalog.py）。
+        settings = read("templates/channel_settings.html")
+        self.assertIn('<p class="muted">JPG 圖片，最大 256 KB。建議頭像使用正方形、封面使用橫幅。</p>', settings)
+        for removed in ("EXIF", "1280 × 720", "每張最多"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, settings)
+        self.assertIn('<p id="directory-status" class="muted" role="status">共 {{ total }} 個頻道</p>',
+                      read("templates/directory.html"))
+        for path in ("templates/directory.html", "static/js/directory.js"):
+            with self.subTest(path=path):
+                self.assertNotIn("每頁最多", read(path))
+
+
+if __name__ == "__main__":
+    unittest.main()

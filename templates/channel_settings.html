@@ -18,7 +18,7 @@
       {% if saved %}<p class="form-status" role="status">頻道設定已儲存。</p>{% endif %}
       <div class="profile-layout">
         <section class="profile-form card"><h2>頻道與直播資訊</h2>{% include '_channel_form.html' %}</section>
-        <section class="profile-form card"><h2>頭像與封面</h2><p class="muted">JPEG，每張最多 256 KB、1280 × 720；會移除 EXIF 等中繼資料。建議頭像使用正方形、封面使用橫幅。</p>
+        <section class="profile-form card"><h2>頭像與封面</h2><p class="muted">JPG 圖片，最大 256 KB。建議頭像使用正方形、封面使用橫幅。</p>
           {% for kind, label in [('avatar', '頭像'), ('cover', '封面')] %}
           <span class="{{ 'channel-avatar' if kind == 'avatar' else 'channel-cover' }} channel-image-frame">
             <span class="channel-image-fallback" role="img" aria-label="{{ label }}預覽暫無圖片" aria-hidden="{{ 'true' if profile['has_' + kind] else 'false' }}">{{ 'ST' if kind == 'avatar' else '封面預覽' }}</span>

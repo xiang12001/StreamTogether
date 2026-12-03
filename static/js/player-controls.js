@@ -1,7 +1,7 @@
 /** 觀看頁的自訂控制列（PREMIUM-PLAYER.md）：播放／暫停、靜音與音量、直播中與已直播時間、齒輪選單的鍵盤操作、
- * 詳細統計資料，以及觀看頁聊天室的字數顯示。
+ * 詳細統計資料。聊天室的字數顯示在 chat-tidy.js（觀看頁與聊天室頁共用）。
  *
- * 只處理播放器本身（<video> 的播放、音量）與顯示，不碰連線、Socket.IO 與送禮；聊天室只讀 chat.js 寫好的字數。
+ * 只處理播放器本身（<video> 的播放、音量）與顯示，不碰連線、Socket.IO 與送禮。
  * - 取代原生控制：這個檔案載入後才關掉 <video controls>；沒有 JavaScript 時仍有原生控制。
  * - 自動播放被擋時仍由 watch.js 的「播放影像與聲音」處理；這裡的播放鍵被擋時不另外顯示錯誤。
  * - 按鈕的文字寫進按鈕內的隱藏文字 .control-label（以 textContent），aria-label 與 title 由 watch-ui.js 跟著更新。
@@ -253,33 +253,6 @@ export class StatsPanel {
   }
 }
 
-// ===== 聊天室的字數 =====
-export const COUNT_THRESHOLD = 160;
-
-/** 「123 / 200 字」→ 123（chat.js 寫的格式）；讀不到時當作 0。 */
-export function parseCount(text) {
-  const match = /^\s*(\d+)\s*\//.exec(text ?? "");
-  return match ? Number(match[1]) : 0;
-}
-
-export function shouldShowCount(length, threshold = COUNT_THRESHOLD) {
-  return length > threshold;
-}
-
-/** 觀看頁的字數（chat.js 照常更新文字）只在超過 160 字時顯示：標上 data-show，由 premium-player.css 決定顯示。 */
-export function tidyCharacterCount(output, Observer = globalThis.MutationObserver) {
-  if (!output) return null;
-  const render = () => {
-    const show = String(shouldShowCount(parseCount(output.textContent)));
-    if (output.dataset.show !== show) output.dataset.show = show;
-  };
-  render();
-  if (typeof Observer !== "function") return null;
-  const observer = new Observer(render);
-  observer.observe(output, { childList: true, characterData: true, subtree: true });
-  return observer;
-}
-
 export function initPlayerControls(doc = globalThis.document) {
   const video = doc?.getElementById?.("remote-video");
   const play = doc?.getElementById?.("play-toggle");
@@ -301,8 +274,7 @@ export function initPlayerControls(doc = globalThis.document) {
     close: doc.getElementById("stats-close"), details: doc.getElementById("watch-stats"),
     badgeToggle: doc.getElementById("quality-badge-toggle"), gear: menu?.querySelector("summary") ?? null,
   }) : null;
-  // 觀看頁的聊天室：字數只在超過 160 字時顯示（chat.js 照常更新）。
-  if (doc.querySelector(".watch-chat")) tidyCharacterCount(doc.getElementById("character-count"));
+  // 聊天室的字數改由 chat-tidy.js 處理（觀看頁與聊天室頁共用）。
   return { playback, gear, stats };
 }
 

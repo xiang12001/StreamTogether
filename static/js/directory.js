@@ -151,7 +151,7 @@ export class DirectoryController {
       const cards = payload.items.slice(0, 24).map((item) => renderChannelCard(this.document, item, this.location.origin)).filter(Boolean);
       this.document.getElementById("directory-grid").replaceChildren(...cards);
       this.document.getElementById("directory-empty").hidden = cards.length > 0;
-      status.textContent = `共 ${payload.total} 個頻道 · 每頁最多 24 個`;
+      status.textContent = `共 ${payload.total} 個頻道`;
       const pagination = this.document.getElementById("directory-pagination");
       if (pagination && Number.isInteger(payload.page) && Number.isInteger(payload.pages)) {
         const nodes = [];

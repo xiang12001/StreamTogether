@@ -61,6 +61,11 @@
   color: #ff6b6b;
 }
 
+/* 有縮圖時：比例不是 16:9（連麥並排、4:3 鏡頭、直式手機、上傳的圖片）的留白用卡片的深色，不疊紫色光暈。 */
+.home-featured .live-card-preview:has(> .live-card-thumb:not([hidden])) {
+  background: var(--thumb-bg);
+}
+
 .home-featured .live-card-body {
   display: flex;
   flex-direction: column;

@@ -91,8 +91,10 @@ PRODUCTION_ASSET_FILES = (
     "static/js/player-fullscreen.js", "static/css/player-fullscreen.css",
     # 觀看頁版面改版（WATCH-LAYOUT.md）：聊天室在右與收合、送禮彈出選單、劇場與全螢幕的聊天欄。
     "static/js/watch-layout.js", "static/css/watch-layout.css",
-    # 質感播放器（PREMIUM-PLAYER.md）：自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理。
-    "static/js/player-controls.js", "static/js/ambient-light.js", "static/css/premium-player.css",
+    # 質感播放器（PREMIUM-PLAYER.md）：自訂控制列、齒輪選單、詳細統計資料、環境光與觀看頁整理；
+    # chat-tidy.js 是觀看頁與聊天室頁共用的聊天室整理。
+    "static/js/player-controls.js", "static/js/ambient-light.js", "static/js/chat-tidy.js",
+    "static/css/premium-player.css",
     "static/js/live-info.js",
     "static/js/home.js",
     "static/js/chat-compose.js",

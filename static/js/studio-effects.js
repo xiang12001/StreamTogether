@@ -251,6 +251,11 @@ export class FrameTicker {
 // 做成 VideoFrame 交給輸出軌。實測（Chrome、720p30）比「等 <video> 顯示（約 15 ms）＋canvas captureStream 擷取
 // （約 10 ms）」少約 20 ms；畫濾鏡本身只要 0.2～0.5 ms（canvas 2D 已在 GPU 上），所以不另外改寫成 WebGL。
 // 沒有這些 API（Safari、Firefox）時照舊用 captureStream。
+/** 連麥並排（鏡頭直播）的每一格：寬、高各是畫面的一半，垂直置中；上下各留四分之一高的底色。 */
+export function splitPanel(width, height) {
+  return { width: width / 2, height: height / 2, y: height / 4 };
+}
+
 export function frameRelaySupported(scope = globalThis) {
   return typeof scope?.MediaStreamTrackProcessor === "function" && typeof scope?.MediaStreamTrackGenerator === "function"
     && typeof scope?.VideoFrame === "function";
@@ -469,6 +474,15 @@ export class FilterPipeline {
 
   get width() { return this.canvas?.width || 0; }
   get height() { return this.canvas?.height || 0; }
+
+  // 首頁縮圖只取有畫面的部分（broadcast.js）：連麥並排時是中間的兩格，上下的底色不放進縮圖；其他時候是整個畫面（null）。
+  contentRegion() {
+    const { width, height } = this;
+    if (!this.splitGuest || !(width > 0 && height > 0)) return null;
+    const panel = splitPanel(width, height);
+    return { x: 0, y: panel.y, width, height: panel.height };
+  }
+
   // 瀏覽器沒有 ctx.filter，濾鏡以混合模式近似（主播「連線數據」會標示）。
   get compatibilityMode() { return !!this.context && !this.contextFilter; }
 
@@ -553,7 +567,7 @@ export class FilterPipeline {
       canvas.height = height;
       this.onResize?.({ width, height });
     }
-    const panel = this.splitGuest ? { width: width / 2, height: height / 2, y: height / 4 } : null;
+    const panel = this.splitGuest ? splitPanel(width, height) : null;
     try {
       if (panel) {
         // 送出保留完整鏡頭的兩格，供各個觀眾自選版面。

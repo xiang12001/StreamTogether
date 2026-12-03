@@ -11,6 +11,8 @@
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat.js') }}" defer></script>
+    {# 聊天室整理（tidy_chat，PREMIUM-PLAYER.md）：字數只在超過 160 字時顯示，與觀看頁共用。 #}
+    <script type="module" src="{{ url_for('static', filename='js/chat-tidy.js') }}"></script>
     {% include '_platform_head.html' %}
     {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
@@ -28,7 +30,8 @@
         <a class="button secondary" href="{{ url_for('watch') }}">前往直播間</a>
       </header>
       <section class="chat-shell" aria-label="聊天室">
-        {% include '_chat_panel.html' %}
+        {# 比照觀看頁的聊天室整理（PREMIUM-PLAYER.md）。 #}
+        {% with tidy_chat = true %}{% include '_chat_panel.html' %}{% endwith %}
       </section>
     </main>
   </body>

@@ -4,9 +4,13 @@ import test from "node:test";
 
 import { IDLE_DELAY_MS, IdleControls, mirrorLabel, shouldStayVisible } from "../static/js/watch-ui.js";
 import {
-  COUNT_THRESHOLD, GearMenu, PlaybackControls, STATS_KEY, StatsPanel, VOLUME_KEY, loadStatsEnabled, loadVolume, parseCount,
-  shouldShowCount, tidyCharacterCount,
+  GearMenu, PlaybackControls, STATS_KEY, StatsPanel, VOLUME_KEY, loadStatsEnabled, loadVolume,
 } from "../static/js/player-controls.js";
+import {
+  COUNT_THRESHOLD, initChatTidy, parseCount, shouldShowCount, tidyCharacterCount,
+} from "../static/js/chat-tidy.js";
+import { clampRegion, encodeThumbnail } from "../static/js/thumbnail.js";
+import { FilterPipeline, splitPanel } from "../static/js/studio-effects.js";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { TheaterMode } from "../static/js/theater.js";
@@ -408,6 +412,58 @@ test("字數只在超過 160 字時顯示：讀 chat.js 寫的「N / 200 字」"
   output.textContent = "0 / 200 字";
   notify();
   assert.equal(output.dataset.show, "false", "送出後清空，字數又收起來");
+});
+
+test("聊天室整理只處理範本標了 data-tidy 的發言表單（觀看頁與聊天室頁共用）", () => {
+  const output = fakeElement("output");
+  output.textContent = "171 / 200 字";
+  const page = (form) => ({ getElementById: (id) => ({ "chat-form": form, "character-count": output })[id] ?? null });
+  const untidy = fakeElement("form");
+  assert.equal(initChatTidy(page(untidy)), null);
+  assert.equal(output.dataset.show, undefined, "沒標 data-tidy 的表單照舊");
+  assert.equal(initChatTidy(page(null)), null, "訪客沒有發言表單");
+  const tidy = fakeElement("form");
+  tidy.dataset.tidy = "true";
+  initChatTidy(page(tidy));
+  assert.equal(output.dataset.show, "true");
+});
+
+// ===== 首頁縮圖：連麥並排只取中間兩格 =====
+test("連麥並排時縮圖只取中間兩格（上下的底色不放進縮圖）；其他時候是整個畫面", () => {
+  assert.deepEqual(splitPanel(1280, 720), { width: 640, height: 360, y: 180 });
+  const canvas = { width: 1280, height: 720 };
+  const pipeline = new FilterPipeline({}, canvas, { relay: null });
+  assert.equal(pipeline.contentRegion(), null);
+  pipeline.setGuest(null, null, { split: true });
+  assert.deepEqual(pipeline.contentRegion(), { x: 0, y: 180, width: 1280, height: 360 }, "來賓暫時關鏡頭也是並排");
+  pipeline.setGuest({}, null, { split: false });
+  assert.equal(pipeline.contentRegion(), null, "分享螢幕時來賓在小視窗，畫面是完整的");
+  canvas.width = 0;
+  pipeline.setGuest({}, null, { split: true });
+  assert.equal(pipeline.contentRegion(), null, "還沒有畫面");
+});
+
+test("縮圖的 region：夾在來源範圍內，畫出來是兩格並排的寬圖", async () => {
+  assert.equal(clampRegion(null, 1280, 720), null);
+  assert.deepEqual(clampRegion({ x: -5, y: 180, width: 2000, height: 360 }, 1280, 720), { x: 0, y: 180, width: 1280, height: 360 });
+  assert.equal(clampRegion({ x: 0, y: 720, width: 1280, height: 360 }, 1280, 720), null, "沒有面積時用整張");
+  const calls = [];
+  const canvas = {
+    getContext: () => ({
+      set fillStyle(value) { calls.push(["fillStyle", value]); },
+      fillRect: (...args) => calls.push(["fillRect", ...args]),
+      drawImage: (...args) => calls.push(["drawImage", ...args]),
+    }),
+    toBlob: (callback) => callback({ type: "image/jpeg", size: 1000, arrayBuffer: async () => new ArrayBuffer(8) }),
+  };
+  const source = { width: 1280, height: 720 };
+  const result = await encodeThumbnail(source, { createCanvas: () => canvas, region: { x: 0, y: 180, width: 1280, height: 360 } });
+  assert.deepEqual([result.width, result.height], [640, 180]);
+  assert.deepEqual(calls.at(-1), ["drawImage", source, 0, 180, 1280, 360, 0, 0, 640, 180]);
+  calls.length = 0;
+  const whole = await encodeThumbnail(source, { createCanvas: () => canvas });
+  assert.deepEqual([whole.width, whole.height], [640, 360]);
+  assert.deepEqual(calls.at(-1), ["drawImage", source, 0, 0, 640, 360], "沒有 region 時照舊");
 });
 
 // ===== 聊天室的禮物行 =====

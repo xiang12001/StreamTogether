@@ -895,7 +895,9 @@ const thumbnails = new ThumbnailController({
     // 畫面來源（stream-source.js，#84）：分享螢幕時「自動」改用等待畫面，不把螢幕內容放上首頁；沒載入時照原本。
     const source = globalThis.StreamTogetherSource?.thumbnailSource?.({ sharing: !!screen, auto: thumbnails.mode === AUTO_MODE })
       ?? thumbnailSource();
-    return encodeThumbnail(source, { createCanvas: createThumbnailCanvas });
+    // 連麥並排：只取中間的兩格（上下是底色），首頁卡片再用卡片的深色補上下留白。
+    const region = source === filterCanvas ? pipeline?.contentRegion?.() ?? null : null;
+    return encodeThumbnail(source, { createCanvas: createThumbnailCanvas, region });
   },
   // 呼叫當下就送出；伺服器檢查是不是目前的主播、格式與大小，並只存在記憶體。
   upload: (image) => request(socket, "broadcast:thumbnail", { stream_id: streamId, image: image.bytes }),

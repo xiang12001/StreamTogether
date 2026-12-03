@@ -664,17 +664,8 @@
   transform: translateX(-50%);
 }
 
-/* ===== 觀看頁的聊天室與送禮選單（範本的 tidy_chat） ===== */
-/* 連線狀態只在沒連上時顯示（chat.js 的 data-connected）。 */
-.watch-chat #connection-status[data-connected="true"] {
-  display: none;
-}
-
-/* 字數只在超過 160 字時顯示（player-controls.js 的 data-show）；操作說明只留給螢幕閱讀器，整列跟著收起。 */
-.watch-chat .composer-footer:not(:has(#character-count[data-show="true"])) {
-  display: none;
-}
-
+/* ===== 觀看頁的送禮選單 ===== */
+/* 聊天室整理（連線狀態、字數）與聊天室頁共用，在 premium.css。 */
 .watch-chat .gift-demo-note {
   margin: 2px 0 0;
   color: var(--text-faint);

@@ -39,7 +39,7 @@
       <nav class="category-strip" aria-label="依分類瀏覽">
         {% for key, label in categories.items() %}<a href="{{ url_for('index', category=key, view=filters.view, sort=filters.sort) }}"{% if filters.category == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
       </nav>
-      <p id="directory-status" class="muted" role="status">共 {{ total }} 個頻道 · 每頁最多 24 個</p>
+      <p id="directory-status" class="muted" role="status">共 {{ total }} 個頻道</p>
       <div id="directory-grid" class="directory-grid">
         {% for item in items %}{% include '_channel_card.html' %}{% endfor %}
       </div>

@@ -74,6 +74,8 @@
        player-controls.js 只處理播放器的控制與顯示，不碰連線、Socket.IO 與送禮；樣式在 watch-layout.css、crowd-lightsticks.css 之後。 #}
     <script type="module" src="{{ url_for('static', filename='js/player-controls.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/ambient-light.js') }}"></script>
+    {# 聊天室整理（tidy_chat）的字數顯示：與聊天室頁共用。 #}
+    <script type="module" src="{{ url_for('static', filename='js/chat-tidy.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium-player.css') }}">
     {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
