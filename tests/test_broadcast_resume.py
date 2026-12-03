@@ -22,8 +22,16 @@ HOST_NAME = "恢復主播"
 
 
 class FakeClock:
+    """測試用時鐘：從固定的 1000.0 開始，只有測試呼叫 advance 時才前進。
+
+    不用 time.monotonic() 當起點：CI 的虛擬機剛開機，起點常落在 2 的次方附近（例如 246.72…），
+    「起點 + 10 - 起點」會算成 9.99999999999997，限流與期限的邊界判斷就跟著起點變動。
+    """
+
+    START = 1000.0
+
     def __init__(self):
-        self.now = time.monotonic()
+        self.now = self.START
 
     def __call__(self):
         return self.now
@@ -51,8 +59,13 @@ class ResumeScenarios:
         # 還在寬限中的場次直接逾時結束，背景計時器立即醒來、不留到測試之後。
         room = self.maybe_room()
         if room is not None:
-            room.clock = FakeClock()
-            room.clock.advance(10_000)
+            # 期限可能是用真實時鐘（沒換假時鐘的測試）或假時鐘算的，直接跳到期限之後再多 10,000 秒。
+            clock = FakeClock()
+            grace = room.reconnecting
+            if grace is not None:
+                clock.now = max(clock.now, grace["deadline"])
+            clock.advance(10_000)
+            room.clock = clock
             with self.app.app_context(), self.room_scope():
                 self.app.extensions["broadcast_resume_expire"](room)
         for client, namespace in reversed(self.clients):
@@ -213,8 +226,10 @@ class ResumeScenarios:
 
     def test_resume_after_deadline_stops(self):
         host, started, viewer, prepare = self.live_with_viewer()
+        # 斷線前先換上假時鐘：期限和之後的「現在」用同一個時鐘算。
+        clock = self.fake_clock()
         self.drop(host)
-        self.fake_clock().advance(self.GRACE + 0.1)
+        clock.advance(self.GRACE + 0.1)
         again = self.connect(self.host_http)
         self.assertEqual(self.resume(again, started)["code"], "RESUME_EXPIRED")
         self.assertIsNone(self.room().stream_id)
