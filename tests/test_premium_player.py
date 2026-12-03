@@ -149,6 +149,8 @@ class PremiumPlayerPageTests(unittest.TestCase):
         self.assertNotIn("發言帳號", chat)
         self.assertIn(f'placeholder="以 {username} 的身分聊天…"', chat)
         self.assertIn('<p id="message-help" class="visually-hidden">', chat, "操作說明只留給螢幕閱讀器")
+        # 「訊息」標籤留在 HTML（輸入框的名稱），畫面上由 premium.css 藏起來。
+        self.assertIn('<label for="content">訊息</label>', chat)
         self.assertIn('<output id="character-count" for="content">0 / 200 字</output>', chat)
         # 連線狀態與字數由 data-tidy 決定顯示（premium.css、chat-tidy.js）。
         self.assertIn('<p id="connection-status" class="connection-status" role="status" data-tidy="true">', chat)
@@ -246,6 +248,12 @@ class PremiumPlayerStyleTests(unittest.TestCase):
         premium = read("static/css/premium.css")
         self.assertRegex(premium, r'#connection-status\[data-tidy="true"\]\[data-connected="true"\] \{\s*display: none;')
         self.assertIn('#chat-form[data-tidy="true"] .composer-footer:not(:has(#character-count[data-show="true"]))', premium)
+        # 「訊息」標籤只是畫面上藏起來（不用 display: none 或 visibility: hidden），螢幕閱讀器仍讀得到。
+        label = premium.split('#chat-form[data-tidy="true"] > label[for="content"] {', 1)[1].split("}", 1)[0]
+        for rule in ("position: absolute;", "width: 1px;", "height: 1px;", "overflow: hidden;", "clip-path: inset(50%);"):
+            self.assertIn(rule, label)
+        self.assertNotIn("display", label)
+        self.assertNotIn("visibility", label)
         self.assertNotIn("#connection-status", css)
         self.assertRegex(premium, r"\.chat-gift \.gift-line-icon \{\s*display: none;")
         self.assertRegex(premium, r"\.chat-gift \.gift-line-amount \{\s*white-space: nowrap;")

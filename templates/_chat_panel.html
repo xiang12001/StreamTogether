@@ -1,6 +1,6 @@
 {# 訪客也會連上聊天室，可以閱讀紀錄與即時訊息；只有登入帳號會顯示發言表單。
    tidy_chat（觀看頁與聊天室頁，PREMIUM-PLAYER.md）：拿掉「進入時載入最近 50 則」與「發言帳號」兩列，輸入框提示改成「以 名稱 的身分聊天…」，
-   操作說明只留給螢幕閱讀器；連線狀態只在沒連上時、字數只在超過 160 字時顯示（data-tidy；premium.css、chat-tidy.js）。 #}
+   「訊息」標籤與操作說明只留給螢幕閱讀器；連線狀態只在沒連上時、字數只在超過 160 字時顯示（data-tidy；premium.css、chat-tidy.js）。 #}
 <p id="connection-status" class="connection-status" role="status"{% if tidy_chat %} data-tidy="true"{% endif %}>正在連線…</p>
 {# 置頂訊息：主播置頂的一則留言，訪客也看得到；停播時自動清除。內容由 chat.js 以 textContent 產生。 #}
 <section id="chat-pinned" class="chat-pinned" aria-label="置頂訊息" aria-live="polite" hidden></section>

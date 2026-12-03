@@ -208,6 +208,16 @@ button.secondary-button:hover:not(:disabled),
   display: none;
 }
 
+/* 輸入框上方的「訊息」標籤只留給螢幕閱讀器（仍是輸入框的名稱），比照觀看頁 chat-compact.css 的寫法。 */
+#chat-form[data-tidy="true"] > label[for="content"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ===== 觀看頁資訊列：標題 26px/800 ===== */
 .stream-info .streamer-title h1 {
   font-size: 1.625rem;
