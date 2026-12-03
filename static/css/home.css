@@ -1,4 +1,4 @@
-/* 首頁（單房間）與頻道目錄（多房間）：左側欄｜精選直播、功能介紹或頻道卡片。 */
+/* 首頁（單房間）與頻道目錄（多房間）：左側欄｜精選直播與瀏覽分類，或頻道卡片。 */
 .home-page,
 .directory-page {
   max-width: none;
@@ -35,11 +35,6 @@
   color: var(--accent-text);
 }
 
-.home-intro .home-lead {
-  margin: var(--space-2) 0 0;
-  font-size: var(--fs-base);
-}
-
 .home-section-title {
   margin: var(--space-6) 0 var(--space-3);
   font-size: 1.125rem;
@@ -64,6 +59,11 @@
 
 .home-featured .live-card.is-live .live-card-preview {
   color: #ff6b6b;
+}
+
+/* 有縮圖時：比例不是 16:9（連麥並排、4:3 鏡頭、直式手機、上傳的圖片）的留白用卡片的深色，不疊紫色光暈。 */
+.home-featured .live-card-preview:has(> .live-card-thumb:not([hidden])) {
+  background: var(--thumb-bg);
 }
 
 .home-featured .live-card-body {
@@ -113,16 +113,6 @@
 
 .live-card:focus-visible {
   border-color: var(--accent);
-}
-
-.home-features .feature-grid .card {
-  padding: var(--space-4);
-}
-
-.home-footer a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
 }
 
 /* ===== 頻道目錄 ===== */

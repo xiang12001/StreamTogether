@@ -472,7 +472,8 @@ export class NotificationCenter {
   renderSoundButton() {
     const button = this.soundButton;
     if (!button) return;
-    button.textContent = `提示音：${this.soundOn ? "開" : "關"}`;
+    // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+    (button.querySelector?.(".control-label") || button).textContent = `提示音：${this.soundOn ? "開" : "關"}`;
     button.setAttribute?.("aria-pressed", String(this.soundOn));
     button.title = "通知的提示音（預設關，避免被麥克風收進直播）";
   }

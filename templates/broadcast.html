@@ -82,6 +82,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio-dashboard.css') }}">
     {# 應援棒人海：預覽區的人海與左欄的總開關；在 polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
+    {# 質感播放器（PREMIUM-PLAYER.md）：預覽下方「彈幕」「語音」的圖示開關，和觀眾的控制列同一套樣子。 #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/premium-player.css') }}">
     {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
     {# 全站 UI 打磨（#67）：每一頁最後載入。 #}
@@ -187,10 +189,11 @@
             {# 預覽控制：只影響這個瀏覽器的預覽，不送給觀眾。禮物特效與 AR 禮物的開關在左欄「AR 禮物、禮物特效」。 #}
             <div class="preview-tools" role="group" aria-label="預覽控制">
               <span class="muted">預覽靜音，觀眾仍聽得到麥克風</span>
-              {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住；文字與 aria-pressed 由 broadcast.js 設定。 #}
-              <button id="danmaku-toggle" class="secondary-button danmaku-toggle" type="button" aria-pressed="true" title="開關本機預覽上的彈幕">彈幕：開</button>
+              {# 只影響這個瀏覽器的預覽，偏好與觀眾頁分開記住。和觀眾的控制列一樣是圖示開關（PREMIUM-PLAYER.md）：
+                 文字寫進按鈕內的隱藏文字，aria-label、title 與 aria-pressed 由 broadcast.js 跟著狀態設定。 #}
+              <button id="danmaku-toggle" class="secondary-button danmaku-toggle control-button" type="button" aria-label="彈幕：開" aria-pressed="true" title="彈幕：開">{{ icon('danmaku', 20, 'control-icon') }}<span class="control-label visually-hidden">彈幕：開</span></button>
               {# 斗內語音只在這台電腦播放；偏好與觀眾頁分開記住。 #}
-              <button id="tts-toggle" class="secondary-button tts-toggle" type="button" aria-pressed="true" title="開關斗內語音">語音：開</button>
+              <button id="tts-toggle" class="secondary-button tts-toggle control-button" type="button" aria-label="語音：開" aria-pressed="true" title="語音：開">{{ icon('speaker', 20, 'control-icon') }}<span class="control-label visually-hidden">語音：開</span></button>
               {# 預覽特效（gift-fx.js，GIFT-3D.md）：選一級就在這個預覽上播放，不送任何事件、不扣點。 #}
               <select id="gift-preview" class="gift-preview" aria-label="預覽禮物特效" title="在本機預覽上播放一段禮物特效（不送出、不扣款）">
                 <option value="">預覽特效</option>

@@ -25,7 +25,8 @@ class ScaffoldTests(unittest.TestCase):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("StreamTogether", response.get_data(as_text=True))
-        for path in ("/static/css/style.css", "/static/css/auth.css", "/static/js/app.js"):
+        # 首頁整理（PREMIUM-PLAYER.md）拿掉了頁尾的服務狀態，只為它存在的 app.js 一起移除；首頁的程式改看 home.js。
+        for path in ("/static/css/style.css", "/static/css/auth.css", "/static/js/home.js"):
             with self.subTest(path=path):
                 asset = self.client.get(path)
                 self.addCleanup(asset.close)
@@ -36,7 +37,9 @@ class ScaffoldTests(unittest.TestCase):
         offline = self.client.get("/").get_data(as_text=True)
         self.assertIn("目前沒有直播", offline)
         self.assertNotIn("主播正在直播", offline)
-        self.assertIn('id="service-status"', offline)
+        # 首頁不再顯示本機服務狀態與健康檢查連結；/health 路由本身不變（下方的測試與部署文件照常使用）。
+        self.assertNotIn('id="service-status"', offline)
+        self.assertNotIn("/health", offline)
         # 模擬已有主播：首頁只顯示「直播中」，不帶出主播的連線 id 或場次 id。
         room = self.app.extensions["webrtc_room"]
         room.broadcaster_id, room.stream_id = "dummy-host-sid", "dummy-stream-id"

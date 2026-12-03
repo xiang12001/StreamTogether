@@ -631,6 +631,8 @@ export class CrowdView {
       counter.textContent = `真人 ${realCount}＋模擬 ${simCount}`;
     }
     this.shown = { real: realCount, sim: simCount };
+    // 有模擬觀眾（壓力測試）時標上 data-sims：觀看頁只在這時或「詳細統計資料」打開時顯示延遲數字（PREMIUM-PLAYER.md）。
+    if (this.el.root?.dataset) this.el.root.dataset.sims = simCount > 0 ? "on" : "off";
     if (overflow) {
       overflow.textContent = this.crowd.overflow ? `+${this.crowd.overflow}` : "";
       overflow.hidden = !this.crowd.overflow;

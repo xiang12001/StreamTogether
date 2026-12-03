@@ -63,15 +63,27 @@ function toBlob(canvas, quality) {
   });
 }
 
+/** 來源像素的 { x, y, width, height } 夾在 width × height 之內；沒有給或夾完沒有面積時回傳 null（用整張）。 */
+export function clampRegion(region, width, height) {
+  if (!region) return null;
+  const x = Math.max(0, Math.min(width, Number(region.x) || 0));
+  const y = Math.max(0, Math.min(height, Number(region.y) || 0));
+  const regionWidth = Math.min(width - x, Number(region.width) || 0);
+  const regionHeight = Math.min(height - y, Number(region.height) || 0);
+  return regionWidth > 0 && regionHeight > 0 ? { x, y, width: regionWidth, height: regionHeight } : null;
+}
+
 /**
  * 把來源縮小畫進新的 canvas，再壓成 JPEG：回傳 { bytes: ArrayBuffer, width, height, size }。
  * 來源還沒有畫面（尺寸為 0）時回傳 null；瀏覽器不能輸出 JPEG、或最低品質仍超過上限時丟出錯誤（帶 code）。
+ * region：只取來源的一塊（來源像素），例如連麥並排時只取中間的兩格，縮圖就是兩格並排的寬圖、不含上下的底色。
  */
 export async function encodeThumbnail(source, {
-  createCanvas, qualities = JPEG_QUALITIES, maxBytes = MAX_THUMBNAIL_BYTES,
+  createCanvas, qualities = JPEG_QUALITIES, maxBytes = MAX_THUMBNAIL_BYTES, region = null,
 } = {}) {
   const { width, height } = sourceSize(source);
-  const size = fitWithin(width, height);
+  const area = clampRegion(region, width, height);
+  const size = area ? fitWithin(area.width, area.height) : fitWithin(width, height);
   if (!size) return null;
   const canvas = createCanvas?.();
   const context = canvas?.getContext?.("2d");
@@ -83,7 +95,8 @@ export async function encodeThumbnail(source, {
   // JPEG 沒有透明度：先鋪黑底（與播放器底色相同），透明的 PNG 不會變成雜色。
   context.fillStyle = "#000000";
   context.fillRect(0, 0, size.width, size.height);
-  context.drawImage(source, 0, 0, size.width, size.height);
+  if (area) context.drawImage(source, area.x, area.y, area.width, area.height, 0, 0, size.width, size.height);
+  else context.drawImage(source, 0, 0, size.width, size.height);
   for (const quality of qualities) {
     const blob = await toBlob(canvas, quality);
     // 不支援 JPEG 的瀏覽器會改輸出 PNG；伺服器只收 JPEG，直接說明原因。

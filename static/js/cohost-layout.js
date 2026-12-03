@@ -56,7 +56,8 @@ export class CohostLayout {
   renderChoice() {
     const label = this.fill ? "同台：填滿" : "同台：完整";
     this.button.hidden = !this.available;
-    this.button.textContent = label;
+    // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+    (this.button.querySelector?.(".control-label") || this.button).textContent = label;
     this.button.setAttribute("aria-label", label);
     this.button.setAttribute("aria-pressed", String(this.fill));
     this.button.title = this.fill ? "切換為完整畫面" : "切換為填滿畫面";

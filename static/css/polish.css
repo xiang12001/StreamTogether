@@ -216,7 +216,6 @@ button.secondary-button:hover:not(:disabled),
 .cohost-guest-title > .section-icon,
 .media-stats summary > .section-icon,
 .tip-list .section-icon,
-.feature-icon .section-icon,
 #chat-heading > .section-icon,
 #preview-heading > .section-icon {
   color: var(--accent-text);

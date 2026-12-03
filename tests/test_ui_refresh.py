@@ -27,14 +27,15 @@ WATCH_CLASSES = (
     "quality-panel", "stage-live", "stage-idle", "stage-play", "avatar-ring", "stream-actions", "details-top",
     "chat-points", "conversation",
 )
-# 首頁：home.js、app.js 依賴的 id（直播卡片與服務狀態）。
+# 首頁：home.js 依賴的 id（直播卡片）。首頁整理（PREMIUM-PLAYER.md）拿掉了頁尾的服務狀態（service-status 與只為它存在的
+# app.js）與「平台功能」（home-features、feature-grid），頁尾（home-footer）沒有內容了一起移除；/health 路由不變。
 HOME_IDS = (
     "home-heading", "live-card", "live-card-preview", "live-card-thumb", "live-card-dot", "live-card-badge",
     "live-card-heading", "live-card-meta", "live-card-host", "live-card-viewers", "live-card-uptime",
-    "live-card-summary", "service-status", "live-sidebar", "sidebar-toggle",
+    "live-card-summary", "live-sidebar", "sidebar-toggle",
 )
-HOME_CLASSES = ("app-shell", "live-sidebar", "home-intro", "home-featured", "live-card-body", "live-card-cta",
-                "home-features", "feature-grid", "home-footer")
+HOME_CLASSES = ("app-shell", "live-sidebar", "home-intro", "home-featured", "live-card-body", "live-card-cta")
+REMOVED_HOME_PARTS = ('id="service-status"', "home-features", "feature-grid", "home-footer", "js/app.js")
 # 改版前主播後台就有的 id：broadcast.js、captions.js、chat.js、interactions.js 依賴（多房間才有的頻道設定除外）。
 STUDIO_IDS = (
     "preview-heading", "danmaku-toggle", "tts-toggle", "gift-fx-toggle", "local-video", "screen-video", "filter-canvas",
@@ -116,7 +117,9 @@ class WatchPageStructureTests(unittest.TestCase):
             controls = re.findall(r"<(?:button|summary)\b[^>]*>", bar)
             # 原本 6 個，加上即時通知的「提示音」（#104）與播放器全螢幕（#106）兩個按鈕；
             # 第 9 個是連麥同台版面（#116）的「同台」按鈕（cohost-layout-toggle，連麥開著時才有）。
-            self.assertEqual(len(controls), 9)
+            # 第 10、11 個是自訂控制列取代原生控制後新增的「播放／暫停」與「靜音」（PREMIUM-PLAYER.md）；
+            # 「語音」「提示音」搬進齒輪選單，仍在控制列裡，所以數量不變。
+            self.assertEqual(len(controls), 11)
             for control in controls:
                 with self.subTest(role=role, control=control):
                     self.assertRegex(control, r'\saria-label="[^"]+"')
@@ -153,6 +156,9 @@ class HomePageStructureTests(unittest.TestCase):
             for name in HOME_CLASSES + NAV_CLASSES:
                 with self.subTest(role=role, css_class=name):
                     self.assertIn(name, names)
+            for removed in REMOVED_HOME_PARTS:
+                with self.subTest(role=role, removed=removed):
+                    self.assertNotIn(removed, page)
 
 
 class StudioPageStructureTests(unittest.TestCase):

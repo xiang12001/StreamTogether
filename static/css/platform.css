@@ -203,13 +203,16 @@ textarea { resize: vertical; }
   isolation: isolate;
   background: radial-gradient(ellipse at 20% 10%, var(--accent-soft), transparent 70%), var(--surface-2);
 }
+/* 直播縮圖完整顯示不裁切（與首頁精選卡相同）：連麥並排的縮圖是兩格並排的寬圖，裁切會切掉兩人的半張臉。
+   比例不是 16:9 時的留白用卡片的深色（--thumb-bg）。 */
 .channel-card-preview > img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
+.channel-card-preview:has(> img:not([hidden])) { background: var(--thumb-bg); }
 .channel-card-preview > span:not(.badge) { color: var(--accent-text); font-size: 3rem; font-weight: 800; }
 .channel-card-preview > .badge {
   position: absolute;

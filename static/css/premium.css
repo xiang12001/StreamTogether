@@ -197,6 +197,27 @@ button.secondary-button:hover:not(:disabled),
   }
 }
 
+/* ===== 聊天室整理：觀看頁與聊天室頁（範本的 tidy_chat 標上 data-tidy，PREMIUM-PLAYER.md） ===== */
+/* 連線狀態只在沒連上時顯示（chat.js 的 data-connected）。 */
+#connection-status[data-tidy="true"][data-connected="true"] {
+  display: none;
+}
+
+/* 字數只在超過 160 字時顯示（chat-tidy.js 的 data-show）；操作說明只留給螢幕閱讀器，整列跟著收起。 */
+#chat-form[data-tidy="true"] .composer-footer:not(:has(#character-count[data-show="true"])) {
+  display: none;
+}
+
+/* 輸入框上方的「訊息」標籤只留給螢幕閱讀器（仍是輸入框的名稱），比照觀看頁 chat-compact.css 的寫法。 */
+#chat-form[data-tidy="true"] > label[for="content"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ===== 觀看頁資訊列：標題 26px/800 ===== */
 .stream-info .streamer-title h1 {
   font-size: 1.625rem;
@@ -343,6 +364,16 @@ button.secondary-button:hover:not(:disabled),
   background: var(--gold-icon, var(--gold));
   -webkit-mask: var(--icon-crown) center / contain no-repeat;
   mask: var(--icon-crown) center / contain no-repeat;
+}
+
+/* 禮物行的三段（chat.js，PREMIUM-PLAYER.md）：開頭的 🎁 是裝飾（aria-hidden），畫面上收起，只留皇冠線條圖示與禮物本身；
+   金額「（NT$10）」不拆到兩行。 */
+.chat-gift .gift-line-icon {
+  display: none;
+}
+
+.chat-gift .gift-line-amount {
+  white-space: nowrap;
 }
 
 :root[data-theme="light"] .chat-message.chat-gift {

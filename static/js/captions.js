@@ -709,7 +709,8 @@ export class StudioCaptions {
 // ===== 頁面掛勾 =====
 function bindOverlayToggle(overlay, button) {
   const render = () => {
-    button.textContent = overlay.enabled ? "字幕：開" : "字幕：關";
+    // 只有圖示的控制列按鈕：文字寫進按鈕內的隱藏文字 .control-label（PREMIUM-PLAYER.md），沒有時寫進按鈕本身。
+    (button.querySelector?.(".control-label") || button).textContent = overlay.enabled ? "字幕：開" : "字幕：關";
     button.setAttribute("aria-pressed", String(overlay.enabled));
   };
   button.addEventListener("click", () => {

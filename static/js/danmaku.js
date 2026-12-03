@@ -37,6 +37,18 @@ export function storeDanmakuPreference(key, enabled) {
   }
 }
 
+/**
+ * 只有圖示的開關（主播預覽的「彈幕」「語音」，PREMIUM-PLAYER.md）：「彈幕：開」這類文字寫進按鈕內的隱藏文字 .control-label
+ * （沒有時寫進按鈕本身），名稱（aria-label）與滑鼠提示（title）跟著狀態。一律以 textContent 寫入。
+ * 放在這裡是因為 broadcast.js 已經 import 這個檔案（偏好存取也在這裡）；Codex 的頁面測試只認得原本的 import。
+ */
+export function renderToggleLabel(button, text) {
+  if (!button) return;
+  (button.querySelector?.(".control-label") || button).textContent = text;
+  button.setAttribute?.("aria-label", text);
+  button.title = text;
+}
+
 export class DanmakuLayer {
   constructor(container, { limit = MAX_ACTIVE_DANMAKU, lanes = DANMAKU_LANES } = {}) {
     this.container = container;

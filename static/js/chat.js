@@ -309,6 +309,22 @@
     pinnedBox.replaceChildren(...nodes);
   }
 
+  // 禮物行（PREMIUM-PLAYER.md）：整行文字不變（textContent 仍是「🎁 送了 🌹 玫瑰（NT$10）」），畫面上拆成三段：
+  // 開頭的 🎁 只是裝飾（aria-hidden，畫面上由 CSS 收起，改用皇冠線條圖示）、送了什麼禮物、金額（不拆行）。都以 textContent 寫入。
+  function splitGiftLine(body, gift) {
+    if (typeof document.createElement !== "function" || typeof body?.replaceChildren !== "function") return;
+    const part = (className, text) => {
+      const span = document.createElement("span");
+      span.className = className;
+      span.textContent = text;
+      return span;
+    };
+    const icon = part("gift-line-icon", "🎁 ");
+    icon.setAttribute?.("aria-hidden", "true");
+    body.replaceChildren(icon, part("gift-line-name", `送了 ${gift.emoji} ${gift.gift_name}`),
+      part("gift-line-amount", `（${formatTWD(gift.price)}）`));
+  }
+
   function renderMessages() {
     clearRenderedHandlers();
     const nearBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 90;
@@ -350,6 +366,7 @@
         const { gift } = row;
         const item = messageItem(gift.nickname, gift.created_at,
           `🎁 送了 ${gift.emoji} ${gift.gift_name}（${formatTWD(gift.price)}）`, gift);
+        splitGiftLine(item.children[1], gift);
         item.className = "chat-message chat-gift";
         item.dataset.giftId = String(gift.id);
         if (gift.message) {

@@ -85,6 +85,9 @@
   --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
   /* 播放器：1px 細邊加深色陰影 */
   --player-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 30px 80px rgba(0, 0, 0, 0.6);
+  /* 直播縮圖不是 16:9 時的留白（首頁精選卡、頻道目錄）：黑色主題的卡片底色（--surface）。
+     淺色主題的預覽框也是深色，用同一個顏色，所以 platform.css 不覆寫。 */
+  --thumb-bg: #0f0f14;
   /* 玻璃質感：聊天室與浮在影片上的元素；不支援 backdrop-filter 時改用 --glass-solid（premium.css） */
   --glass-bg: rgba(16, 15, 22, 0.72);
   --glass-solid: #121119;
@@ -374,12 +377,6 @@ button:disabled {
   color: var(--accent-text);
 }
 
-.home-lead {
-  margin: var(--space-4) 0 var(--space-5);
-  color: var(--text-muted);
-  font-size: var(--fs-lg);
-}
-
 .home-actions {
   display: flex;
   flex-wrap: wrap;
@@ -492,60 +489,10 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-.feature-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.feature-grid .card {
-  padding: var(--space-5);
-}
-
-.feature-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  margin-bottom: var(--space-3);
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  font-size: 1.3rem;
-}
-
-.feature-grid p {
-  margin: var(--space-2) 0 0;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-}
-
-.home-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  margin-top: var(--space-6);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: var(--fs-sm);
-}
-
-.home-footer p {
-  margin: 0;
-}
-
 @media (max-width: 52rem) {
   .home-hero {
     grid-template-columns: minmax(0, 1fr);
     padding-top: var(--space-5);
-  }
-
-  .feature-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
