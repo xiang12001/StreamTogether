@@ -2,13 +2,28 @@
 
 日期：2026/11/24（Asia/Taipei）。工具驗證時的Git基準為 `test/final-demo-readiness`／PR20分支 `dd7f640064c51795219cd63f8e51cb6bbe2cc60b`，遠端main為 `a7c16da`；既有[Draft PR #19](https://github.com/xiang12001/StreamTogether/pull/19)尚未合併。後續已獲授權保存至新[Draft PR #37](https://github.com/xiang12001/StreamTogether/pull/37)，實際發布SHA與接手方式見[AI-HANDOFF.md](AI-HANDOFF.md)。沒有Merge或部署。
 
-**最新狀態：使用者已回報下列本機 Chrome／Edge 真人驗收結果。後文的5050阻擋及「真人影音未驗」段落保留為當時歷史；本節明列的項目以最新回報為準，沒有據此擴大其驗收範圍。**
+本文保留 2026/11/24 兩階段的測試、阻擋及真人回報。後續 #90 補測另按其版本與情境列出。
 
-## 最新使用者真人驗收回報
+## 2026/12/01 Issue #90 同步紀錄
 
-整理日期：2026/11/24（Asia/Taipei）。證據來源是使用者在本次交接訊息中親自回報的本機 Chrome／Edge 操作；**不是 Codex 自行自動操作瀏覽器的結果**。未另取得實測時間、原始錄影或逐項截圖，不補造這些證據。測試使用隔離 localhost 環境，不代表 Azure、RTLab1／RTLab2 或 TURN 已驗收。
+下表引用 #90 的 12/01 更新及先前補測，保留受測情境和原始門檻。Issue #33 工具補強沒有重跑以下實服務及真人項目。 [12/01 進度](https://github.com/xiang12001/StreamTogether/issues/90#issuecomment-7286971536) · [原補測與複核](https://github.com/xiang12001/StreamTogether/issues/90#issuecomment-7258822791)
 
-| 案例 | 狀態 | 使用者親自確認的結果 |
+| 項目 | 當時的結果 | 證據範圍 |
+| --- | --- | --- |
+| B4 觀眾上限 | `FAIL`（接入時間） | 上限為 2，第一位離開後到第三位播放為 **16.402 秒**，超過 15 秒門檻。第三位可自動加入，另一位持續播放。 |
+| B14 觀眾重連 | `PASS`（模擬離線） | Chrome 模擬離線 10／30 秒，恢復影音約 4.038／1.842 秒。真實跨網路為 `NOT_RUN`。 |
+| B15 Demo 安全模式 | `FAIL`（9／10 項通過） | 頻譜仍隱藏，但 `MusicExtras.sync()` 初始化重新啟用控制項。 |
+| 60 分鐘本機連播穩定性 | `PASS`（團隊複核） | Windows／Chrome 158、單房間，1 主播 2 觀眾，以合成鏡頭及假麥克風執行。共 13 個檢查點，影音中斷、缺樣和逾時均為 0。 |
+| 同一輪 60 分鐘延遲 | `FAIL`（自動原門檻） | 第 45 分鐘相較起點增加 +35.86／+32.53 ms，超過 +30 ms 門檻，第 50 分鐘回到門檻內。原自動延遲分項及總結果均為 `FAIL`。 |
+| C1 訊令補測 | `PASS`（模擬觀眾） | 1／2／4／8 位模擬觀眾完成訊令。六角色真人影音、實體多電腦效能、雙房 60 分鐘聯合驗收均為 `NOT_RUN`。 |
+
+新增驗收紀錄使用 `PASS`／`FAIL`／`BLOCKED`／`NOT_RUN`／`UNKNOWN`。`TIMEOUT` 另記執行狀態，`NOT_IMPLEMENTED` 只描述工具覆蓋。 歷史工具及 unittest 原生摘要的 `SKIP` 保留原義。歷史 `NOT_TESTED`／`NOT_MEASURED` 的未執行情境以 `NOT_RUN` 閱讀。
+
+## 歷史使用者真人驗收回報
+
+整理日期：2026/11/24（Asia/Taipei）。證據來源是使用者在本次交接訊息中親自回報的本機 Chrome／Edge 操作；**不是 Codex 自行自動操作瀏覽器的結果**。未另取得實測時間、原始錄影或逐項截圖，不補造這些證據。測試限隔離 localhost。以下保留原回報；若按現行證據要求重新判定，缺少可核對的逐項證據時記為 `UNKNOWN`。
+
+| 案例 | 原始回報狀態 | 使用者親自確認的結果 |
 | --- | --- | --- |
 | M01 | PASS | JointHostA 真實開播，動態影像與麥克風正常。 |
 | M02 | PASS | JointA1、JointA2 同時觀看 A，影音正常。 |
@@ -122,7 +137,7 @@ Python 合計 **32 PASS／3 SKIP／0 FAIL**；JavaScript **9 PASS／0 FAIL**。�
 - **PASS：** 新六角色環境、loopback5051實際啟動、真HTTP與polling13項、SQLite quick_check／外鍵、測試自有直播／Socket／登入清理。
 - **BLOCKED：** Chrome自動控制，`browsers=[]`、`The browser access host is unavailable`；未重試故障導航或繞過安全限制。人工頁面案例與程式證據分開記錄。
 - **NOT_TESTED：** 真人Chrome操作、Camera／Mic／實際影像聲音、BFCache／Track清理、Safari、跨網路／TURN、長時穩定度及實際影音延遲。已向操作者提出第一步主播放入預覽的驗收，取得回報前不填PASS。
-- **FAIL：** 這次成功的13項實服務案例中沒有失敗；不代表整個網站無Bug。
+- 歷史 13 項實服務案例為 0 FAIL，計數範圍是這 13 項。
 
 本輪服務在測試結束後保留運行供使用者真人驗收，所有自動測試假直播均已停止、polling已斷開、六帳號已登出、追蹤已還原。使用者停止時只使用這個新環境的 `stop`，不要終止舊5050。
 

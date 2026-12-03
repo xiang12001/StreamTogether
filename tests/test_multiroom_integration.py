@@ -343,6 +343,55 @@ class MultiroomIntegrationTests(unittest.TestCase):
         for viewer in self.viewers[1]:
             self.assertEqual(self.received(viewer), [])
 
+    def test_cross_room_message_moderation_is_rejected_without_mutation(self):
+        self.start_all()
+        messages = []
+        pins = []
+        for room, host in enumerate(self.hosts):
+            sent = self.send(self.chats[room][0], "chat:send", {"content": f"room {room} private message"}, CHAT)
+            self.assertTrue(sent["ok"], sent)
+            message = sent["message"]
+            pinned = self.send(host, "moderation:pin", {"message_id": message["id"]})
+            self.assertTrue(pinned["ok"], pinned)
+            messages.append(message)
+            pins.append(pinned["message"])
+
+        message_ids = [message["id"] for message in messages]
+        self.assertNotEqual(*message_ids)
+        missing_id = max(message_ids) + 1
+        self.drain()
+
+        with closing(sqlite3.connect(self.path)) as connection:
+            stored_messages = "SELECT * FROM messages ORDER BY id"
+            stored_moderation = "SELECT * FROM message_moderations ORDER BY message_id"
+            before_messages = connection.execute(stored_messages).fetchall()
+            before_moderation = connection.execute(stored_moderation).fetchall()
+
+            for room, host in enumerate(self.hosts):
+                foreign_id = message_ids[1 - room]
+                permissions = self.send(host, "moderation:sync")
+                self.assertTrue(permissions["can_moderate"], permissions)
+                # Reach the room-scoped lookup, past the current broadcast's ID range check.
+                self.assertGreater(foreign_id, permissions["after_message_id"])
+                for event in ("moderation:pin", "moderation:delete"):
+                    with self.subTest(room=room, event=event):
+                        rejected = self.send(host, event, {"message_id": foreign_id})
+                        self.assertFalse(rejected["ok"], rejected)
+                        self.assertEqual(rejected["code"], "NOT_FOUND")
+                        self.assertEqual(rejected, self.send(host, event, {"message_id": missing_id}))
+                        for client, namespace in self.clients:
+                            self.assertEqual(client.get_received(namespace), [])
+                        self.assertEqual(connection.execute(stored_messages).fetchall(), before_messages)
+                        self.assertEqual(connection.execute(stored_moderation).fetchall(), before_moderation)
+
+        for room, host in enumerate(self.hosts):
+            [history] = self.received(self.connect(room, 2 + room * 2, CHAT), "chat:history", CHAT)
+            self.assertEqual(history["messages"], [messages[room]])
+            self.assertEqual(history["pinned"], pins[room])
+            self.assertEqual(self.context(room).extensions["chat_pinned"].message, pins[room])
+            deleted = self.send(host, "moderation:delete", {"message_id": message_ids[room]})
+            self.assertTrue(deleted["ok"], deleted)
+
     def test_switch_refresh_reconnect_and_restart_release_only_the_old_generation(self):
         self.start_all()
         context_a, context_b = self.context(0), self.context(1)

@@ -2,6 +2,16 @@
 
 更新日期：2026/11/24（Asia/Taipei）。本次只保存Demo工具及證據，沒有部署、合併、改正式MySQL或修改WebRTC核心。
 
+## Issue #33 的本機補強交接
+
+本次分支為 `codex/issue33-acceptance-hardening`，從 #37 的 `db5ffe9` 建立。#37 的 base 仍為 #19 的 `test/multiroom-integration`，核對的 #19 HEAD 為 `dd7f640`。
+
+- 使用 [案例與工具對照](PR20-ACCEPTANCE.md#10-issue-33-條件與工具對照) 與 [驗收操作](DEMO-LOCAL.md)。以 `PR20-Pxx` 及 `PR20-Lxx` 區隔歷史同名 ID。L07 以同帳號計一人，並核對聊天與影音各自清理。
+- 新增驗收紀錄使用 `PASS`／`FAIL`／`BLOCKED`／`NOT_RUN`／`UNKNOWN`。`TIMEOUT` 另記執行狀態，`NOT_IMPLEMENTED` 只描述工具覆蓋。 新人工 PASS 需附去識別化檔案及 SHA256。下文歷史 M01～M13 保留原回報，若按新證據規則重新判定，缺少可核對的逐項證據時記為 `UNKNOWN`。
+- 另見 [#90 同步紀錄](DEMO-RESULTS.md#20261201-issue-90-同步紀錄)。模擬觀眾、Chrome 模擬離線及單房間 60 分鐘長跑各依自身情境判讀。六角色同時真人影音仍待驗收。
+
+下文保存 2026/11/24 的發布交接。
+
 ## GitHub與接手版本
 
 - 分支：[test/final-demo-readiness](https://github.com/xiang12001/StreamTogether/tree/test/final-demo-readiness)。
@@ -25,11 +35,11 @@
 
 不包含.env、密碼／Token／Session key、SQLite、TEST-LOGIN.txt、runtime狀態或私有日誌。沒有修改Schema、WebRTC核心或PR20原有測試。不要把本機TEMP、venv或私人設定加入Git。
 
-## 最新真人驗收
+## 歷史真人驗收回報
 
 來源：**使用者親自操作並回報的本機Chrome／Edge驗收，不是Codex自動操作**。完整M01～M13見[DEMO-RESULTS.md](DEMO-RESULTS.md)。沒有取得逐項原始錄影或延遲樣本，不補造。
 
-PASS：
+當時回報為 PASS 的項目如下。
 
 1. JointHostA真實開播，動態影像與麥克風正常。
 2. JointA1、JointA2同時觀看A，影音正常。
@@ -49,7 +59,7 @@ PASS：
 
 BLOCKED：同一台電腦同時開播A/B時，B無法取得媒體裝置；B單獨開播成功。疑似裝置競爭，根因未確認；先保存瀏覽器錯誤與重現條件，不直接判定產品Bug或硬體限制。可另用兩個可獨立擷取的裝置驗證，不繞過權限或安全設定。
 
-NOT_TESTED：真實雙主播四觀眾同時直播、Azure跨網路影音與TURN、iPhone Safari、長時間穩定性、端到端影音延遲。未列出的圖片、完整分頁、BFCache等情境也不能因上述PASS推定通過。
+NOT_RUN：真實雙主播四觀眾同時直播、Azure跨網路影音與TURN、iPhone Safari、長時間穩定性、端到端影音延遲。未列出的圖片、完整分頁、BFCache等情境也不能因上述PASS推定通過。
 
 ## 六角色與localhost5051
 

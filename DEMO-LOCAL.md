@@ -4,7 +4,7 @@
 
 ## 建立全新的六角色環境
 
-先進入本輪的獨立 clone／`test/final-demo-readiness`，不要在原始含未提交修改的工作區操作。下方 `$demoPython` 請指向這台電腦**既有且已核對**的 Python 虛擬環境；沒有依賴時停止，不自動安裝。
+後續獲准進行真人驗收時，先進入已核對的獨立工作區及六角色工具版本。Issue #33 補強版分支為 `codex/issue33-acceptance-hardening`，以 #37 為起點。本次補強期間僅跑本機單元及隔離測試。下方 `$demoPython` 請指向這台電腦**既有且已核對**的 Python 虛擬環境；沒有依賴時停止，不自動安裝。
 
 ```powershell
 $demoPython = (Resolve-Path -LiteralPath '.\.venv\Scripts\python.exe').Path
@@ -66,11 +66,11 @@ $demoTool = Join-Path $demoWorkspace 'source\tools\joint_acceptance.py'
 & $demoPython -I -B tools/demo_http_acceptance.py --workspace $demoWorkspace
 ```
 
-此命令先驗來源快照與本輪服務識別，再透過真HTTP表單與六個獨立CookieJar登入，使用既有Socket.IO／Engine.IO codec及stdlib實作有界polling。沒有requests／Playwright／WebSocket client依賴時也不安裝新套件。只允許標記內127.0.0.1埠、停用代理及自動redirect，不發送到其他來源。
+此命令先驗來源快照與本輪服務識別，再透過真HTTP表單與六個獨立CookieJar登入，使用既有Socket.IO／Engine.IO codec及stdlib實作有界polling。沒有requests／Playwright／WebSocket client依賴時也不安裝新套件。只允許標記內的 127.0.0.1 埠，停用代理及自動 redirect。使用新的獨立 TEMP SQLite，開跑前核對六個角色、空閒狀態、禮物目錄價格、帳本及必要餘額。
 
 測試包含CSRF／所有權拒絕、目錄／追蹤、兩主播與四觀眾的應用層直播狀態、聊天室／投票／禮物隔離、切房及停重播。測試中的Camera／Mic旗標不代表有Track。沒有真實PeerConnection、WebSocket升級、瀏覽器呈現、BFCache或聲音，不能將這份PASS填入人工影音案例。
 
-每次會保留測試聊天／投票／禮物交易，四觀眾各花一次玫瑰價格，結束停止本輪假媒體直播、斷開自有polling、登出並還原追蹤狀態。第一個登入POST前會匿名查LIVE目錄，發現已有直播就記BLOCKED，不登入、不改追蹤、不跑一般logout清理；開始測試直播時還會再檢查一次。不要與真人直播同時啟動此命令。結果存新檔 `audit/live-http-*.json`，不覆寫歷史，不記錄密碼、Cookie或原始SDP／ICE。
+每次會留下測試聊天、投票及禮物交易，四位觀眾最低各需一份當前玫瑰價格。前置檢查失敗以 `BLOCKED` 保留證據，並在測試登入及寫入前停止。HTTP 測試使用一次性環境，重跑先用 `init` 建立另一份獨立暫存庫。請分開安排 HTTP 測試與真人驗收。後續保留 `audit/live-http-*.json` 與每項證據，不重置既有交易、帳號或歷史結果。
 
 ## Chrome 操作與預期結果
 
@@ -78,29 +78,37 @@ $demoTool = Join-Path $demoWorkspace 'source\tools\joint_acceptance.py'
 
 | 順序／案例 | 操作 | 應看到的結果 |
 | --- | --- | --- |
-| P02 | 六設定檔分別登入六帳號，刷新 | 導覽列各自維持身分；四觀眾不會變成主播帳號 |
-| P03、P07 | A／B 開「我的頻道」和設定；觀眾開 A 的觀看網址，再試帶 A slug 的主播後台 | A／B 只有自己的設定／後台；觀眾不得控制 A。錯誤 CSRF POST 應拒絕，不能因此更改他人資料 |
-| P04 | 所有頻道搜尋 PR20-A／科技、音樂，改名稱／觀眾排序 | 名稱、分類及固定 slug 對應正確；尚未開播時觀眾排序無法驗證非零順序 |
-| P05、P06 | 觀眾追蹤／取消 A；A 上傳合規圖片、移除、試不合規檔 | 設定刷新保留、他人資料不變；不安全格式拒絕。圖片解碼／404 備援需另取實際瀏覽器證據 |
+| 六角色前置（歷史工具 ID `P02`） | 六設定檔分別登入六帳號，刷新 | 導覽列各自維持身分；四觀眾不會變成主播帳號 |
+| PR20-P09、PR20-P10 | A／B 開「我的頻道」和設定；觀眾開 A 的觀看網址，再試帶 A slug 的主播後台 | A／B 只有自己的設定／後台；觀眾不得控制 A。錯誤 CSRF POST 應拒絕，不能因此更改他人資料 |
+| PR20-P05 | 所有頻道搜尋 PR20-A／科技、音樂，改名稱／觀眾排序 | 名稱、分類及固定 slug 對應正確；尚未開播時觀眾排序無法驗證非零順序 |
+| PR20-P07、PR20-P11、PR20-P12 | 觀眾追蹤／取消 A；A 上傳合規圖片、移除、試不合規檔 | 設定刷新保留、他人資料不變；不安全格式拒絕。圖片解碼／404 備援需另取實際瀏覽器證據 |
 | R01、V01 | A、B 各自開後台，允許 Camera／Mic，開始直播；使用耳機防回授 | 兩邊 LIVE、兩個不同標題；權限拒絕有提示，不假裝開播成功 |
-| R02、R03 | A1/A2 開 A `watch_slug`、B1/B2 開 B | 各看／聽到正確主播；記錄媒體狀態、實際觀眾分頁數，不能只憑 LIVE 判影音成功 |
+| R02、R03 | A1/A2 開 A `watch_slug`、B1/B2 開 B | 各看／聽到正確主播；記錄媒體狀態、實際登入觀眾帳號數，不能只憑 LIVE 判影音成功 |
 | R04、R05 | A1 發 A-only；B1 發 B-only；兩主播各開不同投票、兩邊分別投票 | 訊息及票數只在本房；同帳號同題不可重投；即時投票不能省略 |
 | R06、R07 | 每觀眾先送一朵玫瑰，核對點數及榜單 | 各帳號扣一次目錄價格；榜單只列本房贈送者。餘額全站共用，切房不會重新送 1000 點 |
 | R08、R09 | A pin A-only，A/B 用不同縮圖 | B 不出現 A 的置頂／縮圖；A 下播後該場縮圖與 pin 清除 |
-| L01～L07 | A1 A→B→A；重整、背景／前景、返回、離線／恢復；A 停重播 | B 持續；沒有舊 ACK 或他房內容；Track／Peer／timer 需實際 DevTools 證據。BFCache 只有觀察到 persisted 或導覽類型才填 PASS |
+| PR20-L01～PR20-L06、PR20-L08～PR20-L11 | A1 A→B→A、重整、前後景、返回、模擬離線／恢復或登出；A 停重播或離頁 | B 持續。核對舊 ACK、異房資料、Track／Peer／timer，BFCache 以實際命中為準。 |
+| PR20-L07 | 同一帳號開第一頁，再開第二頁，關其中一頁，最後全關 | 人數依序 +1、不變、不變、−1。其他分頁的聊天及 WebRTC Socket 均維持。 [Issue #33 的 L07 更新](https://github.com/xiang12001/StreamTogether/issues/33#issuecomment-7191437244) |
 | V03～V05 | 畫質、延遲、全螢幕／劇場 | 畫質只影響該觀眾；延遲依下節口徑；不把控制台模擬值當真影音 |
-| D02、D03、S60 | 真裝置、不同 Wi-Fi、長時連線 | 本機 loopback 不能驗，維持 NOT_TESTED；待授權可達 HTTPS 入口後另驗 |
+| D02、D03 | 真裝置、不同 Wi-Fi | 行動裝置跨機與跨網路需另核准可達 HTTPS 入口。 |
+| S60 | 雙房長時連線 | 準備兩套可同時擷取的影音來源，兩主播和四觀眾至少跑 60 分鐘，每 5 分鐘留證。 |
 
-六角色只有六頻道，不足以真正驗超過每頁上限的分頁；P08 必須在另一新環境經正常註冊建立足夠頻道再驗，不能用目前資料聲稱通過。首次註冊介面可另在新環境以虛構帳號測試，避免混入六角色基線。
+六角色只有六頻道，不足以真正驗超過每頁上限的分頁；PR20-P06 必須在另一新環境經正常註冊建立足夠頻道再驗，不能用目前資料聲稱通過。首次註冊介面可另在新環境以虛構帳號測試，避免混入六角色基線。
 
 ## 結果、日誌與證據
 
 ```powershell
-& $demoPython -I -B $demoTool record --workspace $demoWorkspace --case R05 --status PASS --note '實際A/B不同題目與票數，證據：本輪截圖檔名'
-# 未執行不填PASS；可用 FAIL、BLOCKED、NOT_TESTED，工具記UTC時間與完整歷史。
+# 下列為命令格式。填入實測變數及已去識別化的本輪證據，並依實際結果選定狀態。
+& $demoPython -I -B $demoTool record --workspace $demoWorkspace --case R05 `
+  --status $demoResult --operator $demoOperator --tested-at $demoTestedAt `
+  --browser $demoBrowser --browser-version $demoBrowserVersion `
+  --isolation $demoRoleIsolation --expected $demoExpected --actual $demoActual `
+  --evidence $demoEvidencePath --redacted
 ```
 
-上例僅為命令格式，實際操作完成才輸入 PASS。`results.json` 是人工自述紀錄，不是獨立驗證結論；每次變更前保存快照、另追加 `events.jsonl`。`setup_status=PASS` 只代表初始化成功。`audit/prepare-summary.json`、`audit/migrations/`、`backups/` 提供來源雜湊、計畫、預演、apply／備份雜湊。截圖請去除 Cookie、憑證、SDP／ICE 原文與個人資料，保存在本輪私有證據目錄，不自動提交 Git。
+例如 `$demoTestedAt` 填含時區的 ISO 8601 實測時間，`$demoEvidencePath` 填 `audit/evidence/` 下本輪既有日誌或截圖的相對路徑。`--evidence` 可重複。新人工 PASS 與 FAIL 都需要 Git 來源、完整欄位及已去識別化證據。舊環境缺少來源資訊或新增案例時，保留原紀錄，另建新 `init`。`results.json` 是人工自述紀錄，不是獨立驗證結論；每次變更前保存快照、另追加 `events.jsonl`。`setup_status=PASS` 只代表初始化成功。`audit/prepare-summary.json`、`audit/migrations/`、`backups/` 提供來源雜湊、計畫、預演、apply／備份雜湊。截圖請去除 Cookie、憑證、SDP／ICE 原文與個人資料，保存在本輪私有證據目錄，不自動提交 Git。
+
+新增驗收紀錄使用 `PASS`／`FAIL`／`BLOCKED`／`NOT_RUN`／`UNKNOWN`。`TIMEOUT` 另記執行狀態，`NOT_IMPLEMENTED` 只描述工具覆蓋。逾時使用 `--execution-status TIMEOUT` 並填實際結果，不能填 PASS。可由 [案例與工具對照](PR20-ACCEPTANCE.md#10-issue-33-條件與工具對照) 核對適用的案例 ID。
 
 ## 延遲量測與離線聲光事件
 
@@ -146,6 +154,6 @@ RTLab1／RTLab2的測試條件需另存兩端OS／瀏覽器版本、網路、裝
 & $demoPython -I -B tools/demo_measurements.py profile --workspace $demoMeasure
 ```
 
-`demo_load run` 每次自建新隔離庫，用正常登入、Socket.IO test client 模擬兩主播／四觀眾，1～3輪，並行聊天／投票／禮物、切房、停重播及對帳，保留原有限流；worker 最多45秒，逾時只終止該自有 worker（它不產生子程序），保留失敗庫與日誌。來源初始化另有180秒上限。所有連線最後應釋放，背景 notifier 只等待有界時間。無實際服務或影音，ACK p95 只代表本機 handler 呼叫，不是網路／影音延遲；CPU／RSS 沒量就寫 NOT_MEASURED。
+`demo_load run` 每次自建新隔離庫，用正常登入、Socket.IO test client 模擬兩主播／四觀眾，1～3輪，並行聊天／投票／禮物、切房、停重播及對帳，保留原有限流；worker 最多45秒，逾時只終止該自有 worker（它不產生子程序），保留失敗庫與日誌。來源初始化另有180秒上限。所有連線最後應釋放，背景 notifier 只等待有界時間。無實際服務或影音，ACK p95 只代表本機 handler 呼叫，不是網路／影音延遲；CPU／RSS 沒量就寫 NOT_RUN。
 
-`profile` 只是計畫：預設兩房四觀眾60秒，有事件預算、actor分配及停止條件；不會發請求，也不是已完成60秒測試。硬上限四房／24觀眾／3600秒／4096事件。未實作的媒體吞吐、較高觀眾數與60分鐘長測仍為 NOT_TESTED；不得拿保護上限當可用容量。正式壓測前另確認可用裝置、總頻寬／CPU／記憶體停止界線及安全入口。
+`profile` 只是計畫：預設兩房四觀眾60秒，有事件預算、actor分配及停止條件；不會發請求，也不是已完成60秒測試。硬上限四房／24觀眾／3600秒／4096事件。未實作的媒體吞吐、較高觀眾數與60分鐘長測仍為 NOT_RUN；不得拿保護上限當可用容量。正式壓測前另確認可用裝置、總頻寬／CPU／記憶體停止界線及安全入口。
