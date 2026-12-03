@@ -5,7 +5,7 @@
  * - 只在記憶體：觀眾離開移除該列，停播或斷線全部清除。圖表用 SVG 自繪，文字一律以 textContent 寫入。
  * - broadcast.js 只經 globalThis.StreamTogetherDashboard.attach 提供 socket；沒載入時不動作。
  */
-import { formatBitrate } from "./webrtc-common.js";
+import { PATH_LABELS, formatBitrate, isRelayPath, pathText } from "./webrtc-common.js";
 
 export const SAMPLE_MS = 15_000;
 export const STALE_MS = 15_000;
@@ -21,7 +21,9 @@ export const CHART_WARMUP_MS = 60_000;
 
 export function formatRow(metrics) {
   const dash = "—";
-  const route = { direct: "直連", relay: "TURN 中繼" }[metrics.route] || dash;
+  // 觀眾有回報較細的路徑（#124）時顯示「直連（公開位址）」「TURN 中繼（TCP）」等；沒有時照原本。
+  const route = (Object.hasOwn(PATH_LABELS, metrics.path ?? "") ? PATH_LABELS[metrics.path] : null)
+    || { direct: "直連", relay: "TURN 中繼" }[metrics.route] || dash;
   // 解析度與幀率分成兩欄（#80）：一眼看出觀眾是不是已經到 720p／30 fps。
   return {
     rtt: Number.isFinite(metrics.rtt_ms) ? `${Math.round(metrics.rtt_ms)} ms` : dash,
@@ -157,7 +159,39 @@ export class ConnectionDashboard {
       el.empty.hidden = rows.length > 0;
       el.empty.textContent = this.stream ? "還沒有觀眾回報（觀眾連上後約 5 秒出現）。" : "尚未開播。";
     }
+    this.renderPaths(rows);
     this.renderChart();
+  }
+
+  // 主播「連線數據」（#124）：每位觀眾目前的連線路徑與來回時間；有人經 TURN 中繼時顯示黃色提示。
+  renderPaths(rows) {
+    const { paths, relayChip, relayNote } = this.el;
+    const relayed = rows.filter((row) => row.metrics.route === "relay" || isRelayPath(row.metrics.path)).length;
+    if (paths) {
+      const lines = rows.length
+        ? rows.map((row) => {
+          const code = row.metrics.path ?? (row.metrics.route === "relay" ? "relay" : row.metrics.route === "direct" ? "direct" : "unknown");
+          return `${row.label}：${pathText(code, row.metrics.rtt_ms)}`;
+        })
+        : [this.stream ? "還沒有觀眾回報（觀眾連上後約 5 秒出現）。" : "開播後顯示每位觀眾的連線路徑（直連或 TURN 中繼）與來回時間。"];
+      const joined = lines.join("\n");
+      if (paths.dataset?.text !== joined) {
+        paths.replaceChildren?.(...lines.map((line) => {
+          const item = this.doc.createElement("li");
+          item.textContent = line;
+          return item;
+        }));
+        if (paths.dataset) paths.dataset.text = joined;
+      }
+    }
+    if (relayChip) relayChip.hidden = relayed === 0;
+    if (relayNote) {
+      const text = relayed
+        ? `${relayed} 位觀眾經 TURN 中繼：影音要繞到中繼伺服器，延遲會比直連高（同一區域約多 10～40 ms）。量延遲前可以請觀眾換網路或改用有線網路，再到 /check 確認能不能直連。`
+        : "";
+      if (relayNote.textContent !== text) relayNote.textContent = text;
+      relayNote.hidden = !text;
+    }
   }
 
   rowElement(row, now) {
@@ -226,6 +260,7 @@ export function initDashboard(doc = globalThis.document, options = {}) {
   return new ConnectionDashboard({
     summary: byId("dashboard-summary"), rows: byId("dashboard-rows"), empty: byId("dashboard-empty"),
     chart: byId("dashboard-chart"), chartNote: byId("dashboard-chart-note"),
+    paths: byId("viewer-paths"), relayChip: byId("relay-warning"), relayNote: byId("relay-note"),
   }, { doc, ...options });
 }
 

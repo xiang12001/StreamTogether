@@ -255,6 +255,76 @@ export function selectedCandidatePair(report) {
   return report ? selectedPair(report, transport, pairs) : null;
 }
 
+// ===== 連線路徑（#124）=====
+// 目前選到的 candidate pair → 給人看的分類（觀看頁「詳細統計資料」、主播「連線數據」）：
+// - host 是裝置自己的位址（本機位址）；srflx 是經 NAT 對外的位址（公開位址）；prflx 依位址判斷（區網位址算本機位址）。
+// - relay 是經 TURN 伺服器轉送；這一端用 relay 時，relayProtocol 是這一端連到 TURN 的方式（UDP／TCP／TLS）。
+export const PATH_LABELS = Object.freeze({
+  local: "直連（本機位址）", public: "直連（公開位址）", direct: "直連",
+  "relay-udp": "TURN 中繼（UDP）", "relay-tcp": "TURN 中繼（TCP）", "relay-tls": "TURN 中繼（TLS）", relay: "TURN 中繼",
+});
+
+/** 區網、本機或 mDNS 位址回傳 true，公開位址回傳 false，看不出來時回傳 null。 */
+export function privateAddress(address) {
+  if (typeof address !== "string" || !address) return null;
+  const value = address.toLowerCase();
+  if (value.endsWith(".local")) return true;
+  const v4 = value.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  if (value.includes(":")) return value === "::1" || /^(fe[89ab]|fc|fd)/.test(value);
+  return null;
+}
+
+function publicCandidate(candidate) {
+  const type = candidate?.candidateType;
+  if (type === "srflx") return true;
+  if (type === "host") return false;
+  if (type === "prflx") {
+    const local = privateAddress(candidate.address ?? candidate.ip);
+    return local === null ? null : !local;
+  }
+  return null;
+}
+
+/** 兩端的 candidate → local／public／direct／relay-udp／relay-tcp／relay-tls／relay／unknown。 */
+export function pathCode(local, remote) {
+  if (local?.candidateType === "relay") {
+    const protocol = String(local.relayProtocol || "").toLowerCase();
+    return ["udp", "tcp", "tls"].includes(protocol) ? `relay-${protocol}` : "relay";
+  }
+  // 對方經 TURN：看不到對方連到 TURN 的方式。
+  if (remote?.candidateType === "relay") return "relay";
+  if (!local?.candidateType || !remote?.candidateType) return "unknown";
+  const flags = [publicCandidate(local), publicCandidate(remote)];
+  if (flags.includes(true)) return "public";
+  if (flags.every((flag) => flag === false)) return "local";
+  return "direct";
+}
+
+/** getStats 報告 → { code, rttMs }；還沒有選定的 candidate pair 時是 unknown。 */
+export function readPath(report) {
+  const pair = report ? selectedCandidatePair(report) : null;
+  if (!pair) return { code: "unknown", rttMs: null };
+  const local = pair.localCandidateId ? report.get(pair.localCandidateId) : null;
+  const remote = pair.remoteCandidateId ? report.get(pair.remoteCandidateId) : null;
+  const rtt = Number.isFinite(pair.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
+  return { code: pathCode(local, remote), rttMs: rtt };
+}
+
+/** 「直連（公開位址）・來回 12 ms」；不知道路徑時是「—」。 */
+export function pathText(code, rttMs = null) {
+  const label = PATH_LABELS[code];
+  if (!label) return "—";
+  return Number.isFinite(rttMs) ? `${label}・來回 ${Math.round(rttMs)} ms` : label;
+}
+
+export function isRelayPath(code) {
+  return typeof code === "string" && code.startsWith("relay");
+}
+
 export function readPlaybackStats(report, previous = null) {
   const inbound = { video: null, audio: null };
   const pairs = [];

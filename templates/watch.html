@@ -202,6 +202,8 @@
                     <div><dt>聲音位元率</dt><dd id="stat-audio">—</dd></div>
                     <div><dt>連線類型</dt><dd id="stat-route">—</dd></div>
                     <div><dt>來回時間（RTT）</dt><dd id="stat-rtt">—</dd></div>
+                    {# 連線路徑（stats-report.js，#124）：直連的本機／公開位址、TURN 的 UDP／TCP／TLS，加上來回時間。 #}
+                    <div><dt>連線路徑</dt><dd id="stat-path">—</dd></div>
                   </dl>
                   <p id="stat-buffer-target" class="stats-note">播放緩衝目標：等待影音軌道。</p>
                   <p class="stats-note">估計延遲＝網路 RTT/2＋觀眾端 jitter buffer，每秒推算，不含主播端擷取／編碼及觀眾端解碼／顯示；實際量到的延遲見上方「實測延遲」，完整的鏡頭到螢幕延遲請以碼表同框實測。</p>

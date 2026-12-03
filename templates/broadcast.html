@@ -671,7 +671,7 @@
           <div class="studio-tabs" role="tablist" aria-label="直播資訊">
             <button id="studio-tab-interact" class="studio-tab" type="button" role="tab" aria-selected="true" aria-controls="studio-panel-interact" data-tab="interact">{{ icon('sparkle') }}<span>互動</span></button>
             <button id="studio-tab-audience" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-audience" data-tab="audience" tabindex="-1">{{ icon('users') }}<span>觀眾</span><span class="tab-dot" data-dot="audience" hidden><span class="visually-hidden">（有新的連麥申請）</span></span></button>
-            <button id="studio-tab-quality" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-quality" data-tab="quality" tabindex="-1">{{ icon('gauge') }}<span>連線數據</span></button>
+            <button id="studio-tab-quality" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-quality" data-tab="quality" tabindex="-1">{{ icon('gauge') }}<span>連線數據</span><span id="relay-warning" class="relay-warning" title="有觀眾經 TURN 中繼，延遲會比直連高" hidden>TURN</span></button>
             <button id="studio-tab-tips" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-tips" data-tab="tips" tabindex="-1">{{ icon('bulb') }}<span>使用提示</span></button>
           </div>
           <div id="studio-panel-interact" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-interact" data-tab="interact">
@@ -725,6 +725,11 @@
               <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
               {# 麥克風擷取延遲（#80）：瀏覽器回報（MediaStreamTrack.stats）時才顯示，由 latency-mode.js 每 2 秒更新。 #}
               <p id="mic-latency" class="stats-note" hidden></p>
+              {# 連線路徑（connection-dashboard.js，#124）：每位觀眾目前的路徑與來回時間（觀眾約 5 秒回報一次）；
+                 有觀眾經 TURN 中繼時，這裡和「連線數據」分頁標籤顯示黃色提示。 #}
+              <h3 class="quality-subheading">觀眾連線路徑</h3>
+              <ul id="viewer-paths" class="stats-note viewer-paths"><li>開播後顯示每位觀眾的連線路徑（直連或 TURN 中繼）與來回時間。</li></ul>
+              <p id="relay-note" class="stats-note relay-note" role="status" hidden></p>
               <p class="stats-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
             </section>
           </div>

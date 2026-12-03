@@ -4,7 +4,7 @@
  * - 送出 RTT、掉包率、接收位元率、解析度與 fps、直連或 TURN 中繼；伺服器只轉給本房目前的主播。
  * - watch.js 只經 globalThis.StreamTogetherStatsReport.attach 提供 socket 與目前的配對；沒載入時不動作。
  */
-import { readPlaybackStats } from "./webrtc-common.js";
+import { pathText, readPath, readPlaybackStats } from "./webrtc-common.js";
 
 export const REPORT_EVERY = 5;
 
@@ -94,10 +94,32 @@ export class StatsReporter {
     this.lossBase = loss;
     const socket = this.page.socket;
     if (!socket?.connected) return false;
-    socket.emit("stats:report", { stream_id: peer.streamId, connection_id: peer.connectionId, ...reportPayload(result.view, pct) });
+    // path（#124）：較細的連線路徑，主播的「連線數據」顯示；舊版伺服器不認得時會拒絕這一次回報，所以和伺服器一起更新。
+    socket.emit("stats:report", {
+      stream_id: peer.streamId, connection_id: peer.connectionId, ...reportPayload(result.view, pct), path: readPath(report).code,
+    });
     return true;
   }
 }
+
+// 連線路徑（#124）：觀看頁「詳細統計資料」的「連線路徑」（直連的本機／公開位址、TURN 的 UDP／TCP／TLS，加上來回時間），
+// 沿用同一個每秒的 getStats 報告；連線結束時（null）顯示「—」。
+export class PathView {
+  constructor(element, { target = globalThis } = {}) {
+    this.element = element;
+    target?.addEventListener?.("streamtogether:playback-stats", (event) => this.render(event.detail));
+  }
+
+  render(report) {
+    const path = report ? readPath(report) : null;
+    const text = path ? pathText(path.code, path.rttMs) : "—";
+    if (this.element && this.element.textContent !== text) this.element.textContent = text;
+    return text;
+  }
+}
+
+const pathElement = globalThis.document?.getElementById?.("stat-path") ?? null;
+if (pathElement) new PathView(pathElement);
 
 const pageReporter = globalThis.document ? new StatsReporter() : null;
 if (pageReporter) globalThis.StreamTogetherStatsReport = pageReporter;

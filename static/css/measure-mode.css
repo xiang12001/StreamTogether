@@ -79,3 +79,14 @@
 .relay-note[hidden] {
   display: none;
 }
+
+/* 主播「連線數據」的觀眾連線路徑清單（connection-dashboard.js）。 */
+.quality-subheading {
+  margin: var(--space-3, 12px) 0 4px;
+  font-size: 0.95rem;
+}
+
+.viewer-paths {
+  margin: 0;
+  padding-left: 1.2em;
+}
