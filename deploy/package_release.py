@@ -35,6 +35,8 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "PREMIUM-THEME.md",
               # 質感播放器：控制列與觀看頁整理的說明。
               "PREMIUM-PLAYER.md",
+              # Demo 現場延遲檢查表（#124）。
+              "DEMO-LATENCY.md",
               ".env.example", ".gitignore")
 DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile",
                 "gunicorn.conf.py", "streamtogether.service", ".env.example", "caddy.env.example",
