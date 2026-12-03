@@ -19,7 +19,7 @@ import { request } from "./webrtc-common.js";
 // 540p60 48.9 ms、720p60 56.9 ms（60 fps 時觀眾端的接收緩衝比較大）。鏡頭不支援時瀏覽器給最接近的格式，畫面上顯示實際幀率。
 // RTP playout-delay（實驗 2）不採用：網頁無法讓送出端設定 min／max。
 export const MEASURE_CAPTURE = Object.freeze({ width: 1280, height: 720, fps: 30 });
-// 聲音：演出模式關降噪與自動增益；回音消除要不要關由實驗 3 決定（見報告），目前維持開啟。
+// 聲音：演出模式關降噪與自動增益；回音消除維持開啟（實驗 3，報告 3.3：關掉只少約 0.1 ms，主播沒戴耳機時才不會有回音）。
 export const MEASURE_ECHO_CANCELLATION = true;
 // 觀看頁控制列：一般 3 秒（watch-ui.js 的 IDLE_DELAY_MS）、量測模式 1 秒淡出。
 export const DEFAULT_IDLE_DELAY_MS = 3000;
