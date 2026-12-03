@@ -26,6 +26,8 @@ export const AR_SETTLE_MS = 2000;
 export const AR_STATE_RETRY_MS = 6000;
 export const PREVIEW_PREFIX = "ar-";
 const PREVIEW_HINT = "AR 預覽要先開啟 AR 禮物，並在開播後使用（畫面來源是鏡頭）。";
+// 延遲量測模式（measure-mode.js）暫停 AR 時的原因：不寫進分頁紀錄（AR_DISABLE_REASONS 沒有這個值）。
+export const MEASURE_REASON = "measure";
 
 function defaultNow() {
   return globalThis.performance?.now?.() ?? Date.now();
@@ -166,12 +168,13 @@ export class ArStudio {
     this.render();
   }
 
-  /** 主播手動關閉：存偏好；auto 是自動關閉的原因（不改偏好，這個分頁記住）。 */
-  disable(auto = null) {
+  /** 主播手動關閉：存偏好；auto 是自動關閉的原因（不改偏好，這個分頁記住）。
+   *  remember 為 false 時（延遲量測模式的暫停）偏好與分頁紀錄都不動，結束後由 resume() 開回來。 */
+  disable(auto = null, { remember = true } = {}) {
     this.enabled = false;
     this.reason = auto;
-    if (auto) this.writeSessionReason(auto);
-    else storeArPreference(false, this.storage);
+    if (remember && auto) this.writeSessionReason(auto);
+    else if (remember) storeArPreference(false, this.storage);
     this.loadToken += 1;
     this.client?.stop();
     this.client = null;
@@ -181,6 +184,19 @@ export class ArStudio {
     this.stopSampling();
     this.render();
     this.refresh();
+  }
+
+  /** 延遲量測模式（measure-mode.js）：暫時關閉 AR（不改偏好）；回傳原本是否開著。 */
+  suspend() {
+    if (!this.enabled) return false;
+    this.disable(MEASURE_REASON, { remember: false });
+    return true;
+  }
+
+  /** 量測模式結束：開回 AR（原本就開著，偏好不變）。 */
+  resume() {
+    if (this.enabled) return;
+    this.enable();
   }
 
   /** 預先載入偵測（工作執行緒＋模型）與禮物圖片；兩個都好了才算可用。失敗就自動關閉並顯示原因。 */
@@ -408,7 +424,9 @@ export class ArStudio {
       this.toggle.setAttribute?.("aria-pressed", String(this.enabled));
     }
     if (this.previewGroup) this.previewGroup.disabled = !this.effective;
-    if (this.reason) {
+    if (this.reason === MEASURE_REASON) {
+      this.setStatus("延遲量測模式中，AR 禮物暫停；關閉量測模式後自動恢復。");
+    } else if (this.reason) {
       this.setStatus(`AR 禮物已自動關閉：${AR_DISABLE_REASONS[this.reason] ?? "發生錯誤"}。可以再按一次「AR 禮物」重新開啟。`);
     } else if (this.ready && !this.usableNow()) {
       this.setStatus("AR 禮物只在畫面來源是「鏡頭」時畫在送出的畫面；分享螢幕時暫停。");
@@ -448,4 +466,7 @@ globalThis.StreamTogetherArGifts = Object.freeze({
   stats: () => attached?.stats() ?? null,
   // 量測用：上次呼叫後的每格處理時間（取完歸零）。
   measure: () => attached?.measure() ?? null,
+  // 延遲量測模式（measure-mode.js）：暫停與恢復，不改主播的偏好。suspend 回傳原本是否開著。
+  suspend: () => attached?.suspend() ?? false,
+  resume: () => attached?.resume(),
 });

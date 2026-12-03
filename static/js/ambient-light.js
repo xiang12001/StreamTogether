@@ -47,6 +47,8 @@ export class AmbientLight {
     this.timer = null;
     this.drawn = false;
     this.enabled = loadAmbientEnabled(storage);
+    // 延遲量測模式（measure-mode.js）：暫時關閉，不改寫偏好（enabled 與齒輪選單的勾選不變）。
+    this.suspended = false;
     canvas.width = AMBIENT_WIDTH;
     canvas.height = AMBIENT_HEIGHT;
     this.context = canvas.getContext?.("2d", { alpha: false }) ?? null;
@@ -87,8 +89,14 @@ export class AmbientLight {
     this.update();
   }
 
+  setSuspended(suspended) {
+    if (!!suspended === this.suspended) return;
+    this.suspended = !!suspended;
+    this.update();
+  }
+
   update() {
-    const run = !!this.context && shouldRun(this.state());
+    const run = !!this.context && !this.suspended && shouldRun(this.state());
     if (!run) this.stop();
     else if (this.reducedMotion()) {
       // 減少動態：只取一次，不持續更新。
@@ -98,7 +106,7 @@ export class AmbientLight {
       this.draw();
       this.timer = globalThis.setInterval(() => this.draw(), this.interval);
     }
-    this.canvas.hidden = !this.enabled || !this.drawn;
+    this.canvas.hidden = !this.enabled || this.suspended || !this.drawn;
   }
 
   stop() {
@@ -114,7 +122,7 @@ export class AmbientLight {
     } catch {
       // 影片還沒有畫面時跳過這一次。
     }
-    this.canvas.hidden = !this.enabled || !this.drawn;
+    this.canvas.hidden = !this.enabled || this.suspended || !this.drawn;
   }
 }
 

@@ -1,0 +1,569 @@
+// 端到端延遲量測（docs/reports/latency-report.md 第 2.2、10.1、11.1 節的同一套方法，重新實作；
+// 結果與說明見 docs/reports/latency-final-report.md）。只對本機的網站使用：開兩個 Chrome、註冊兩個測試帳號、開播與觀看。
+// - 主播與觀眾各用一個獨立的無頭 Chrome（CDP），同一台電腦、同一個時鐘。
+// - 主播的 getUserMedia 換成合成鏡頭與合成麥克風：
+//   - 鏡頭：canvas（captureStream(0)＋requestFrame），依要求的解析度與幀率出格；「接近真實」的畫面＝慢慢平移的細紋理、
+//     左右晃動的人形、每格變動的文字、每格換位置的感光雜訊；最上方 24 個黑白方塊編碼當下時間（ms mod 2^24）。
+//     applyConstraints 會改合成鏡頭的解析度與幀率（直播中切換模式時用）。
+//   - 麥克風：AudioWorklet 每秒產生一聲 30 ms、2.5 kHz 的嗶聲，產生的當下記 Date.now()。
+// - 觀眾：requestVideoFrameCallback 逐格讀時間碼，影像延遲 ＝ expectedDisplayTime − 方塊時間；
+//   收到的聲音軌接 AudioWorklet（Goertzel 2.5 kHz），偵測到的當下記 Date.now()，聲音延遲 ＝ 偵測 − 產生；
+//   主播頁用同一個偵測器直接聽合成的嗶聲，得到量測本身的延遲（約 20 ms），報告用「扣除量測」的數字。
+// 用法（網站用隔離的暫存 SQLite 先啟動）：
+//   node tools/latency_probe.mjs <chrome.exe> http://127.0.0.1:<port> <結果資料夾> <plan> [--warm=20] [--measure=15] [--test=1] [--name=x]
+//   plan：逗號分隔的回合，例如 low,ultra,low,ultra（直播延遲模式）；每回合可用 @ 加設定，多個用 + 連接：
+//     @540p60（合成鏡頭改用這個解析度與幀率）、@read=4（觀眾端每 4 格讀一次方塊，其餘只記 captureTime）、
+//     @fakecam（改用 Chrome 假鏡頭，只看內建延遲測試）、@noise=0.035（感光雜訊強度）、
+//     @view=compact／element／native（觀眾端精簡顯示、播放器全螢幕、影片原生全螢幕；要有畫面的 Chrome）、
+//     @vp8（觀眾連上前讓主播改用 VP8）、@measure（觀眾連上前開延遲量測模式）。
+//   其他：--headed=1（有畫面的 Chrome）、--viewer=1920x1080（觀看頁大小）、--host-real=1（主播用真的鏡頭，回合加 @fakecam）、
+//   --viewer-flags="…"（觀眾端 Chrome 的額外啟動旗標，例如實驗 2 的 --force-fieldtrials）。
+//   結果寫在 <結果資料夾>/<name>.json；用 tools/latency_summary.mjs 依回合分組列出中位數。
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+const [, , chrome, base, outDir, planText, ...flags] = process.argv;
+const option = (name, fallback) => flags.find((flag) => flag.startsWith(`--${name}=`))?.split("=").slice(1).join("=") ?? fallback;
+const WARM = Number(option("warm", 20)) * 1000;
+const MEASURE = Number(option("measure", 12)) * 1000;
+const RUN_TEST = option("test", "1") === "1";
+const NAME = option("name", "run");
+const HEADED = option("headed", "0") === "1";
+const VIEWER_SIZE = option("viewer", "1920x1080").split("x").map(Number);
+// --host-real=1：主播的 Chrome 用真的鏡頭與麥克風（不加假裝置旗標；回合要加 @fakecam，不換成合成鏡頭）。
+const HOST_REAL = option("host-real", "0") === "1";
+mkdirSync(outDir, { recursive: true });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ===== Chrome 與 CDP =====
+async function launch(role, port) {
+  const profile = mkdtempSync(join(outDir, `profile-${role}-`));
+  const args = [
+    ...(HEADED ? [] : ["--headless=new"]), `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
+    "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--use-fake-ui-for-media-stream",
+    ...(role === "host" && HOST_REAL ? [] : ["--use-fake-device-for-media-stream"]), "--autoplay-policy=no-user-gesture-required",
+    "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+    `--window-size=${role === "viewer" ? VIEWER_SIZE.join(",") : "1600,900"}`, ...(option(`${role}-flags`, "") ? option(`${role}-flags`).split(" ") : []),
+    "about:blank",
+  ];
+  const proc = spawn(chrome, args, { stdio: "ignore" });
+  let version;
+  for (let attempt = 0; attempt < 120 && !version; attempt += 1) {
+    try { version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch { await sleep(250); }
+  }
+  const ws = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let nextId = 0;
+  const pending = new Map();
+  const listeners = new Set();
+  ws.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id) { pending.get(message.id)?.(message); pending.delete(message.id); } else for (const listener of listeners) listener(message);
+  };
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    nextId += 1;
+    pending.set(nextId, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)));
+    ws.send(JSON.stringify({ id: nextId, method, params, ...(sessionId ? { sessionId } : {}) }));
+  });
+  return { role, proc, send, listeners, version: version.Browser };
+}
+
+async function openPage(browser, name, scripts, size) {
+  const { browserContextId } = await browser.send("Target.createBrowserContext");
+  const { targetId } = await browser.send("Target.createTarget", { url: "about:blank", browserContextId });
+  const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
+  const page = { name, browser, sessionId, targetId, contextId: browserContextId, console: [], send: (method, params) => browser.send(method, params, sessionId) };
+  browser.listeners.add((message) => {
+    if (message.sessionId !== sessionId) return;
+    if (message.method === "Runtime.exceptionThrown") page.console.push(["exception", message.params.exceptionDetails.exception?.description?.slice(0, 300)]);
+    if (message.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(message.params.type)) {
+      page.console.push([message.params.type, message.params.args.map((arg) => arg.value ?? arg.description).join(" ").slice(0, 300)]);
+    }
+  });
+  await page.send("Page.enable");
+  await page.send("Runtime.enable");
+  if (!HEADED) await page.send("Emulation.setDeviceMetricsOverride", { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
+  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  for (const source of scripts) await page.send("Page.addScriptToEvaluateOnNewDocument", { source });
+  return page;
+}
+
+async function evaluate(page, expression) {
+  const reply = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+  if (reply.exceptionDetails) throw new Error(`${page.name}: ${reply.exceptionDetails.text} ${reply.exceptionDetails.exception?.description ?? ""}`);
+  return reply.result.value;
+}
+
+async function waitFor(page, expression, timeout = 20000, interval = 150) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try { last = await evaluate(page, expression); if (last) return last; } catch (error) { last = String(error); }
+    await sleep(interval);
+  }
+  throw new Error(`${page.name}: timeout ${expression.slice(0, 160)} (${JSON.stringify(last)?.slice(0, 200)})`);
+}
+
+async function navigate(page, path) {
+  await page.send("Page.navigate", { url: base + path });
+  await sleep(300);
+  await waitFor(page, "document.readyState === 'complete'", 30000);
+}
+
+async function register(page, username) {
+  await navigate(page, "/register");
+  await evaluate(page, `(() => { const f = document.querySelector('form'); f.querySelector('[name="username"]').value = ${JSON.stringify(username)};
+    for (const n of ['password', 'password_confirm']) f.querySelector('[name="' + n + '"]').value = 'measure-only-password-123'; f.submit(); })()`);
+  await sleep(600);
+  await waitFor(page, "document.readyState === 'complete' && location.pathname !== '/register'", 15000);
+}
+
+// ===== 注入的程式 =====
+// 合成鏡頭與麥克風（主播頁）。window.__probeConfig 可在載入前由 localStorage 'probe.config' 指定：
+// { width, height, fps }（覆寫 getUserMedia 要求的格式）。
+const HOST_INJECT = String.raw`(() => {
+  const config = (() => { try { return JSON.parse(localStorage.getItem('probe.config') || '{}'); } catch { return {}; } })();
+  const BITS = 24, SQUARE = 36, GAP = 4, LEFT = 260, TOP = 6;
+  const state = { width: 1280, height: 720, fps: 30, frames: 0, drawMs: 0, started: false, emits: [], selfDetects: [] };
+  window.__probe = state;
+  let canvas, ctx, track, texture, noise, timer = null, next = 0;
+  function makeTexture(w, h) {
+    const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+    const img = g.createImageData(w, h);
+    let seed = 7;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+      const p = (y * w + x) * 4;
+      const v = 90 + 50 * Math.sin(x / 7 + Math.sin(y / 23) * 3) + 40 * Math.sin(y / 5 + x / 31) + 30 * (rand() - 0.5);
+      img.data[p] = v * 0.8; img.data[p + 1] = v * 0.9; img.data[p + 2] = v; img.data[p + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  function makeNoise(w, h) {
+    const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+    const img = g.createImageData(w, h);
+    for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  function setup(width, height, fps) {
+    state.width = width; state.height = height; state.fps = fps;
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      ctx = canvas.getContext('2d');
+      texture = makeTexture(1024, 1024);
+      noise = makeNoise(512, 512);
+    }
+    canvas.width = width; canvas.height = height;
+    if (!track) {
+      const stream = canvas.captureStream(0);
+      track = stream.getVideoTracks()[0];
+      const nativeSettings = track.getSettings.bind(track);
+      track.getSettings = () => ({ ...nativeSettings(), width: state.width, height: state.height, frameRate: state.fps, resizeMode: 'none' });
+      track.getCapabilities = () => ({ width: { min: 320, max: 1920 }, height: { min: 180, max: 1080 }, frameRate: { min: 1, max: 60 } });
+      track.applyConstraints = async (c = {}) => {
+        (state.applied ||= []).push(JSON.stringify(c).slice(0, 200));
+        const pick = (v, d) => (typeof v === 'number' ? v : (v?.exact ?? v?.ideal ?? v?.max ?? d));
+        const w = config.width ?? pick(c.width, state.width), h = config.height ?? pick(c.height, state.height);
+        let f = config.fps ?? pick(c.frameRate, state.fps);
+        if (typeof c.frameRate === 'object' && c.frameRate?.max) f = Math.min(f, c.frameRate.max);
+        setup(Math.round(w), Math.round(h), Math.min(60, Math.max(1, Math.round(f))));
+      };
+    }
+    next = performance.now();
+  }
+  function draw() {
+    const begin = performance.now();
+    const t = begin / 1000;
+    const W = state.width, H = state.height, s = H / 720;
+    // 慢慢平移的細紋理
+    const ox = (t * 18) % 512, oy = (t * 7) % 256;
+    ctx.drawImage(texture, ox, oy, 512, 288, 0, 0, W, H);
+    // 左右晃動的人形（頭、身體、手臂）
+    const cx = W / 2 + Math.sin(t / 1.3) * 140 * s, cy = H * 0.62;
+    ctx.fillStyle = '#c99a7d';
+    ctx.beginPath(); ctx.ellipse(cx, cy - 170 * s, 62 * s, 78 * s, Math.sin(t / 1.9) * 0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3b5f8f';
+    ctx.beginPath(); ctx.roundRect(cx - 120 * s, cy - 85 * s, 240 * s, 330 * s, 60 * s); ctx.fill();
+    ctx.strokeStyle = '#2f4d75'; ctx.lineWidth = 34 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - 105 * s, cy - 50 * s); ctx.lineTo(cx - 190 * s, cy + 60 * s + Math.sin(t * 2.1) * 40 * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 105 * s, cy - 50 * s); ctx.lineTo(cx + 190 * s, cy + 60 * s + Math.cos(t * 1.7) * 40 * s); ctx.stroke();
+    // 每格變動的文字
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = (22 * s) + 'px sans-serif';
+    for (let i = 0; i < 4; i += 1) ctx.fillText('LIVE ' + Math.floor(Math.random() * 1e9).toString(36) + ' ' + state.frames, 30 * s, H - (30 + i * 30) * s);
+    // 每格換位置的感光雜訊
+    ctx.globalAlpha = Number(config.noise ?? 0.035);
+    const nx = Math.random() * 256, ny = Math.random() * 256;
+    for (let y = -ny; y < H; y += 512) for (let x = -nx; x < W; x += 512) ctx.drawImage(noise, x, y);
+    ctx.globalAlpha = 1;
+    // 時間碼：位置與大小跟著畫面寬度縮放（以 1280 寬為準），觀眾端讀取時也以 1280 寬為準。
+    const time = Math.round(performance.timeOrigin + performance.now());
+    const k = W / 1280;
+    ctx.fillStyle = '#000';
+    ctx.fillRect((LEFT - 12) * k, 0, (BITS * (SQUARE + GAP) + 16) * k, (TOP + SQUARE + 8) * k);
+    for (let bit = 0; bit < BITS; bit += 1) {
+      ctx.fillStyle = (time >> bit) & 1 ? '#fff' : '#000';
+      ctx.fillRect((LEFT + bit * (SQUARE + GAP)) * k, TOP * k, SQUARE * k, SQUARE * k);
+    }
+    track.requestFrame();
+    state.frames += 1;
+    state.drawMs += performance.now() - begin;
+  }
+  // 跟著畫面更新（requestAnimationFrame）出格：間隔規則，和真鏡頭一樣；setTimeout 在 Windows 可能只有 15.6 ms 的精度。
+  function loop(now) {
+    if (now >= next - 2) {
+      draw();
+      next += 1000 / state.fps;
+      if (next < now) next = now + 1000 / state.fps;
+    }
+    timer = requestAnimationFrame(loop);
+  }
+  // 合成麥克風：每秒一聲 30 ms、2.5 kHz；產生時記 Date.now()。同一個偵測器直接聽，得到量測本身的延遲。
+  const WORKLET = 'registerProcessor("probe-beeper", class extends AudioWorkletProcessor {' +
+    ' constructor() { super(); this.n = 0; this.period = sampleRate; this.len = Math.round(sampleRate * 0.03); }' +
+    ' process(inputs, outputs) { const out = outputs[0][0]; for (let i = 0; i < out.length; i += 1) { const k = this.n % this.period;' +
+    ' if (k === 0) this.port.postMessage(Date.now());' +
+    ' if (k < this.len) { const env = Math.min(1, k / 48, (this.len - k) / 48); out[i] = 0.5 * env * Math.sin(2 * Math.PI * 2500 * k / sampleRate); } else out[i] = 0;' +
+    ' this.n += 1; } for (let c = 1; c < outputs[0].length; c += 1) outputs[0][c].set(out); return true; } });' +
+    'registerProcessor("probe-detector", class extends AudioWorkletProcessor {' +
+    ' constructor() { super(); this.quiet = 1e9; const w = 2 * Math.PI * 2500 / sampleRate; this.coeff = 2 * Math.cos(w); }' +
+    ' process(inputs) { const input = inputs[0]?.[0]; if (!input) return true; let s1 = 0, s2 = 0, energy = 0;' +
+    ' for (let i = 0; i < input.length; i += 1) { const s0 = input[i] + this.coeff * s1 - s2; s2 = s1; s1 = s0; energy += input[i] * input[i]; }' +
+    ' const power = (s1 * s1 + s2 * s2 - this.coeff * s1 * s2) / (input.length * input.length / 4);' +
+    ' if (power > 0.004 && this.quiet > sampleRate * 0.3) { this.port.postMessage(Date.now()); this.quiet = 0; }' +
+    ' if (power < 0.0005) this.quiet += input.length; else if (this.quiet < sampleRate * 0.3) this.quiet = 0; return true; } });';
+  let audio = null;
+  async function makeAudio() {
+    if (audio) return audio;
+    const context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    await context.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(WORKLET));
+    const beeper = new AudioWorkletNode(context, 'probe-beeper', { outputChannelCount: [1] });
+    beeper.port.onmessage = (event) => { if (state.started) state.emits.push(event.data); };
+    const destination = context.createMediaStreamDestination();
+    destination.channelCount = 1;
+    beeper.connect(destination);
+    const audioTrack = destination.stream.getAudioTracks()[0];
+    // 量測本身：主播頁用同一個偵測器聽送出的這條軌道。
+    const probe = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    await probe.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(WORKLET));
+    const detector = new AudioWorkletNode(probe, 'probe-detector');
+    detector.port.onmessage = (event) => { if (state.started) state.selfDetects.push(event.data); };
+    probe.createMediaStreamSource(new MediaStream([audioTrack.clone()])).connect(detector);
+    detector.connect(probe.destination);
+    await context.resume(); await probe.resume();
+    const nativeSettings = audioTrack.getSettings.bind(audioTrack);
+    audioTrack.getSettings = () => ({ ...nativeSettings(), sampleRate: 48000, channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    audioTrack.applyConstraints = async () => {};
+    audio = { context, track: audioTrack };
+    return audio;
+  }
+  function cloneAudio(source) {
+    const track = source.clone();
+    track.getSettings = source.getSettings;
+    track.applyConstraints = source.applyConstraints;
+    return track;
+  }
+  const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  // 保持一條真的（假裝置）擷取：瀏覽器才會在 getStats 回報編碼器名稱（只在擷取中的頁面公開）。
+  let exposure = null;
+  navigator.mediaDevices.getUserMedia = async (constraints = {}) => {
+    if (config.fakecam) return original(constraints);
+    if (!exposure) exposure = original({ video: { width: 160, height: 120, frameRate: 5 } }).catch(() => null);
+    const out = new MediaStream();
+    if (constraints.video) {
+      const v = typeof constraints.video === 'object' ? constraints.video : {};
+      (state.gum ||= []).push(JSON.stringify(v).slice(0, 200));
+      const pick = (c, d) => (typeof c === 'number' ? c : (c?.exact ?? c?.ideal ?? c?.max ?? d));
+      let fps = pick(v.frameRate, 30);
+      if (typeof v.frameRate === 'object' && v.frameRate?.max) fps = Math.min(fps, v.frameRate.max);
+      setup(config.width ?? Math.round(pick(v.width, 1280)), config.height ?? Math.round(pick(v.height, 720)), config.fps ?? Math.min(60, Math.round(fps)));
+      if (timer === null) timer = requestAnimationFrame(loop);
+      out.addTrack(track);
+    }
+    // 每次給一條複製的軌道：演出模式等會重新取得麥克風、再停掉舊的，真的麥克風每次也是新軌道。
+    if (constraints.audio) out.addTrack(cloneAudio((await makeAudio()).track));
+    return out;
+  };
+  navigator.mediaDevices.enumerateDevices = async () => [
+    { kind: 'videoinput', deviceId: 'probe-camera', label: 'probe camera', groupId: 'probe' },
+    { kind: 'audioinput', deviceId: 'probe-mic', label: 'probe microphone', groupId: 'probe' },
+  ];
+})();`;
+
+// 觀眾頁：逐格讀時間碼；收到的聲音接偵測器。
+const VIEWER_INJECT = String.raw`(() => {
+  const M = 2 ** 24;
+  const state = { video: [], bad: 0, frames: 0, skipped: 0, detects: [], started: false, presentationLag: [], capture: [], readEvery: Number(localStorage.getItem('probe.readEvery') || 1), tick: 0 };
+  window.__probe = state;
+  const WORKLET = 'registerProcessor("probe-detector", class extends AudioWorkletProcessor {' +
+    ' constructor() { super(); this.quiet = 1e9; const w = 2 * Math.PI * 2500 / sampleRate; this.coeff = 2 * Math.cos(w); }' +
+    ' process(inputs) { const input = inputs[0]?.[0]; if (!input) return true; let s1 = 0, s2 = 0;' +
+    ' for (let i = 0; i < input.length; i += 1) { const s0 = input[i] + this.coeff * s1 - s2; s2 = s1; s1 = s0; }' +
+    ' const power = (s1 * s1 + s2 * s2 - this.coeff * s1 * s2) / (input.length * input.length / 4);' +
+    ' if (power > 0.004 && this.quiet > sampleRate * 0.3) { this.port.postMessage(Date.now()); this.quiet = 0; }' +
+    ' if (power < 0.0005) this.quiet += input.length; else if (this.quiet < sampleRate * 0.3) this.quiet = 0; return true; } });';
+  let tappedTrack = null, audioContext = null;
+  async function tap(track) {
+    if (!track || tappedTrack === track) return;
+    tappedTrack = track;
+    try {
+      audioContext ||= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+      if (!audioContext.__ready) { await audioContext.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(WORKLET)); audioContext.__ready = true; }
+      const detector = new AudioWorkletNode(audioContext, 'probe-detector');
+      detector.port.onmessage = (event) => { if (state.started) state.detects.push(event.data); };
+      audioContext.createMediaStreamSource(new MediaStream([track])).connect(detector);
+      detector.connect(audioContext.destination);
+      await audioContext.resume();
+    } catch (error) { state.audioError = String(error); }
+  }
+  const strip = new OffscreenCanvas(1280, 48);
+  const ctx = strip.getContext('2d', { willReadFrequently: true });
+  let lastFrames = null;
+  const start = () => {
+    const video = document.getElementById('remote-video');
+    if (!video?.requestVideoFrameCallback) { setTimeout(start, 200); return; }
+    const onFrame = (now, meta) => {
+      try {
+        const w = video.videoWidth, h = video.videoHeight;
+        const audioTrack = video.srcObject?.getAudioTracks?.()[0];
+        if (audioTrack) void tap(audioTrack);
+        if (state.started && Number.isFinite(meta.captureTime) && meta.captureTime > 0) state.capture.push(meta.expectedDisplayTime - meta.captureTime);
+        state.tick += 1;
+        if (w && h && state.tick % state.readEvery === 0) {
+          ctx.drawImage(video, 0, 0, w, 48 * w / 1280, 0, 0, 1280, 48);
+          const data = ctx.getImageData(0, 0, 1280, 48).data;
+          let value = 0;
+          for (let bit = 0; bit < 24; bit += 1) {
+            const x = 260 + bit * 40 + 18, y = 24, p = (y * 1280 + x) * 4;
+            if ((data[p] + data[p + 1] + data[p + 2]) / 3 > 128) value += 2 ** bit;
+          }
+          const shown = performance.timeOrigin + meta.expectedDisplayTime;
+          let sent = Math.floor(shown / M) * M + value;
+          if (sent > shown + 1000) sent -= M;
+          const latency = shown - sent;
+          if (state.started) {
+            state.frames += 1;
+            if (lastFrames !== null && meta.presentedFrames > lastFrames + 1) state.skipped += meta.presentedFrames - lastFrames - 1;
+            if (latency > 0 && latency < 3000) {
+              state.video.push(latency);
+              state.presentationLag.push(meta.expectedDisplayTime - meta.presentationTime);
+            } else state.bad += 1;
+          }
+          lastFrames = meta.presentedFrames;
+        }
+      } catch { if (state.started) state.bad += 1; }
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+  };
+  addEventListener('load', start);
+})();`;
+
+const RTC_HOOK = String.raw`(() => {
+  const Native = window.RTCPeerConnection;
+  window.__pcs = [];
+  window.RTCPeerConnection = function (...args) { const pc = new Native(...args); window.__pcs.push(pc); return pc; };
+  window.RTCPeerConnection.prototype = Native.prototype;
+  Object.setPrototypeOf(window.RTCPeerConnection, Native);
+})();`;
+
+// getStats 摘要（在頁面內執行）。
+const STATS = String.raw`(async () => {
+  const out = [];
+  for (const pc of window.__pcs || []) {
+    if (pc.connectionState === 'closed') continue;
+    const report = await pc.getStats();
+    const item = { state: pc.connectionState, stats: {} };
+    report.forEach((s) => {
+      if (s.type === 'outbound-rtp' && s.kind === 'video') item.stats.outVideo = { frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond, framesEncoded: s.framesEncoded, totalEncodeTime: s.totalEncodeTime, encoderImplementation: s.encoderImplementation, qualityLimitationReason: s.qualityLimitationReason, codec: s.codecId && report.get(s.codecId)?.mimeType, bytesSent: s.bytesSent, totalPacketSendDelay: s.totalPacketSendDelay, packetsSent: s.packetsSent };
+      if (s.type === 'outbound-rtp' && s.kind === 'audio') item.stats.outAudio = { packetsSent: s.packetsSent, codec: s.codecId && report.get(s.codecId)?.sdpFmtpLine, bytesSent: s.bytesSent };
+      if (s.type === 'inbound-rtp' && s.kind === 'video') item.stats.inVideo = { frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond, framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, freezeCount: s.freezeCount, totalFreezesDuration: s.totalFreezesDuration, jitterBufferDelay: s.jitterBufferDelay, jitterBufferTargetDelay: s.jitterBufferTargetDelay, jitterBufferMinimumDelay: s.jitterBufferMinimumDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount, totalDecodeTime: s.totalDecodeTime, totalProcessingDelay: s.totalProcessingDelay, totalAssemblyTime: s.totalAssemblyTime, decoderImplementation: s.decoderImplementation, codec: s.codecId && report.get(s.codecId)?.mimeType, framesReceived: s.framesReceived };
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') item.stats.inAudio = { jitterBufferDelay: s.jitterBufferDelay, jitterBufferTargetDelay: s.jitterBufferTargetDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount, concealedSamples: s.concealedSamples, totalSamplesReceived: s.totalSamplesReceived, packetsReceived: s.packetsReceived };
+      if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') { item.stats.rtt = s.currentRoundTripTime; item.stats.bwe = s.availableOutgoingBitrate; }
+      if (s.type === 'outbound-rtp' && s.kind === 'video') item.stats.targetBitrate = s.targetBitrate;
+    });
+    out.push(item);
+  }
+  return out;
+})()`;
+
+// ===== 統計 =====
+const median = (values) => { if (!values.length) return null; const s = [...values].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
+const pct = (values, p) => { if (!values.length) return null; const s = [...values].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+const round = (value, digits = 1) => (value === null || value === undefined || !Number.isFinite(value) ? null : Math.round(value * 10 ** digits) / 10 ** digits);
+
+function pairAudio(emits, detects) {
+  const out = [];
+  for (const detect of detects) {
+    const emit = emits.filter((value) => value <= detect && detect - value < 900).pop();
+    if (emit !== undefined) out.push(detect - emit);
+  }
+  return out;
+}
+
+function delta(after, before, key) {
+  const a = after?.[key], b = before?.[key];
+  return Number.isFinite(a) && Number.isFinite(b) ? a - b : null;
+}
+
+// ===== 回合 =====
+// plan 項目：<mode>[@選項,...]，例如 ultra、low@540p60、ultra@capture=720p30。
+function parseRound(text) {
+  const [mode, ...rest] = text.split("@");
+  // 模式寫錯時網站會默默用預設的「低延遲」，所以這裡就擋下（例如把 ultra@read=4 寫成 ultra+read=4）。
+  if (!["normal", "low", "ultra"].includes(mode)) throw new Error(`回合「${text}」的直播延遲模式不正確：設定要寫在 @ 後面，多個用 + 連接。`);
+  const spec = { label: text, mode, capture: null, viewer: {} };
+  for (const part of rest.join("@").split("+").filter(Boolean)) {
+    const match = part.match(/^(\d+)p(\d+)$/);
+    if (match) spec.capture = { height: Number(match[1]), fps: Number(match[2]) };
+    else { const [key, value] = part.split("="); spec.viewer[key] = value ?? true; }
+  }
+  return spec;
+}
+
+const plan = planText.split(",").map(parseRound);
+const results = { started: new Date().toISOString(), base, warm: WARM, measure: MEASURE, rounds: [] };
+const hostBrowser = await launch("host", 9411);
+const viewerBrowser = await launch("viewer", 9412);
+results.chrome = hostBrowser.version;
+const host = await openPage(hostBrowser, "host", [RTC_HOOK, HOST_INJECT], [1600, 900]);
+const viewer = await openPage(viewerBrowser, "viewer", [RTC_HOOK, VIEWER_INJECT], VIEWER_SIZE);
+const stamp = Date.now().toString(36).slice(-5);
+await register(host, `lf_h_${stamp}`);
+await register(viewer, `lf_v_${stamp}`);
+
+async function startBroadcast(spec) {
+  const sizes = { 1080: [1920, 1080], 720: [1280, 720], 540: [960, 540], 360: [640, 360] };
+  const capture = spec.capture ? { width: sizes[spec.capture.height][0], height: sizes[spec.capture.height][1], fps: spec.capture.fps } : {};
+  if (spec.viewer.fakecam) capture.fakecam = true;
+  if (spec.viewer.noise) capture.noise = Number(spec.viewer.noise);
+  await navigate(host, "/broadcast");
+  await evaluate(host, `(() => { localStorage.setItem('streamtogether.latencyMode', JSON.stringify({ mode: ${JSON.stringify(spec.mode)}, resolution: 'auto', fps: 'auto' }));
+    localStorage.setItem('probe.config', ${JSON.stringify(JSON.stringify(capture))}); return true; })()`);
+  await navigate(host, "/broadcast");
+  await waitFor(host, "!!document.getElementById('start-broadcast') && !document.getElementById('start-broadcast').disabled", 30000);
+  await evaluate(host, `(() => { const t = document.getElementById('stream-title'); if (t) { t.value = '延遲量測'; t.dispatchEvent(new Event('input', { bubbles: true })); }
+    const s = document.getElementById('stream-category'); if (s && !s.value && s.options.length > 1) { s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
+  await evaluate(host, "document.getElementById('start-broadcast').click(), true");
+  await waitFor(host, "!document.getElementById('stop-broadcast').disabled", 30000);
+  // @vp8：觀眾連上前讓主播改用 VP8（latency-mode.js 原本只在偵測到軟體 H.264 時這樣做）。
+  // @measure：觀眾連上前開延遲量測模式（主播頁的按鈕）；之後連上的觀眾直接套用（Opus 每包 10 ms、精簡顯示）。
+  if (spec.viewer.measure) {
+    await waitFor(host, "!!document.getElementById('measure-toggle') && !document.getElementById('measure-toggle').disabled", 15000);
+    await evaluate(host, "document.getElementById('measure-toggle').click(), true");
+    await waitFor(host, "document.getElementById('measure-toggle').textContent === '延遲量測模式：開'", 20000);
+    await sleep(1500);
+  }
+  // 要等主播頁真的進入直播（live() 有值）才設定；開播中呼叫的 sync() 會把它重設回 H.264。
+  if (spec.viewer.vp8) {
+    await waitFor(host, "!!globalThis.StreamTogetherLatencyMode?.host?.live?.()", 15000);
+    await evaluate(host, "(() => { const m = globalThis.StreamTogetherLatencyMode; if (m) m.h264 = false; return !!m; })()");
+  }
+}
+
+async function stopBroadcast() {
+  try {
+    await evaluate(host, "(() => { const b = document.getElementById('stop-broadcast'); if (b && !b.disabled) b.click(); return true; })()");
+    await waitFor(host, "document.getElementById('stop-broadcast').disabled", 15000);
+  } catch { /* 下一回合重新整理 */ }
+}
+
+async function runLatencyTest() {
+  await waitFor(host, "!document.getElementById('latency-test').disabled", 20000);
+  await evaluate(host, "document.getElementById('latency-test').click(), true");
+  await sleep(3000);
+  await waitFor(viewer, "(() => { const items = [...document.querySelectorAll('#latency-results li')]; const status = document.getElementById('latency-status')?.textContent || ''; return (items.length >= 10 && !items.some((li) => /等待中/.test(li.textContent))) || /中斷|取消|逾時/.test(status); })()", 60000, 500);
+  await sleep(1500);
+  const hostStatus = await evaluate(host, "document.getElementById('latency-test-status')?.textContent");
+  return evaluate(viewer, "({ summary: document.getElementById('latency-summary')?.textContent, audio: document.getElementById('latency-audio-summary')?.textContent, status: document.getElementById('latency-status')?.textContent, items: [...document.querySelectorAll('#latency-results li')].map((li) => li.textContent.trim()) })").then((v) => ({ ...v, hostStatus }));
+}
+
+for (const [index, spec] of plan.entries()) {
+  const record = { index, ...spec, at: new Date().toISOString() };
+  console.log(`round ${index + 1}/${plan.length}: ${spec.label}`);
+  try {
+    await startBroadcast(spec);
+    await evaluate(viewer, `localStorage.setItem('probe.readEvery', ${JSON.stringify(String(spec.viewer.read ?? 1))}), true`);
+    await navigate(viewer, "/watch");
+    for (const [key, value] of Object.entries(spec.viewer)) {
+      if (key === "eval") await evaluate(viewer, decodeURIComponent(value));
+    }
+    await waitFor(viewer, "(() => { const v = document.getElementById('remote-video'); return v && v.readyState >= 2 && !v.paused && v.videoWidth > 0; })()", 40000);
+    if (spec.viewer.after) await evaluate(viewer, decodeURIComponent(spec.viewer.after));
+    // @view=compact／element／native：觀眾端的顯示方式（實驗 4）。全螢幕要使用者手勢，CDP 的 userGesture 會帶上。
+    const VIEW_ACTIONS = {
+      compact: "(() => { globalThis.StreamTogetherMeasure?.apply?.(true); return !!globalThis.StreamTogetherMeasure; })()",
+      element: "document.getElementById('watch-player').requestFullscreen().then(() => !!document.fullscreenElement)",
+      native: "document.getElementById('remote-video').requestFullscreen().then(() => !!document.fullscreenElement)",
+    };
+    if (spec.viewer.view && VIEW_ACTIONS[spec.viewer.view]) record.view = await evaluate(viewer, VIEW_ACTIONS[spec.viewer.view]).catch((error) => String(error));
+    await sleep(WARM);
+    const before = { host: await evaluate(host, STATS), viewer: await evaluate(viewer, STATS) };
+    await evaluate(host, "window.__probe.started = true, window.__probe.emits = [], window.__probe.selfDetects = [], true");
+    await evaluate(viewer, "(() => { const p = window.__probe; p.started = true; p.video = []; p.bad = 0; p.frames = 0; p.skipped = 0; p.detects = []; p.presentationLag = []; p.capture = []; return true; })()");
+    const hostFramesBefore = await evaluate(host, "({ frames: window.__probe.frames, drawMs: window.__probe.drawMs })");
+    await sleep(MEASURE);
+    await evaluate(viewer, "window.__probe.started = false, true");
+    await evaluate(host, "window.__probe.started = false, true");
+    const hostProbe = await evaluate(host, "({ gum: window.__probe.gum, applied: window.__probe.applied, emits: window.__probe.emits, self: window.__probe.selfDetects, frames: window.__probe.frames, drawMs: window.__probe.drawMs, width: window.__probe.width, height: window.__probe.height, fps: window.__probe.fps })");
+    const viewerProbe = await evaluate(viewer, "({ video: window.__probe.video, bad: window.__probe.bad, frames: window.__probe.frames, skipped: window.__probe.skipped, detects: window.__probe.detects, lag: window.__probe.presentationLag, capture: window.__probe.capture, audioError: window.__probe.audioError || null })");
+    const after = { host: await evaluate(host, STATS), viewer: await evaluate(viewer, STATS) };
+    const v = viewerProbe.video;
+    const audioRaw = pairAudio(hostProbe.emits, viewerProbe.detects);
+    const selfRaw = pairAudio(hostProbe.emits, hostProbe.self);
+    const inV0 = before.viewer[0]?.stats.inVideo, inV1 = after.viewer.find((p) => p.stats.inVideo)?.stats.inVideo;
+    const inA0 = before.viewer[0]?.stats.inAudio, inA1 = after.viewer.find((p) => p.stats.inAudio)?.stats.inAudio;
+    const out0 = before.host[0]?.stats.outVideo, out1 = after.host.find((p) => p.stats.outVideo)?.stats.outVideo;
+    const emitted = delta(inV1, inV0, "jitterBufferEmittedCount");
+    const audioEmitted = delta(inA1, inA0, "jitterBufferEmittedCount");
+    const encoded = delta(out1, out0, "framesEncoded");
+    record.result = {
+      video: { n: v.length, mean: round(mean(v)), median: round(median(v)), p95: round(pct(v, 0.95)), min: round(Math.min(...v)), bad: viewerProbe.bad, skipped: viewerProbe.skipped, displayLag: round(median(viewerProbe.lag)), captureN: viewerProbe.capture.length, captureMedian: round(median(viewerProbe.capture)) },
+      audio: { n: audioRaw.length, rawMedian: round(median(audioRaw)), rawMean: round(mean(audioRaw)), selfMedian: round(median(selfRaw)), median: round(median(audioRaw) - median(selfRaw)), error: viewerProbe.audioError },
+      viewer: {
+        size: inV1 ? `${inV1.frameWidth}x${inV1.frameHeight}` : null, fps: inV1?.framesPerSecond ?? null, codec: inV1?.codec ?? null, decoder: inV1?.decoderImplementation ?? null,
+        jitterVideoMs: emitted ? round(1000 * delta(inV1, inV0, "jitterBufferDelay") / emitted) : null,
+        jitterTargetVideoMs: emitted ? round(1000 * delta(inV1, inV0, "jitterBufferTargetDelay") / emitted) : null,
+        decodeMs: delta(inV1, inV0, "framesDecoded") ? round(1000 * delta(inV1, inV0, "totalDecodeTime") / delta(inV1, inV0, "framesDecoded"), 2) : null,
+        framesDropped: delta(inV1, inV0, "framesDropped"), freezes: delta(inV1, inV0, "freezeCount"),
+        jitterAudioMs: audioEmitted ? round(1000 * delta(inA1, inA0, "jitterBufferDelay") / audioEmitted) : null,
+        concealedPct: delta(inA1, inA0, "totalSamplesReceived") ? round(100 * delta(inA1, inA0, "concealedSamples") / delta(inA1, inA0, "totalSamplesReceived"), 2) : null,
+        audioPacketsPerSecond: round(delta(inA1, inA0, "packetsReceived") / (MEASURE / 1000)),
+        rtt: after.viewer.find((p) => p.stats.rtt !== undefined)?.stats.rtt ?? null,
+      },
+      host: {
+        size: out1 ? `${out1.frameWidth}x${out1.frameHeight}` : null, fps: out1?.framesPerSecond ?? null, codec: out1?.codec ?? null, encoder: out1?.encoderImplementation ?? null,
+        encodeMs: encoded ? round(1000 * delta(out1, out0, "totalEncodeTime") / encoded, 2) : null,
+        frameKB: encoded ? round(delta(out1, out0, "bytesSent") / encoded / 1024, 1) : null, kbps: round(8 * delta(out1, out0, "bytesSent") / (MEASURE / 1000) / 1000, 0), limit: out1?.qualityLimitationReason ?? null,
+        sendDelayMs: delta(out1, out0, "packetsSent") ? round(1000 * delta(out1, out0, "totalPacketSendDelay") / delta(out1, out0, "packetsSent"), 2) : null,
+        synthFps: round((hostProbe.frames - hostFramesBefore.frames) / (MEASURE / 1000)), drawMs: round((hostProbe.drawMs - hostFramesBefore.drawMs) / Math.max(1, hostProbe.frames - hostFramesBefore.frames), 2),
+        capture: `${hostProbe.width}x${hostProbe.height}@${hostProbe.fps}`, gum: hostProbe.gum, applied: hostProbe.applied,
+        bweKbps: round((after.host.find((p) => p.stats.bwe)?.stats.bwe ?? NaN) / 1000, 0), targetKbps: round((after.host.find((p) => p.stats.targetBitrate)?.stats.targetBitrate ?? NaN) / 1000, 0),
+      },
+    };
+    if (RUN_TEST) {
+      try { record.test = await runLatencyTest(); } catch (error) { record.test = { error: String(error).slice(0, 300) }; }
+    }
+    const r = record.result;
+    console.log(`  video mean ${r.video.mean} median ${r.video.median} capT ${r.video.captureMedian}(${r.video.captureN}) p95 ${r.video.p95} n ${r.video.n} | audio ${r.audio.median} (raw ${r.audio.rawMedian}, self ${r.audio.selfMedian}, n ${r.audio.n}) | ${r.viewer.size} ${r.viewer.codec} ${r.viewer.fps}fps jb ${r.viewer.jitterVideoMs} | host ${r.host.capture} enc ${r.host.encodeMs}${record.test ? ` | test ${record.test.summary ?? record.test.error}` : ""}`);
+  } catch (error) {
+    record.error = String(error?.stack || error).slice(0, 600);
+    console.log("  ERROR", record.error);
+  }
+  if (spec.viewer.view) await evaluate(viewer, "(async () => { if (document.fullscreenElement) await document.exitFullscreen(); globalThis.StreamTogetherMeasure?.apply?.(false); return true; })()").catch(() => null);
+  if (HOST_REAL) record.camera = await evaluate(host, "(() => { const t = document.getElementById('local-video')?.srcObject?.getVideoTracks?.()[0]; return t ? { settings: t.getSettings(), capabilities: t.getCapabilities?.() ?? null, label: t.label ? '(有標籤)' : null } : null; })()").catch(() => null);
+  record.console = { host: host.console.splice(0), viewer: viewer.console.splice(0) };
+  results.rounds.push(record);
+  writeFileSync(join(outDir, `${NAME}.json`), JSON.stringify(results, null, 2));
+  await stopBroadcast();
+  await sleep(1500);
+}
+results.finished = new Date().toISOString();
+writeFileSync(join(outDir, `${NAME}.json`), JSON.stringify(results, null, 2));
+hostBrowser.proc.kill();
+viewerBrowser.proc.kill();
+process.exit(0);

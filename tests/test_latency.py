@@ -245,10 +245,11 @@ class LatencyTests(unittest.TestCase):
         # reconnecting／resume_deadline 是 #22 主播斷線寬限的欄位（方案 A），與延遲測試無關。
         # ar_effects 是 #108 AR 禮物特效的欄位（主播的 AR 是否畫在送出的畫面上），與延遲測試無關。
         # crowd 是 #114 應援棒人海的開關與顏色模式，與延遲測試無關。
+        # measure_mode 是 #124 延遲量測模式的開關（主播直接送鏡頭、觀眾精簡顯示），不是延遲測試的欄位。
         self.assertEqual(set(states[-1]), {"live", "broadcaster_id", "stream_id", "title", "host_name", "started_at",
                                            "camera_enabled", "mic_enabled", "screen_sharing",
                                            "reconnecting", "resume_deadline", "category", "latency_mode", "ar_effects",
-                                           "crowd"})
+                                           "crowd", "measure_mode"})
         self.assertIsNotNone(self.room.latency_test, "切換鏡頭不會結束測試（由主播頁決定是否取消）")
 
     def test_storage_error_is_reported_without_leaking_details(self):

@@ -60,9 +60,28 @@
 
 2 位觀眾：改前 540p 75 ms → 低延遲 720p 46 ms；3～4 位觀眾：解析度與改前相同，端到端多 3.5～6 ms（換編碼器後接收緩衝還在下降）。聲音都約 50 ms。真鏡頭的 30／60 fps、720p／1080p 要人工用碼表量（不在 repo 的人工測試清單 A12）。
 
+## 延遲量測模式（#124）
+給助教用碼表量「鏡頭前 → 觀眾螢幕」時用。主播後台「直播延遲」群組一鍵開關，預設關、不記住；停播時自動還原。
+現場步驟見 [DEMO-LATENCY.md](DEMO-LATENCY.md)；量測與實驗見 [docs/reports/latency-final-report.md](docs/reports/latency-final-report.md)。
+
+| 項目 | 開啟時 | 依據 |
+|---|---|---|
+| 畫面合成 | 濾鏡回到原始，暫停 AR 禮物、音樂頻譜與分享螢幕時的鏡頭小視窗；記住原本的狀態，關閉時還原 | 開效果多 6～30 ms（#80） |
+| 擷取 | 720p／30 fps（`applyConstraints`，不改「直播延遲」記住的選擇）；畫面上顯示實際的解析度與幀率 | 實驗 1：720p30 41.0 ms、540p60 48.9 ms、720p60 56.9 ms |
+| 聲音 | 演出模式（關降噪與自動增益、Opus 每包 10 ms），暫停背景音樂、麥克風音量 100%，直接送麥克風 | #76 |
+| 需要重新協商的設定 | 只影響新的連線；主播按「讓觀眾重新連線以套用」才通知觀眾重新連線（中斷約 1～2 秒），不自動重連 | — |
+| 觀看頁 | 關環境光、隱藏應援棒、禮物特效改用簡易（不排 3D 暖機）、控制列 1 秒淡出、播放緩衝 0、顯示「延遲量測模式」；關閉時還原，不改寫觀眾的偏好 | 少一點畫面上的負擔。實驗 4：比一般顯示可能略快（中位數少 4.9 ms，未達 5 ms）；基準重量沒有量到這些功能讓延遲變長 |
+| 回音消除 | 維持開啟 | 實驗 3：關掉只少約 0.1 ms（假麥克風） |
+
+伺服器：`measure:state`（目前主播才能切換，每次登入 30 秒 5 次，放進 `stream:state`，晚加入的觀眾也會同步）與 `measure:reconnect`（目前主播，60 秒 3 次）；多房間時只在自己的頻道，列入帳號寫入額度。
+
 ## 試過但沒有採用
 | 項目 | 結果 |
 |---|---|
+| 延遲量測模式用 720p60 或 540p60（#124 實驗 1） | 這台電腦（Ryzen 5＋GTX 1650、Chrome 158）、合成畫面、1 位觀眾：720p60 56.9 ms、540p60 48.9 ms，都比 720p30 的 41.0 ms 慢；多出來的時間在觀眾端的接收緩衝。「超低延遲」仍是 720p60（#80 在另一台電腦量到 60 fps 比較快，結果因電腦而不同） |
+| RTP playout-delay 標頭擴充 min=0、max=0（#124 實驗 2） | Chrome 158 預設就協商這個擴充，但網頁無法讓送出端填 min／max，網站做不到。參考：觀眾的 Chrome 加啟動旗標 `WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/` 時 40.9 → 19.8 ms（接收緩衝 11.9 → 1.1 ms），但網站不能替觀眾加旗標 |
+| 延遲量測模式關掉回音消除（#124 實驗 3） | 假麥克風、演出模式的條件交替各 5 次：從裝置到網頁軌道的平均延遲 1.12 ms（開）對 1.00 ms（關），只差約 0.1 ms；維持開啟，不戴耳機也不會有回音。真麥克風的整段未量測 |
+| 觀眾端全螢幕（#124 實驗 4） | 有畫面的 Chrome、低延遲 720p30：captureTime 中位數一般 40.3 ms、播放器全螢幕 39.9 ms、影片原生全螢幕 41.2 ms（全螢幕各 4 回合有效），沒有比較快；延遲量測模式不切換全螢幕 |
 | `jitterBufferTarget` 改回瀏覽器預設 | 與目前的 0 ms 沒有差別（本來就已設 0） |
 | 鏡頭 60 fps | 用 Chrome 假鏡頭（平面畫面）時延遲沒有降；#80 換成接近真實的畫面後 720p60 比 720p30 少約 15～20 ms，已做成「超低延遲」模式 |
 | 濾鏡改用 WebGL | canvas 2D 畫一格只要 0.2～0.5 ms（已在 GPU 上），延遲來自 `<video>` 顯示與 captureStream；改成直接處理影格（#80） |
@@ -81,3 +100,7 @@
 - `static/js/low-latency.js`：觀看頁的勾選與偏好；`watch.js` 只加一行掛勾。
 - `static/js/studio-effects.js`：`FilterPipeline.watchFrames()`。
 - 測試：`tests/test_low_latency_client.mjs`、`tests/test_latency_pipeline_client.mjs`。
+- 延遲量測模式（#124）：`static/js/measure-mode.js`（主播與觀看頁）、`static/css/measure-mode.css`；伺服器在 `live_info.py`（`measure:state`、`measure:reconnect`）與 `webrtc.py`（`LiveRoom.measure_mode`）。
+  - 各模組只加暫時的開關：`ar-studio.js` 的 `suspend()`／`resume()`、`latency-mode.js` 的 `setMeasure()`、`gift-fx.js`、`crowd-lightsticks.js`、`ambient-light.js`、`watch-ui.js`。
+  - 測試：`tests/test_measure_mode.py`、`tests/test_measure_mode_client.mjs`。
+- 量測工具：`tools/latency_probe.mjs`（端到端延遲）、`tools/latency_summary.mjs`（摘要）。

@@ -84,6 +84,8 @@ Windows 使用方法、測試、堆疊合併順序與 PR19 頁面計畫見 [ROOM
   - 實測與原本的「估計延遲（RTT/2＋緩衝）」分開顯示。
   - 只有目前開播的主播能啟動；同時一場；每位主播 60 秒最多 3 次。不改資料庫。
 
+Demo 時助教用碼表量延遲：主播先開「延遲量測模式」（#124），步驟見 [DEMO-LATENCY.md](DEMO-LATENCY.md)。
+
 原理、誤差（以 720p、15 fps 計算）、事件與逐步驗收見 [LATENCY-TEST.md](LATENCY-TEST.md)。**iPhone 尚未實機驗收**（需 HTTPS 部署）；沒有部署或升級 Azure，也沒有動正式 MySQL。
 
 ## 新增：主播刪留言與即時投票（本機開發）
@@ -332,6 +334,7 @@ Step 04 修改前的原始碼與 SQLite 備份在 `instance/backups/`，已由 G
 | `/webrtc` | `latency:clock` | 任何連線（含訪客）校正時鐘，ACK `{server_time}`（伺服器毫秒）；每連線 10 秒 16 次，不碰資料庫 |
 | `/webrtc` | `latency:start/mark/stop` | 只有目前開播的主播（同一連線、同一次登入、同一場）；同時一場、每位主播 60 秒最多啟動 3 次；`mark` 每場最多 10 個且編號遞增。詳見 [LATENCY-TEST.md](LATENCY-TEST.md) |
 | `/webrtc` | `latency:test`／`latency:mark` | 廣播測試開始／結束，以及每個編號的送出時間（伺服器時間）；`stream:state` 欄位不變 |
+| `/webrtc` | `measure:state`／`measure:reconnect` | 延遲量測模式（#124）：只有目前開播的主播；`measure:state` 每次登入 30 秒 5 次，狀態放進 `stream:state` 的 `measure_mode`；`measure:reconnect` 60 秒 3 次，通知本房觀眾重新連線。詳見 [LOW-LATENCY.md](LOW-LATENCY.md) |
 | `/webrtc` | `quality:set` | 已加入的觀眾（含訪客）送 `{quality}`（`auto`／`high`／`medium`／`low`），身分以伺服器端 SID 為準；每連線 10 秒 5 次。直播中且選擇改變時以 `viewer:quality` 只轉給主播；`viewer:joined` 另附 `quality`。詳見 [VIEWER-QUALITY.md](VIEWER-QUALITY.md) |
 | `/webrtc` | `quality:report`／`quality:status` | 只有目前開播的主播可回報套用結果，配對須相符、以觀眾計每 10 秒 10 次；伺服器只通知那位觀眾，`applied: false` 時把該觀眾改回自動 |
 

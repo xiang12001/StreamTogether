@@ -16,6 +16,8 @@ L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資
 
 TURN 中繼（`feature/32-turn`）合併後的上線步驟見本文第 17 節。程式與設定範本已完成，撰寫時**沒有連線 Azure、安裝 coturn 或開放任何連接埠**；第 3 節與第 7 節寫的「不開 TURN」是還沒做第 17 節之前的狀態。
 
+延遲量測模式與連線路徑（`feature/latency-final`，#124）見本文第 19 節：不需要新的環境變數或資料表，但伺服器與頁面要一起更新。Demo 當天的現場步驟在根目錄的 `DEMO-LATENCY.md`。
+
 ## 0. 原始準備階段的範圍與執行界線
 
 原始 Step 05 準備階段只準備檔案、資料保護流程及本機檢查，當時**沒有實際部署**。第 3 節之後的 SSH、Ubuntu、MySQL、Caddy、systemd、DNS 與 NSG 操作，是 VM 資訊及部署範圍另經確認後才執行的作業手冊，不是準備階段已執行的紀錄。後續實際進度以本文頂端為準。不要整份貼入終端機執行。
@@ -988,3 +990,20 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 - 連麥（#24）預設開啟，不需要資料庫遷移，也不需要新的連接埠；影音走瀏覽器之間的 WebRTC，跨網路時與觀看相同，需要 TURN（第 17 節）。
 - 要關閉時，在 `/etc/streamtogether/streamtogether.env` 設 `COHOST_ENABLED=0` 後重啟服務：頁面不顯示連麥，伺服器拒絕所有連麥事件，其他功能不受影響。`check_config.py` 只接受 0 或 1。
 - 鏡頭只在 HTTPS 或 localhost 可用；來賓必須用 HTTPS 網址開觀看頁。細節見根目錄的 `COHOST.md`。
+
+## 19. 延遲量測模式與連線路徑（feature/latency-final，#124）
+
+- **不需要新的環境變數，也不需要資料表升級**：
+  - 量測模式的狀態只在伺服器記憶體（`LiveRoom.measure_mode`），每一場從關閉開始。
+  - 主播頁一鍵開關；沒有開時，行為和原本相同。
+- **新的靜態檔**：`static/js/measure-mode.js`、`static/css/measure-mode.css`，已在 `deploy/package_release.py` 的正式清單。
+- **伺服器與頁面要一起更新**：
+  - 新版觀看頁的連線品質回報（`stats:report`）多帶 `path`（連線路徑），舊版伺服器會拒絕這種回報。
+  - 只影響主播的連線品質表與「觀眾連線路徑」，影音不受影響。
+- **新的 Socket.IO 事件**：`measure:state`（目前主播，每次登入 30 秒 5 次）、`measure:reconnect`（目前主播，60 秒 3 次）。
+  - 沿用 `/webrtc` 命名空間，不需要改 Caddy 或連接埠。
+- **部署後檢查**（不影響正式資料）：
+  1. 主播開播，在左欄「直播延遲」按「延遲量測模式：關」，變成「開」：預覽上出現「延遲量測模式」。
+  2. 觀眾頁的播放器上方出現同樣的標示；「詳細統計資料」的「連線路徑」顯示直連或 TURN 中繼。
+  3. 主播再按一次關閉，濾鏡等效果回到原本的設定，觀眾頁的標示消失。
+- **Demo 當天的現場步驟**：見根目錄的 `DEMO-LATENCY.md`。設計與實驗數字見 `LOW-LATENCY.md` 與 `docs/reports/latency-final-report.md`。

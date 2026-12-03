@@ -279,6 +279,8 @@ function renderEffects() {
   micVolumeValue.textContent = `${Math.round(sliderValue(micVolume, DEFAULT_MIC_VOLUME) * 100)}%`;
   // 演出模式（performance.js，由 broadcast.html 在這個檔案之前載入）；沒載入時不動作。
   globalThis.StreamTogetherPerformance?.sync();
+  // 延遲量測模式（measure-mode.js）：停播後還原效果、更新按鈕；沒載入時不動作。
+  globalThis.StreamTogetherMeasure?.sync?.();
   // 畫面來源（stream-source.js，#84）：選項、鏡頭相關設定的顯示與縮圖說明；沒載入時不動作。
   globalThis.StreamTogetherSource?.sync?.();
 }
@@ -1295,6 +1297,30 @@ globalThis.StreamTogetherLatencyMode?.attach?.({
     renderQuality();
   },
   effects: () => ({ canvas: canvasActive() }),
+});
+
+// 延遲量測模式（measure-mode.js，#124）：暫時關掉需要畫面合成的效果、改用最快的擷取；沒載入時不動作。
+globalThis.StreamTogetherMeasure?.attach?.({
+  socket,
+  live: () => (canUseEffects() ? streamId : null),
+  busy: () => starting || stopping,
+  camera: () => (globalThis.StreamTogetherSource?.cameraless?.() ? null : localStream?.getVideoTracks()[0] || null),
+  preview: video,
+  filter: {
+    original: ORIGINAL_FILTER,
+    current: () => filterCode,
+    select: (code) => selectFilter(code),
+    // 已停播時只記回選擇，下一場開播時套用。
+    set: (code) => {
+      if (findFilter(code)) filterCode = code;
+      updateControls();
+    },
+  },
+  screenPip,
+  micVolume,
+  music: { playing: () => !!mixer?.playing, toggle: () => musicToggle.click() },
+  cohost: () => !!globalThis.StreamTogetherCohost?.layer?.(),
+  sharing: () => !!screen,
 });
 
 globalThis.StreamTogetherCameraSwitch?.attach({

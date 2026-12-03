@@ -60,6 +60,8 @@
     {# 應援棒人海（crowd-lightsticks.js，CROWD-LIGHTSTICKS.md）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherCrowd，
        broadcast.js 只經這個掛勾提供 socket；左欄的總開關與預覽區的人海都在 crowd-lightsticks.js。 #}
     <script type="module" src="{{ url_for('static', filename='js/crowd-lightsticks.js') }}"></script>
+    {# 延遲量測模式（measure-mode.js，#124）須在 broadcast.js 之前：它建立 globalThis.StreamTogetherMeasure。 #}
+    <script type="module" src="{{ url_for('static', filename='js/measure-mode.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/broadcast.js') }}"></script>
     {# chat-compose.js（表情選單、@提及）須在 chat.js 之前；兩者都是 defer，依這裡的順序執行。 #}
     <script src="{{ url_for('static', filename='js/chat-compose.js') }}" defer></script>
@@ -82,6 +84,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/studio-dashboard.css') }}">
     {# 應援棒人海：預覽區的人海與左欄的總開關；在 polish.css 之前。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/crowd-lightsticks.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/measure-mode.css') }}">
     {# 質感播放器（PREMIUM-PLAYER.md）：預覽下方「彈幕」「語音」的圖示開關，和觀眾的控制列同一套樣子。 #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/premium-player.css') }}">
     {# 質感主題（PREMIUM-THEME.md）：polish.css 之前、其他樣式之後。 #}
@@ -180,6 +183,8 @@
                 </p>
               </div>
               {# 彈幕、表情與禮物特效都是疊在預覽上的 DOM 圖層；上面的 canvas 只畫鏡頭／螢幕，這些不會送給觀眾。 #}
+              {# 延遲量測模式（measure-mode.js）：開啟時在預覽上顯示；只在這一頁，不在送出的畫面裡。 #}
+              <span id="measure-badge" class="measure-badge" hidden>延遲量測模式</span>
               <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
               <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
               <div id="gift-layer" class="gift-layer" aria-live="polite"></div>
@@ -578,6 +583,19 @@
                 {# 測試期間提醒會有測試音（latency-audio.js）。 #}
                 <p id="latency-tone-note" class="stats-note latency-tone-note" aria-live="polite" hidden></p>
               </div>
+              {# 延遲量測模式（measure-mode.js，#124）：開播後一鍵開關，預設關、不記住；停播時自動還原。開啟時暫時關閉濾鏡、AR、頻譜與
+                 鏡頭小視窗，改用最快的擷取，聲音用演出模式、不經混音器；觀眾頁切到精簡顯示。文字與狀態由 measure-mode.js 設定。 #}
+              <div id="measure-mode" class="measure-mode" role="group" aria-labelledby="measure-heading">
+                <h4 id="measure-heading" class="measure-heading">延遲量測模式</h4>
+                <p class="stats-note">給助教用碼表量延遲時使用：直接送鏡頭、用最快的擷取，觀眾頁會切到精簡顯示。量完記得關閉，再展示特效。</p>
+                <button id="measure-toggle" class="secondary-button measure-toggle" type="button" aria-pressed="false" aria-describedby="measure-status" disabled>延遲量測模式：關</button>
+                <p id="measure-status" class="stats-note" aria-live="polite">開播後可開啟；量完記得關閉，再展示特效。</p>
+                <p id="measure-capture" class="stats-note measure-capture" hidden></p>
+                <ul id="measure-notes" class="stats-note measure-notes" hidden></ul>
+                <button id="measure-reconnect" class="secondary-button" type="button" aria-describedby="measure-reconnect-note" disabled>讓觀眾重新連線以套用</button>
+                <p id="measure-reconnect-note" class="stats-note">已連上的觀眾要重新連線，才會套用聲音每包 10 ms 等需要重新協商的設定；觀眾畫面會中斷約 1～2 秒。不會自動重連。</p>
+                <p id="measure-reconnect-status" class="stats-note" aria-live="polite"></p>
+              </div>
             </div>
           </details>
 
@@ -653,7 +671,7 @@
           <div class="studio-tabs" role="tablist" aria-label="直播資訊">
             <button id="studio-tab-interact" class="studio-tab" type="button" role="tab" aria-selected="true" aria-controls="studio-panel-interact" data-tab="interact">{{ icon('sparkle') }}<span>互動</span></button>
             <button id="studio-tab-audience" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-audience" data-tab="audience" tabindex="-1">{{ icon('users') }}<span>觀眾</span><span class="tab-dot" data-dot="audience" hidden><span class="visually-hidden">（有新的連麥申請）</span></span></button>
-            <button id="studio-tab-quality" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-quality" data-tab="quality" tabindex="-1">{{ icon('gauge') }}<span>連線數據</span></button>
+            <button id="studio-tab-quality" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-quality" data-tab="quality" tabindex="-1">{{ icon('gauge') }}<span>連線數據</span><span id="relay-warning" class="relay-warning" title="有觀眾經 TURN 中繼，延遲會比直連高" hidden>TURN</span></button>
             <button id="studio-tab-tips" class="studio-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-panel-tips" data-tab="tips" tabindex="-1">{{ icon('bulb') }}<span>使用提示</span></button>
           </div>
           <div id="studio-panel-interact" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-interact" data-tab="interact">
@@ -707,6 +725,11 @@
               <p id="broadcast-quality" class="quality-text">尚未擷取影音；開播後顯示實際解析度、影格率與每位觀眾的位元率上限。</p>
               {# 麥克風擷取延遲（#80）：瀏覽器回報（MediaStreamTrack.stats）時才顯示，由 latency-mode.js 每 2 秒更新。 #}
               <p id="mic-latency" class="stats-note" hidden></p>
+              {# 連線路徑（connection-dashboard.js，#124）：每位觀眾目前的路徑與來回時間（觀眾約 5 秒回報一次）；
+                 有觀眾經 TURN 中繼時，這裡和「連線數據」分頁標籤顯示黃色提示。 #}
+              <h3 class="quality-subheading">觀眾連線路徑</h3>
+              <ul id="viewer-paths" class="stats-note viewer-paths"><li>開播後顯示每位觀眾的連線路徑（直連或 TURN 中繼）與來回時間。</li></ul>
+              <p id="relay-note" class="stats-note relay-note" role="status" hidden></p>
               <p class="stats-note">本機預覽保持靜音，觀眾仍可聽到麥克風聲音。關閉鏡頭或靜音時，請以按鈕狀態確認。</p>
             </section>
           </div>

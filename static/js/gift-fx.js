@@ -343,6 +343,8 @@ export class GiftFx {
     this.random = random;
     // 主播是否開著 AR 禮物（觀看頁來自 stream:state 的 ar_effects；主播頁由 ar-studio.js 設定）。
     this.arEffects = false;
+    // 延遲量測模式（measure-mode.js，觀看頁）：3D 改用簡易特效、不排 3D 暖機；不改寫觀眾的偏好。
+    this.measure = false;
     this.monitor = new FrameMonitor();
     this.queue = [];
     this.current = null;
@@ -447,6 +449,11 @@ export class GiftFx {
     const event = giftEvent(data);
     if (!event) return "dropped";
     if (this.mode === "off") return "off";
+    // 延遲量測模式：選 3D 的觀眾也先用簡易（平面）特效，少一個 WebGL 畫布。
+    if (this.measure && this.mode === "3d") {
+      this.alerts.show(data);
+      return "flat";
+    }
     // 主播開著 AR（AR-GIFTS.md）：禮物已經畫在影片裡，這裡只顯示寄件人、×N 與粒子，不播大型 3D 模型。
     if (this.arEffects && this.mode === "3d") return this.showCompact(data, event);
     if (this.mode === "3d" && this.isReady() && this.can3D()) return this.enqueue(event);
@@ -462,6 +469,12 @@ export class GiftFx {
 
   setArEffects(enabled) {
     this.arEffects = !!enabled;
+  }
+
+  // 延遲量測模式：開著時不暖機；關閉後選 3D 的觀眾照常排暖機。
+  setMeasure(enabled) {
+    this.measure = !!enabled;
+    if (!this.measure && this.mode === "3d") this.scheduleWarmUp();
   }
 
   // 精簡演出：寄件人與 ×N 用平面橫幅（GiftAlerts 照常合併連送），加一圈粒子；減少動態時只有橫幅。
@@ -578,6 +591,7 @@ export class GiftFx {
 
   // 排一次暖機：requestIdleCallback（最多等 WARMUP_IDLE_TIMEOUT_MS），沒有就 setTimeout 1.5 秒。不能暖機時記下原因。
   scheduleWarmUp() {
+    if (this.measure) return;
     if (["scheduled", "loading", "ready", "failed"].includes(this.warm.state)) return;
     const blocker = this.warmBlocker();
     if (blocker) {
@@ -587,7 +601,10 @@ export class GiftFx {
     this.warm = { ...this.warm, state: "scheduled", reason: null };
     const generation = this.generation;
     const run = () => {
-      if (generation === this.generation && this.warm.state === "scheduled") this.warmUp();
+      if (generation !== this.generation || this.warm.state !== "scheduled") return;
+      // 排好之後才開了延遲量測模式：先不暖機，關閉量測模式時再排。
+      if (this.measure) this.warm = { ...this.warm, state: "idle", reason: null };
+      else this.warmUp();
     };
     const idle = this.win?.requestIdleCallback;
     if (typeof idle === "function") idle.call(this.win, run, { timeout: WARMUP_IDLE_TIMEOUT_MS });
@@ -1006,4 +1023,6 @@ globalThis.StreamTogetherGiftFx = Object.freeze({
   attach: (options) => attachGiftFx(options), stats: giftFxStats,
   // 主播頁的 ar-studio.js：AR 真的畫在送出的畫面時，本機預覽上的禮物也改成精簡演出。
   setArEffects: (enabled) => attached?.setArEffects(enabled),
+  // 觀看頁的 measure-mode.js：延遲量測模式時改用簡易特效（不改寫偏好）。
+  setMeasure: (enabled) => attached?.setMeasure(enabled),
 });

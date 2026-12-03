@@ -1,0 +1,92 @@
+/* 延遲量測模式（measure-mode.js，#124）與連線路徑提示：主播預覽與觀看頁的標示、主播後台的區塊。
+   標示是頁面上的圖層，不在送出的畫面裡，不影響延遲測試讀取影片左上角的標記。 */
+
+.measure-badge {
+  position: absolute;
+  top: var(--space-3, 12px);
+  left: 50%;
+  z-index: 6;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(245, 190, 40, 0.94);
+  color: #1d1600;
+  font-size: var(--fs-sm, 0.875rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.measure-badge[hidden] {
+  display: none;
+}
+
+.measure-mode {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-4, 16px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+}
+
+.measure-heading {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.measure-toggle[aria-pressed="true"] {
+  border-color: rgba(245, 190, 40, 0.9);
+  box-shadow: inset 0 -2px 0 rgba(245, 190, 40, 0.9);
+}
+
+.measure-notes {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.measure-notes li + li {
+  margin-top: 2px;
+}
+
+/* 連線路徑：有觀眾走 TURN 中繼時，「連線數據」分頁與連線品質旁的黃色提示（connection-dashboard.js）。 */
+.relay-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(245, 190, 40, 0.18);
+  color: inherit;
+  border: 1px solid rgba(245, 190, 40, 0.7);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.relay-warning[hidden] {
+  display: none;
+}
+
+.relay-note {
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid rgba(245, 190, 40, 0.9);
+  background: rgba(245, 190, 40, 0.08);
+}
+
+.relay-note[hidden] {
+  display: none;
+}
+
+/* 主播「連線數據」的觀眾連線路徑清單（connection-dashboard.js）。 */
+.quality-subheading {
+  margin: var(--space-3, 12px) 0 4px;
+  font-size: 0.95rem;
+}
+
+.viewer-paths {
+  margin: 0;
+  padding-left: 1.2em;
+}

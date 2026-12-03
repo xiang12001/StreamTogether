@@ -8,6 +8,9 @@
 - 以既有的 SlidingWindowLimiter 限流：每次登入任意 30 秒內最多 5 次，通過主播檢查才計數。
 - 標題真的改變時廣播 stream:state；stream_id 不變，觀眾頁只更新文字、不會重新連線。
 
+延遲量測模式（LOW-LATENCY.md）：measure:state 記在房間狀態、放進 stream:state（觀看頁切到精簡顯示）；
+measure:reconnect 通知本房觀眾各自重新連線，套用需要重新協商的設定。權限與限流和 arfx:state 相同，只在伺服器記憶體。
+
 公開資料（public_live_info）只有直播狀態、標題、主播名稱、觀看人數、已直播時間與縮圖版本（thumbnail.py），
 不含帳號 id、連線 SID 或場次編號。狀態只在伺服器記憶體，不寫資料庫、不需要遷移。
 
@@ -39,12 +42,20 @@ LATENCY_MODE_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
 # AR 禮物特效（AR-GIFTS.md）的 arfx:state：規則與標題相同（每次登入任意 30 秒內最多 5 次），額度分開計算。
 AR_STATE_LIMIT = TITLE_LIMIT
 AR_STATE_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
+# 延遲量測模式（LOW-LATENCY.md、DEMO-LATENCY.md）的 measure:state：規則與 arfx:state 相同，額度分開計算。
+MEASURE_STATE_LIMIT = TITLE_LIMIT
+MEASURE_STATE_WINDOW_SECONDS = TITLE_WINDOW_SECONDS
+# 「讓觀眾重新連線以套用」（measure:reconnect）：每次都讓觀眾中斷約 1～2 秒，所以每次登入任意 60 秒內最多 3 次。
+MEASURE_RECONNECT_LIMIT = 3
+MEASURE_RECONNECT_WINDOW_SECONDS = 60.0
 MAX_ID_LENGTH = 128
 
 HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播標題。"
 CATEGORY_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播分類。"
 LATENCY_MODE_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以修改直播延遲。"
 AR_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以切換 AR 禮物特效。"
+MEASURE_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以切換延遲量測模式。"
+MEASURE_RECONNECT_HOST_REQUIRED_MESSAGE = "只有目前開播的主播可以讓觀眾重新連線。"
 
 
 class LiveInfoState:
@@ -55,6 +66,8 @@ class LiveInfoState:
         self.category_limiter = SlidingWindowLimiter(CATEGORY_LIMIT, CATEGORY_WINDOW_SECONDS)
         self.latency_mode_limiter = SlidingWindowLimiter(LATENCY_MODE_LIMIT, LATENCY_MODE_WINDOW_SECONDS)
         self.ar_state_limiter = SlidingWindowLimiter(AR_STATE_LIMIT, AR_STATE_WINDOW_SECONDS)
+        self.measure_state_limiter = SlidingWindowLimiter(MEASURE_STATE_LIMIT, MEASURE_STATE_WINDOW_SECONDS)
+        self.measure_reconnect_limiter = SlidingWindowLimiter(MEASURE_RECONNECT_LIMIT, MEASURE_RECONNECT_WINDOW_SECONDS)
 
 
 def format_elapsed(milliseconds):
@@ -237,7 +250,59 @@ def register_live_info_handlers(socketio):
                 socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
             return {"ok": True, "enabled": enabled, "changed": changed}
 
+    def verified_host():
+        """查登入（資料庫讀取，在鎖外）；失敗時回傳 (None, None, 失敗回應)。"""
+        try:
+            return get_current_user(), session_token_hash(), None
+        except StorageError:
+            current_app.logger.error("延遲量測模式無法驗證主播登入。")
+            return None, None, _failure("STORAGE_ERROR", "暫時無法驗證登入，請稍後再試。")
+
+    def set_measure_state(data=None):
+        # 延遲量測模式（LOW-LATENCY.md）：主播端直接送鏡頭、用最快的擷取；伺服器只記在房間狀態，放進 stream:state
+        # 給觀眾（加入時的同步與之後的廣播），觀看頁據此切到精簡顯示。檢查與限流和 arfx:state 相同，額度分開。
+        if not isinstance(data, dict) or not _identifier(data.get("stream_id")):
+            return _failure("INVALID_INPUT", "直播場次格式不正確。")
+        enabled = data.get("enabled")
+        if type(enabled) is not bool:
+            return _failure("INVALID_INPUT", "延遲量測模式的狀態不正確。")
+        user, token_hash, failure = verified_host()
+        if failure:
+            return failure
+        live_room = room()
+        with live_room.lock:
+            if not is_current_host(live_room, user, token_hash, data["stream_id"]):
+                return _failure("HOST_REQUIRED", MEASURE_HOST_REQUIRED_MESSAGE)
+            if not state().measure_state_limiter.allow(token_hash):
+                return _failure("RATE_LIMITED", "延遲量測模式切換太頻繁，請稍候再試"
+                                f"（每 {int(MEASURE_STATE_WINDOW_SECONDS)} 秒最多 {MEASURE_STATE_LIMIT} 次）。")
+            changed = enabled != live_room.measure_mode
+            if changed:
+                live_room.measure_mode = enabled
+                socketio.emit("stream:state", live_room.state(), namespace=WEBRTC_NAMESPACE)
+            return {"ok": True, "enabled": enabled, "changed": changed}
+
+    def request_measure_reconnect(data=None):
+        # 「讓觀眾重新連線以套用」：需要重新協商才生效的設定（例如 Opus 每包 10 ms）只影響新的連線。
+        # 主播按下才通知本房的觀眾各自重新連線（觀看頁的「重新連線」，約中斷 1～2 秒）；伺服器不會自動重連。
+        if not isinstance(data, dict) or not _identifier(data.get("stream_id")):
+            return _failure("INVALID_INPUT", "直播場次格式不正確。")
+        user, token_hash, failure = verified_host()
+        if failure:
+            return failure
+        live_room = room()
+        with live_room.lock:
+            if not is_current_host(live_room, user, token_hash, data["stream_id"]):
+                return _failure("HOST_REQUIRED", MEASURE_RECONNECT_HOST_REQUIRED_MESSAGE)
+            if not state().measure_reconnect_limiter.allow(token_hash):
+                return _failure("RATE_LIMITED", "重新連線太頻繁，請稍候再試"
+                                f"（每 {int(MEASURE_RECONNECT_WINDOW_SECONDS)} 秒最多 {MEASURE_RECONNECT_LIMIT} 次）。")
+            socketio.emit("measure:reconnect", {"stream_id": live_room.stream_id}, namespace=WEBRTC_NAMESPACE)
+            return {"ok": True, "viewers": len(live_room.viewers)}
+
     socketio.on_event("broadcast:title", set_title, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("broadcast:category", set_category, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("broadcast:latency_mode", set_latency_mode, namespace=WEBRTC_NAMESPACE)
     socketio.on_event("arfx:state", set_ar_state, namespace=WEBRTC_NAMESPACE)
+    socketio.on_event("measure:state", set_measure_state, namespace=WEBRTC_NAMESPACE)
+    socketio.on_event("measure:reconnect", request_measure_reconnect, namespace=WEBRTC_NAMESPACE)

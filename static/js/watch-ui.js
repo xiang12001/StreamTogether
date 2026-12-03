@@ -100,6 +100,11 @@ export class IdleControls {
     this.root.classList.toggle("is-idle", idle);
   }
 
+  /** 延遲量測模式（measure-mode.js）：改淡出前的等待時間；從下一次計時開始生效。 */
+  setDelay(delay) {
+    if (Number.isFinite(delay) && delay > 0) this.delay = delay;
+  }
+
   clear() {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -132,4 +137,6 @@ export function initWatchUi(doc = globalThis.document) {
   return idle;
 }
 
-initWatchUi();
+// 觀看頁的控制列淡出：給 measure-mode.js 調整等待時間；沒有播放器的頁面為 null。
+const pageIdle = initWatchUi();
+if (pageIdle) globalThis.StreamTogetherIdleControls = pageIdle;
