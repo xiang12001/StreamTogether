@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+
+from tools import joint_acceptance as joint
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -368,6 +371,127 @@ class AcceptanceHarnessTests(unittest.TestCase):
             with closing(socket.create_connection(("127.0.0.1", 5050), timeout=2)):
                 pass
             self.assertEqual(digest(self.database(root)), before)
+
+
+class AcceptanceEvidenceTests(unittest.TestCase):
+    case = "PR20-L07"
+    commit = "c" * 40
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="streamtogether-record-test-")
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name).resolve()
+        self.root = self.folder / "workspace"
+        self.audit = self.root / "audit"
+        self.artifact = self.audit / "evidence" / "count.log"
+        self.artifact.parent.mkdir(parents=True)
+        self.artifact.write_text("same account: 1, 1, 1, 0", encoding="utf-8")
+        self.results = self.root / "results.json"
+        self.events = self.root / "events.jsonl"
+        self.manifest = self.audit / "source-manifest.json"
+        self.original = {"id": self.case, "status": "NOT_TESTED", "history": [
+            {"status": "NOT_TESTED", "note": "historical result"},
+        ]}
+        joint.save(self.results, {"cases": [self.original]}, new=True)
+        joint.save(self.manifest, {"git": {"commit": self.commit, "dirty": True}, "files": []}, new=True)
+        self.values = {
+            "password": "fixture-only-" + os.urandom(16).hex(),
+            "session_key": "fixture-only-" + os.urandom(16).hex(),
+        }
+        joint.save(self.root / "credentials.json", self.values, new=True)
+        self.events.touch()
+        self.details = {
+            "operator": "reviewer-a", "tested_at": "2026-12-03T14:25:00+08:00",
+            "browser": "Chrome", "browser_version": "158",
+            "isolation": "Two hosts and four viewers in separate profiles",
+            "expected": "same account: 1, 1, 1, 0", "actual": "same account: 1, 1, 1, 0",
+            "evidence": [self.artifact.relative_to(self.root)], "redacted": True,
+        }
+
+    def record(self, status="PASS", **changes):
+        return joint.record(self.root, self.case, status, **(self.details | changes))
+
+    def assert_rejected(self, message, *, status="PASS", **changes):
+        before = (self.results.read_bytes(), self.events.read_bytes())
+        with self.assertRaisesRegex(RuntimeError, message):
+            self.record(status, **changes)
+        self.assertEqual((self.results.read_bytes(), self.events.read_bytes()), before)
+        self.assertFalse((self.audit / "record.lock").exists())
+
+    def test_pass_records_source_time_roles_and_hash_without_replacing_history(self):
+        result = self.record()
+        self.assertEqual(result["recorded_status"], "PASS")
+        case = joint.read(self.results)["cases"][0]
+        self.assertEqual(case["history"][0], self.original["history"][0])
+        record = case["history"][1]
+        expected = {
+            "status": "PASS", "execution_status": "COMPLETED",
+            "git_commit": self.commit, "git_dirty": True, "source_manifest_sha256": digest(self.manifest),
+            "tested_at": "2026-12-03T06:25:00+00:00", "operator": "reviewer-a",
+            "browser": "Chrome", "browser_version": "158",
+            "role_isolation": self.details["isolation"], "expected": self.details["expected"],
+            "actual": self.details["actual"],
+            "artifacts": [{"path": "audit/evidence/count.log", "sha256": digest(self.artifact)}],
+        }
+        self.assertEqual({key: record[key] for key in expected}, expected)
+        self.assertTrue(record["os"])
+        snapshots = list(self.audit.glob("results-before-*.json"))
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(joint.read(snapshots[0])["cases"], [self.original])
+
+    def test_pass_requires_verified_metadata_redaction_and_evidence(self):
+        self.assert_rejected("requires Git provenance", evidence=[])
+        self.assert_rejected("requires Git provenance", actual=None)
+        self.assert_rejected("timezone", tested_at="2026-12-03T14:25:00")
+        self.assert_rejected("redacted", redacted=False)
+        joint.save(self.manifest, {"files": []})
+        self.assert_rejected("requires Git provenance")
+
+    def test_timeout_is_separate_and_legacy_not_tested_records_as_not_run(self):
+        self.assert_rejected("status do not agree", execution_status="TIMEOUT")
+        timeout = joint.record(self.root, self.case, "BLOCKED", "worker timeout", execution_status="TIMEOUT")
+        self.assertEqual((timeout["recorded_status"], timeout["execution_status"]), ("BLOCKED", "TIMEOUT"))
+        pending = joint.record(self.root, self.case, "NOT_TESTED", "retry pending")
+        self.assertEqual((pending["recorded_status"], pending["execution_status"]), ("NOT_RUN", "NOT_RUN"))
+        history = joint.read(self.results)["cases"][0]["history"]
+        self.assertEqual([item["status"] for item in history], ["NOT_TESTED", "BLOCKED", "NOT_RUN"])
+
+    def test_refuses_external_artifacts_and_credentials_in_artifact_or_metadata(self):
+        outside = self.folder / "out-of-workspace.log"
+        outside.write_text("unrelated result", encoding="utf-8")
+        self.assert_rejected("under audit/evidence", evidence=[outside])
+        self.assert_rejected("under audit/evidence", evidence=[Path("../out-of-workspace.log")])
+        self.assert_rejected("credential fields and values", actual="Cookie: test-only-header")
+        self.artifact.write_text("Authorization: test-only-header", encoding="utf-8")
+        self.assert_rejected("credential fields and values")
+        self.artifact.write_text(self.values["session_key"], encoding="utf-8")
+        self.assert_rejected("includes a workspace credential")
+
+    def test_start_timeout_reaps_owned_worker_before_recording_timeout(self):
+        (self.root / "runtime").mkdir()
+        worker = Mock()
+        timeout = subprocess.TimeoutExpired("synthetic-workspace-worker", 3)
+        worker.wait.side_effect = [timeout, timeout, 0]
+        with patch.object(joint, "check_ready"), patch.object(joint, "require_workspace", return_value={"port": 5050}), \
+                patch.object(joint, "available_port"), patch.object(joint.subprocess, "Popen", return_value=worker), \
+                patch.object(joint.time, "monotonic", side_effect=[0, 21]):
+            with self.assertRaisesRegex(RuntimeError, "owned worker stopped"):
+                joint.start(self.root)
+        worker.terminate.assert_called_once_with()
+        worker.kill.assert_called_once_with()
+        self.assertEqual(worker.wait.call_count, 3)
+        event = json.loads(self.events.read_text(encoding="utf-8"))
+        self.assertEqual(event["execution_status"], "TIMEOUT")
+        self.assertTrue((self.audit / f"server-{event['run_id']}.log").is_file())
+
+    def test_expected_run_mismatch_does_not_contact_or_stop_server(self):
+        (self.root / "runtime").mkdir()
+        joint.save(self.root / "runtime" / "server.json", {"run_id": "new", "status": "running"}, new=True)
+        with patch.object(joint, "require_workspace"), patch.object(joint, "instance") as identify:
+            with self.assertRaisesRegex(RuntimeError, "different server generation"):
+                joint.stop(self.root, expected_run_id="old")
+        identify.assert_not_called()
+        self.assertFalse(list((self.root / "runtime").glob("stop-*.json")))
 
 
 if __name__ == "__main__":

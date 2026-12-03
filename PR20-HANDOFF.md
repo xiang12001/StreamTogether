@@ -4,6 +4,17 @@
 
 目前已完成 PR19 整合與 PR20 自動化驗證；PR20 程式碼已 Push 到 GitHub。雙主播、四觀眾的 Chrome 人工驗收尚未開始，PR19／PR20 也尚未進行正式部署。本次收尾只新增本文件，不開發功能、不重跑測試、不建立帳號、不啟動服務。
 
+## Issue #33 六角色工具補強
+
+本機分支 `codex/issue33-acceptance-hardening` 以 PR #37 的 `db5ffe9ba332eab5c5cccc080fd5f408033b22c3` 建立。PR #37 仍以 PR #19 的 `test/multiroom-integration` 為 base，核對的 #19 HEAD 為 `dd7f640064c51795219cd63f8e51cb6bbe2cc60b`。 [PR #19](https://github.com/xiang12001/StreamTogether/pull/19) · [PR #37](https://github.com/xiang12001/StreamTogether/pull/37)
+
+- 新增驗收紀錄使用 `PASS`／`FAIL`／`BLOCKED`／`NOT_RUN`／`UNKNOWN`。`TIMEOUT` 另記執行狀態，`NOT_IMPLEMENTED` 只描述工具覆蓋。 對照 [案例與工具對照](PR20-ACCEPTANCE.md#10-issue-33-條件與工具對照) 分開判讀工具、模擬結果和人工證據。
+- L07 採同帳號計一位觀眾。第一個分頁 +1、第二個不變、關其中一頁不變、全關 −1。其餘分頁的聊天與 WebRTC 應持續。#37 的基礎版本仍按分頁計數，正式驗收要先確認受測版含最新規則。 [Issue #33 的 L07 更新](https://github.com/xiang12001/StreamTogether/issues/33#issuecomment-7191437244)
+- B4、B14、B15、C1 與單房間 60 分鐘結果保留於 [#90 同步紀錄](DEMO-RESULTS.md#20261201-issue-90-同步紀錄)。雙房六角色的真實影音與長跑仍為 `NOT_RUN`。
+- 後續依 [本機操作](DEMO-LOCAL.md) 準備獨立暫存資料庫、六個隔離瀏覽器身分、兩個可同時擷取的影音來源及充分的測試點數。
+
+下文保存原 PR20 交接階段的版本與測試紀錄。
+
 ## 1. 專案概述
 
 StreamTogether 是電子工程綜整課程三人共同開發的網頁直播平台。既有程式包含帳號註冊與登入、主播開播與螢幕分享、觀眾影音、即時聊天室、主播刪留言、即時投票、表情與彈幕、Demo 點數與虛擬禮物、排行榜，以及多頻道目錄、設定與追蹤。虛擬禮物使用站內點數，不接真實金流。各項人工驗收範圍仍須分開記錄，不能因程式存在就宣稱全部完成。
@@ -171,11 +182,11 @@ C:\Users\user\AppData\Local\Temp\StreamTogether-PR20-Tests-944a26cc712b4e4c9ffc1
 
 六個身分需使用各自獨立的 Chrome 設定檔或其他已核准隔離方式。同一設定檔的多個分頁共用 Cookie，同一無痕群組也共用登入，不能當成六個獨立帳號。只使用虛構個資與測試密碼，不在交接或截圖暴露 Cookie／Token。
 
-人工服務尚未準備或啟動。未來必須先審查隔離啟動器，再限 `127.0.0.1:5050`、debug／reloader 關閉、前景執行。自動測試 runner 封鎖實際網路，不可直接拿來當人工伺服器啟動器。手機的 `127.0.0.1` 指手機本身，沒有另行核准的跨裝置入口時，手機／跨網路維持 NOT_RUN，不自行開放 LAN、部署 Azure 或改防火牆。
+原交接當時尚未準備或啟動人工服務。後續 5051 歷史紀錄另見 [DEMO-RESULTS.md](DEMO-RESULTS.md)。未來必須先審查隔離啟動器，再限 `127.0.0.1:5050`、debug／reloader 關閉、前景執行。自動測試 runner 封鎖實際網路，不可直接拿來當人工伺服器啟動器。手機的 `127.0.0.1` 指手機本身，沒有另行核准的跨裝置入口時，手機／跨網路維持 NOT_RUN，不自行開放 LAN、部署 Azure 或改防火牆。
 
 ## 8. 已知風險
 
-1. `tests/test_multiroom_integration.py` 的並行 worker 仍可能在等待逾時後持鎖，導致後續同步 cleanup 卡住。worker 的 `join(timeout)` 不能保證整個測試程序退出。本次只加入 TEMP 程序層級逾時保障，**沒有根本修正原測試的鎖與清理流程**。後續執行仍須保留程序樹防護；逾時應記 TIMEOUT，不能直接判產品 Bug 或當成通過。
+1. `tests/test_multiroom_integration.py` 的並行 worker 仍可能在等待逾時後持鎖，導致後續同步 cleanup 卡住。worker 的 `join(timeout)` 不能保證整個測試程序退出。本次只加入 TEMP 程序層級逾時保障，**沒有根本修正原測試的鎖與清理流程**。後續執行仍須保留程序樹防護；逾時另記 `execution_status=TIMEOUT`，附當時步驟與證據。產品缺陷需另行重現及判定。
 2. DOM、Socket、PeerConnection 與 BFCache mock 只能證明模擬條件下的邏輯；不能證明真實瀏覽器影音、相機釋放、BFCache 命中、跨網路或長時間資源趨勢。
 3. 多房間目前僅支援明確遷移的 SQLite；正式 MySQL 的舊單房間結果不等於新多房間相容，不能直接照既有部署指南上線 PR19／PR20。
 4. `CHANNEL-PAGES.md`／`PR20-ACCEPTANCE.md` 留有早期分支、clone 與未提交檔案的歷史敘述。接手版本與工作區以本文件及當時實際 Git 查詢為準，驗收步驟仍依 `PR20-ACCEPTANCE.md`；不要因舊文描述就改動原 PR19／main。
@@ -189,7 +200,7 @@ C:\Users\user\AppData\Local\Temp\StreamTogether-PR20-Tests-944a26cc712b4e4c9ffc1
 4. 查詢 GitHub `test/multiroom-integration` 最新 SHA，從含 `64f934b` 的最新版建立自己的獨立工作區／分支；若有新 Commit 先審查，不覆蓋組員工作。
 5. 經授權建立全新 TEMP 人工測試資料庫與安全啟動器，先確認不讀正式 `.env`、不連 MySQL、不碰原始資料庫。
 6. 建立並核對兩位 `JointHost*` 與四位 `Joint*` 觀眾、頻道所有權、Profile、分類及 Cookie 隔離。
-7. 進行 Chrome 人工驗收，依案例記錄 PASS／FAIL／NOT_RUN／UNKNOWN 與真實證據；即時投票必測。
+7. 進行 Chrome 人工驗收，依案例記錄 PASS／FAIL／BLOCKED／NOT_RUN／UNKNOWN 與真實證據；即時投票必測。
 8. 僅針對實際重現的問題修正，不重新製作已完成的多頻道功能。
 9. 修正後在隔離資料庫及程序樹逾時保障下執行相關測試與必要回歸；套件、雲端與正式資料庫操作另外取得授權。
 10. 依實際問題及分工決定後續 PR；不把本次文件 Push 當成合併 main 或部署授權。
