@@ -13,8 +13,11 @@
 //   node tools/latency_probe.mjs <chrome.exe> http://127.0.0.1:<port> <結果資料夾> <plan> [--warm=20] [--measure=15] [--test=1] [--name=x]
 //   plan：逗號分隔的回合，例如 low,ultra,low,ultra（直播延遲模式）；每回合可用 @ 加設定，多個用 + 連接：
 //     @540p60（合成鏡頭改用這個解析度與幀率）、@read=4（觀眾端每 4 格讀一次方塊，其餘只記 captureTime）、
-//     @fakecam（改用 Chrome 假鏡頭，只看內建延遲測試）、@noise=0.035（感光雜訊強度）。
-//   其他：--headed=1（有畫面的 Chrome）、--viewer=1920x1080（觀看頁大小）。
+//     @fakecam（改用 Chrome 假鏡頭，只看內建延遲測試）、@noise=0.035（感光雜訊強度）、
+//     @view=compact／element／native（觀眾端精簡顯示、播放器全螢幕、影片原生全螢幕；要有畫面的 Chrome）、
+//     @vp8（觀眾連上前讓主播改用 VP8）。
+//   其他：--headed=1（有畫面的 Chrome）、--viewer=1920x1080（觀看頁大小）、--host-real=1（主播用真的鏡頭，回合加 @fakecam）、
+//   --viewer-flags="…"（觀眾端 Chrome 的額外啟動旗標，例如實驗 2 的 --force-fieldtrials）。
 //   結果寫在 <結果資料夾>/<name>.json；用 tools/latency_summary.mjs 依回合分組列出中位數。
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
@@ -28,6 +31,8 @@ const RUN_TEST = option("test", "1") === "1";
 const NAME = option("name", "run");
 const HEADED = option("headed", "0") === "1";
 const VIEWER_SIZE = option("viewer", "1920x1080").split("x").map(Number);
+// --host-real=1：主播的 Chrome 用真的鏡頭與麥克風（不加假裝置旗標；回合要加 @fakecam，不換成合成鏡頭）。
+const HOST_REAL = option("host-real", "0") === "1";
 mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -37,7 +42,7 @@ async function launch(role, port) {
   const args = [
     ...(HEADED ? [] : ["--headless=new"]), `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--use-fake-ui-for-media-stream",
-    "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+    ...(role === "host" && HOST_REAL ? [] : ["--use-fake-device-for-media-stream"]), "--autoplay-policy=no-user-gesture-required",
     "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
     `--window-size=${role === "viewer" ? VIEWER_SIZE.join(",") : "1600,900"}`, ...(option(`${role}-flags`, "") ? option(`${role}-flags`).split(" ") : []),
     "about:blank",
@@ -159,6 +164,7 @@ const HOST_INJECT = String.raw`(() => {
       track.getSettings = () => ({ ...nativeSettings(), width: state.width, height: state.height, frameRate: state.fps, resizeMode: 'none' });
       track.getCapabilities = () => ({ width: { min: 320, max: 1920 }, height: { min: 180, max: 1080 }, frameRate: { min: 1, max: 60 } });
       track.applyConstraints = async (c = {}) => {
+        (state.applied ||= []).push(JSON.stringify(c).slice(0, 200));
         const pick = (v, d) => (typeof v === 'number' ? v : (v?.exact ?? v?.ideal ?? v?.max ?? d));
         const w = config.width ?? pick(c.width, state.width), h = config.height ?? pick(c.height, state.height);
         let f = config.fps ?? pick(c.frameRate, state.fps);
@@ -193,13 +199,14 @@ const HOST_INJECT = String.raw`(() => {
     const nx = Math.random() * 256, ny = Math.random() * 256;
     for (let y = -ny; y < H; y += 512) for (let x = -nx; x < W; x += 512) ctx.drawImage(noise, x, y);
     ctx.globalAlpha = 1;
-    // 時間碼
+    // 時間碼：位置與大小跟著畫面寬度縮放（以 1280 寬為準），觀眾端讀取時也以 1280 寬為準。
     const time = Math.round(performance.timeOrigin + performance.now());
+    const k = W / 1280;
     ctx.fillStyle = '#000';
-    ctx.fillRect(LEFT - 12, 0, BITS * (SQUARE + GAP) + 16, TOP + SQUARE + 8);
+    ctx.fillRect((LEFT - 12) * k, 0, (BITS * (SQUARE + GAP) + 16) * k, (TOP + SQUARE + 8) * k);
     for (let bit = 0; bit < BITS; bit += 1) {
       ctx.fillStyle = (time >> bit) & 1 ? '#fff' : '#000';
-      ctx.fillRect(LEFT + bit * (SQUARE + GAP), TOP, SQUARE, SQUARE);
+      ctx.fillRect((LEFT + bit * (SQUARE + GAP)) * k, TOP * k, SQUARE * k, SQUARE * k);
     }
     track.requestFrame();
     state.frames += 1;
@@ -262,6 +269,7 @@ const HOST_INJECT = String.raw`(() => {
     const out = new MediaStream();
     if (constraints.video) {
       const v = typeof constraints.video === 'object' ? constraints.video : {};
+      (state.gum ||= []).push(JSON.stringify(v).slice(0, 200));
       const pick = (c, d) => (typeof c === 'number' ? c : (c?.exact ?? c?.ideal ?? c?.max ?? d));
       let fps = pick(v.frameRate, 30);
       if (typeof v.frameRate === 'object' && v.frameRate?.max) fps = Math.min(fps, v.frameRate.max);
@@ -399,6 +407,8 @@ function delta(after, before, key) {
 // plan 項目：<mode>[@選項,...]，例如 ultra、low@540p60、ultra@capture=720p30。
 function parseRound(text) {
   const [mode, ...rest] = text.split("@");
+  // 模式寫錯時網站會默默用預設的「低延遲」，所以這裡就擋下（例如把 ultra@read=4 寫成 ultra+read=4）。
+  if (!["normal", "low", "ultra"].includes(mode)) throw new Error(`回合「${text}」的直播延遲模式不正確：設定要寫在 @ 後面，多個用 + 連接。`);
   const spec = { label: text, mode, capture: null, viewer: {} };
   for (const part of rest.join("@").split("+").filter(Boolean)) {
     const match = part.match(/^(\d+)p(\d+)$/);
@@ -433,6 +443,12 @@ async function startBroadcast(spec) {
     const s = document.getElementById('stream-category'); if (s && !s.value && s.options.length > 1) { s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
   await evaluate(host, "document.getElementById('start-broadcast').click(), true");
   await waitFor(host, "!document.getElementById('stop-broadcast').disabled", 30000);
+  // @vp8：觀眾連上前讓主播改用 VP8（latency-mode.js 原本只在偵測到軟體 H.264 時這樣做）。
+  // 要等主播頁真的進入直播（live() 有值）才設定；開播中呼叫的 sync() 會把它重設回 H.264。
+  if (spec.viewer.vp8) {
+    await waitFor(host, "!!globalThis.StreamTogetherLatencyMode?.host?.live?.()", 15000);
+    await evaluate(host, "(() => { const m = globalThis.StreamTogetherLatencyMode; if (m) m.h264 = false; return !!m; })()");
+  }
 }
 
 async function stopBroadcast() {
@@ -464,6 +480,13 @@ for (const [index, spec] of plan.entries()) {
     }
     await waitFor(viewer, "(() => { const v = document.getElementById('remote-video'); return v && v.readyState >= 2 && !v.paused && v.videoWidth > 0; })()", 40000);
     if (spec.viewer.after) await evaluate(viewer, decodeURIComponent(spec.viewer.after));
+    // @view=compact／element／native：觀眾端的顯示方式（實驗 4）。全螢幕要使用者手勢，CDP 的 userGesture 會帶上。
+    const VIEW_ACTIONS = {
+      compact: "(() => { globalThis.StreamTogetherMeasure?.apply?.(true); return !!globalThis.StreamTogetherMeasure; })()",
+      element: "document.getElementById('watch-player').requestFullscreen().then(() => !!document.fullscreenElement)",
+      native: "document.getElementById('remote-video').requestFullscreen().then(() => !!document.fullscreenElement)",
+    };
+    if (spec.viewer.view && VIEW_ACTIONS[spec.viewer.view]) record.view = await evaluate(viewer, VIEW_ACTIONS[spec.viewer.view]).catch((error) => String(error));
     await sleep(WARM);
     const before = { host: await evaluate(host, STATS), viewer: await evaluate(viewer, STATS) };
     await evaluate(host, "window.__probe.started = true, window.__probe.emits = [], window.__probe.selfDetects = [], true");
@@ -472,7 +495,7 @@ for (const [index, spec] of plan.entries()) {
     await sleep(MEASURE);
     await evaluate(viewer, "window.__probe.started = false, true");
     await evaluate(host, "window.__probe.started = false, true");
-    const hostProbe = await evaluate(host, "({ emits: window.__probe.emits, self: window.__probe.selfDetects, frames: window.__probe.frames, drawMs: window.__probe.drawMs, width: window.__probe.width, height: window.__probe.height, fps: window.__probe.fps })");
+    const hostProbe = await evaluate(host, "({ gum: window.__probe.gum, applied: window.__probe.applied, emits: window.__probe.emits, self: window.__probe.selfDetects, frames: window.__probe.frames, drawMs: window.__probe.drawMs, width: window.__probe.width, height: window.__probe.height, fps: window.__probe.fps })");
     const viewerProbe = await evaluate(viewer, "({ video: window.__probe.video, bad: window.__probe.bad, frames: window.__probe.frames, skipped: window.__probe.skipped, detects: window.__probe.detects, lag: window.__probe.presentationLag, capture: window.__probe.capture, audioError: window.__probe.audioError || null })");
     const after = { host: await evaluate(host, STATS), viewer: await evaluate(viewer, STATS) };
     const v = viewerProbe.video;
@@ -504,7 +527,7 @@ for (const [index, spec] of plan.entries()) {
         frameKB: encoded ? round(delta(out1, out0, "bytesSent") / encoded / 1024, 1) : null, kbps: round(8 * delta(out1, out0, "bytesSent") / (MEASURE / 1000) / 1000, 0), limit: out1?.qualityLimitationReason ?? null,
         sendDelayMs: delta(out1, out0, "packetsSent") ? round(1000 * delta(out1, out0, "totalPacketSendDelay") / delta(out1, out0, "packetsSent"), 2) : null,
         synthFps: round((hostProbe.frames - hostFramesBefore.frames) / (MEASURE / 1000)), drawMs: round((hostProbe.drawMs - hostFramesBefore.drawMs) / Math.max(1, hostProbe.frames - hostFramesBefore.frames), 2),
-        capture: `${hostProbe.width}x${hostProbe.height}@${hostProbe.fps}`,
+        capture: `${hostProbe.width}x${hostProbe.height}@${hostProbe.fps}`, gum: hostProbe.gum, applied: hostProbe.applied,
         bweKbps: round((after.host.find((p) => p.stats.bwe)?.stats.bwe ?? NaN) / 1000, 0), targetKbps: round((after.host.find((p) => p.stats.targetBitrate)?.stats.targetBitrate ?? NaN) / 1000, 0),
       },
     };
@@ -517,6 +540,8 @@ for (const [index, spec] of plan.entries()) {
     record.error = String(error?.stack || error).slice(0, 600);
     console.log("  ERROR", record.error);
   }
+  if (spec.viewer.view) await evaluate(viewer, "(async () => { if (document.fullscreenElement) await document.exitFullscreen(); globalThis.StreamTogetherMeasure?.apply?.(false); return true; })()").catch(() => null);
+  if (HOST_REAL) record.camera = await evaluate(host, "(() => { const t = document.getElementById('local-video')?.srcObject?.getVideoTracks?.()[0]; return t ? { settings: t.getSettings(), capabilities: t.getCapabilities?.() ?? null, label: t.label ? '(有標籤)' : null } : null; })()").catch(() => null);
   record.console = { host: host.console.splice(0), viewer: viewer.console.splice(0) };
   results.rounds.push(record);
   writeFileSync(join(outDir, `${NAME}.json`), JSON.stringify(results, null, 2));
