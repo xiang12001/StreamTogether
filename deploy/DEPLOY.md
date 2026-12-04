@@ -2,7 +2,7 @@
 
 ## 最新狀態（2026/12/4）
 
-L12 執行 main 的 `f262d3a`（含 #125 延遲量測模式），TURN（coturn）已上線。時間都是台灣時間（UTC+8）。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
+L12 執行 main 的 `ee0f42a`（含 #125 延遲量測模式、#130 量測模式保持解析度），TURN（coturn）已上線。時間都是台灣時間（UTC+8）。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
 
 | 日期 | 內容 | 結果 |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ L12 執行 main 的 `f262d3a`（含 #125 延遲量測模式），TURN（coturn�
 | 2026/11/11 | 部署 `c572e18`（PR #9 每日領點與斗內留言的合併，含禮物） | 當時沒有寫進本文件，2026/12/4 逐檔比對 VM 上的程式才確認。禮物與領點的資料表結構在那時已建立（第 14、15 節） |
 | 2026/12/4 04:23～04:43 | 更新到 `f262d3a`，資料表升級（第 12、16 節） | 停站約 19 分鐘；資料表、設定與煙霧測試都通過 |
 | 2026/12/4 10:06～10:13 | TURN 上線（第 17 節 17.1～17.6），之後重開 VM 一次 | 全部通過；17.7 跨網路驗收**待人工驗收** |
+| 2026/12/4 17:32 | 更新到 `ee0f42a`（#130：延遲量測模式保持解析度，只有前端程式） | 重啟中斷約 1 秒；`smoke.mjs --require-turn` 通過 |
 
 ### 2026/11/10 Step 05 紀錄
 
@@ -39,10 +40,32 @@ B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成�
 - **重開機**：重開前 streamtogether、caddy、mysql、coturn 都是 enabled；重開後四個都自動 active、重啟次數 0，coturn 沒有綁定錯誤，`/health` 為 200，`smoke.mjs --require-turn` 再次通過。
 - **備份**：`/etc/turnserver.conf.bak-20261204020637`（套件原本的設定）、`/etc/streamtogether/streamtogether.env.bak-20261204020924`（17.6 寫入前的網站設定）。
 
+### 2026/12/4 更新到 `ee0f42a`（#130）
+
+- **範圍**：只有程式。沒有資料表、環境變數、Caddy、systemd 或 coturn 的變更，所以沒有備份資料庫與設定，也沒有執行任何 migrate。
+- **Release**：`package_release --production`，194 個檔，SHA-256 `4b38f3b7352d8f512bcd0f6722f047154f718142e495b2e1da233649e5366def`。上傳後在 VM 核對 SHA-256，檔案清單與允許清單、manifest 一致。
+- **和線上比對**：
+  - 只有 4 個檔不同：`static/js/broadcast.js`、`static/js/latency-mode.js`、`static/js/measure-mode.js`、`deploy/coturn/turnserver.conf.example`。
+  - `turnserver.conf.example` 只是範本，正式的 `/etc/turnserver.conf` 沒有改。
+  - 其餘 190 個相同，沒有新增的檔。
+- **更新**：先確認 `/api/live` 的 `live` 是 false，再更新上面 4 個檔與 `_release_manifest.json`。
+  - 全部和新 manifest 的 SHA-256 相符，權限維持 root 擁有的 644／755。
+  - 沒有刪除檔案，`pip check` 通過。
+- **重啟**：17:32:47 重啟，17:32:48 `/health` 回 200，中斷約 1 秒。服務 active、重啟次數 0，日誌沒有錯誤或警告。
+- **驗證**：
+  - HTTPS `/health` 為 200，憑證驗證通過。
+  - `smoke.mjs --require-turn` 12 項通過。
+  - 網站送出的三個 JS 與 `ee0f42a` 相同。
+- **備份**：`/var/lib/streamtogether/releases/source-20261204T093227Z.tar.gz`（只有 root 可讀）。
+- **暫存目錄**：`/opt/streamtogether-staging-release-ee0f42a-20261204T093157Z/` 保留，確認不需要後再移除。
+
 ### 待人工驗收
 
 - **17.7 跨網路**：觀眾 `/watch` 與 `/watch?relay=1`，在手機 4G、RTLab1／RTLab2 與學校網路記錄連線類型、協定與延遲。
 - **第 19 節**：延遲量測模式開關、觀眾頁標示與「連線路徑」。
+- **延遲量測模式保持解析度（#130）**：
+  - 跨網路開量測模式時，畫面是否維持 720p、幀率接近 30。
+  - 主播「連線數據」連線品質表的觀眾解析度是否不再跳動。
 - **HTTPS 上的功能**：原帳號登入與舊訊息、聊天、登出；主播刪留言與投票（`HOST-INTERACTIONS.md`）；禮物、領點與斗內留言。
 - **影音**：真實鏡頭與麥克風、連麥、停播與重連、觀眾上限 12。
 - **之前就待驗收的項目**：靜音、鏡頭開關、多觀眾、跨裝置、登出撤銷、有效 NSG 複核。
