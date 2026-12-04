@@ -28,6 +28,10 @@ export const START_BITRATE_VIEWER_LIMIT = 2;
 // 濾鏡、頻譜、鏡頭小視窗、連麥經畫面合成時大約多出的延遲（ms）：直接處理影格時（Chrome，30 fps 實測多 6～12 ms）、
 // 60 fps（每格只有 16 ms 可以畫，實測掉到約 46 fps、多約 30 ms），以及退回 canvas 擷取時（多 25～30 ms）。
 export const EFFECT_DELAY_MS = Object.freeze({ relay: 10, relay60: 30, canvas: 30 });
+// 延遲量測模式開著時鏡頭的 degradationPreference（docs/reports/latency-final-report.md 第 8 節）：
+// 真鏡頭的複雜畫面在 4 Mbps 撐不住 720p 時，maintain-framerate 會先降到 960×540 再升回，每次換解析度都要一個新的關鍵幀，
+// 觀眾端凍結約 0.2 秒。改成保持解析度後，換解析度與凍結都是 0（頻寬或編碼器不夠時改降幀率）。其他模式照原本的設定。
+export const MEASURE_DEGRADATION_PREFERENCE = "maintain-resolution";
 
 export const LATENCY_MODES = Object.freeze({
   normal: Object.freeze({
@@ -281,6 +285,12 @@ export class LatencyModeHost {
 
   bitrate(count) {
     return bitrateFor(this.choice, count, this.codec(count));
+  }
+
+  // 影像 sender 的 degradationPreference：延遲量測模式開著時用 MEASURE_DEGRADATION_PREFERENCE，其他時候照 broadcast.js
+  // 原本的設定（鏡頭保持影格率、螢幕保持解析度）。開關量測模式時 setMeasure 會重新套用每位觀眾的 sender 參數。
+  degradation(preference) {
+    return this.measure ? MEASURE_DEGRADATION_PREFERENCE : preference;
   }
 
   // 觀眾 3 位以上時的縮小倍率（broadcast.js 的 peerLimits 在觀眾選「自動」時套用）。
