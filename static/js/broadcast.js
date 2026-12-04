@@ -448,7 +448,9 @@ function peerLimits(peer) {
   const limits = qualityLimits(peer.quality, { autoBitrate: autoBitrate(), size: videoSourceSize() });
   const shared = globalThis.StreamTogetherLatencyMode?.scale?.(peers.size, videoSourceSize()) ?? null;
   if (shared > 1 && !(limits.scaleResolutionDownBy >= shared)) limits.scaleResolutionDownBy = shared;
-  return { ...limits, degradationPreference: videoPreference };
+  // 延遲量測模式開著時，鏡頭改成保持解析度（latency-mode.js）；沒載入時與原本相同。
+  const degradationPreference = globalThis.StreamTogetherLatencyMode?.degradation?.(videoPreference) ?? videoPreference;
+  return { ...limits, degradationPreference };
 }
 
 // 告訴那位觀眾是否已套用；伺服器只轉給該觀眾。失敗（例如斷線）時不重送，觀眾頁維持「等待套用」。
