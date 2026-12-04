@@ -1,22 +1,55 @@
 # StreamTogether：Azure Ubuntu 24.04 部署作業手冊
 
-## 最新狀態（2026/11/10）
+## 最新狀態（2026/12/4）
 
-L12 已完成 Step 05 基本部署：B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成；B10～B11 的 Caddyfile 備份、設定原生驗證、MySQL／StreamTogether／Caddy active／enabled 及管理連接埠僅監聽 loopback，有終端機截圖確認。B12 外部檢查為 **34 通過、0 失敗**，私有紀錄在本機被 Git 忽略的 `instance/deployment-checks/l12-b12-20261110-4497880897c2.json`。使用者已人工確認既有帳號登入狀態、舊訊息載入、雙向聊天同步、重整後保留及 Azure 觀眾基本影像／聲音正常。
+L12 執行 main 的 `f262d3a`（含 #125 延遲量測模式），TURN（coturn）已上線。時間都是台灣時間（UTC+8）。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
 
-使用者回報 **VM 現已停止並解除配置**；這是最近一次回報，不代表本次已遠端複核，也不代表網站目前在線。本階段只準備 GitHub 私有協作，不連線、啟動或部署 Azure，不改動正式 MySQL。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
+| 日期 | 內容 | 結果 |
+| --- | --- | --- |
+| 2026/11/10 | Step 05 基本部署（`4d9fd04`）：SQLite → MySQL 遷移、Caddy、systemd | B12 外部檢查 **34 通過、0 失敗**；使用者人工確認登入、舊訊息、雙向聊天、重整後保留及基本影音 |
+| 2026/11/11 | 部署 `c572e18`（PR #9 每日領點與斗內留言的合併，含禮物） | 當時沒有寫進本文件，2026/12/4 逐檔比對 VM 上的程式才確認。禮物與領點的資料表結構在那時已建立（第 14、15 節） |
+| 2026/12/4 04:23～04:43 | 更新到 `f262d3a`，資料表升級（第 12、16 節） | 停站約 19 分鐘；資料表、設定與煙霧測試都通過 |
+| 2026/12/4 10:06～10:13 | TURN 上線（第 17 節 17.1～17.6），之後重開 VM 一次 | 全部通過；17.7 跨網路驗收**待人工驗收** |
 
-靜音、鏡頭開關、停重播、重連、多觀眾、跨裝置／跨網路、登出撤銷、VM 重開機恢復及有效 NSG 複核，仍待逐項驗收；TURN 尚未部署。下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。
+### 2026/11/10 Step 05 紀錄
 
-禮物斗內（`feature/gifts`）合併後的正式升級與回復步驟見本文第 14 節。撰寫時**沒有連線 Azure、啟動 VM 或連線正式 MySQL**，也沒有執行任何遷移。
+B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成；B10～B11 的 Caddyfile 備份、設定原生驗證、MySQL／StreamTogether／Caddy active／enabled 及管理連接埠僅監聽 loopback，有終端機截圖確認。B12 的私有紀錄在本機被 Git 忽略的 `instance/deployment-checks/l12-b12-20261110-4497880897c2.json`。
 
-每日免費領點與斗內留言（`feature/points-superchat`）合併後的正式升級與回復步驟見本文第 15 節，撰寫時同樣**沒有對正式環境做任何操作**。第 14 節也尚未在正式環境執行，兩者可在同一個維護時段依序完成。
+### 2026/12/4 更新到 `f262d3a`
 
-主播聊天室管理與即時投票的正式升級步驟見本文第 16 節，撰寫時同樣**沒有對正式環境做任何操作**。順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。第 14、15 節尚未執行時，第 16 節的工具會把它們的結構一併列出，同一個維護時段照第 16 節做一次即可。
+- **Release**：`package_release --production`，194 個檔，SHA-256 `b66bddbd11752e8dfa0ee0660e8c93b18325761a9dc350910baef9a7cddabb10`。上傳後在 VM 核對 SHA-256，檔案清單與允許清單、manifest 一致。
+- **順序**：停站 → 三份私有備份 → 上傳核對、解到暫存目錄 → `migrate_interactions --check` → `--apply --confirm-tables` → 再 `--check` → 第 16.1 節第 7 步的三個唯讀檢查 → 依允許清單更新 `/opt/streamtogether` → `pip check` → 補設定、`check_config` → 啟動。
+- **資料表**：只新建 `message_moderations`、`polls`、`poll_options`、`poll_votes`；既有 5 張表筆數不變（第 16 節）。
+- **程式**：新增 142 個、更新 31 個（含新的 `_release_manifest.json`），全部和 manifest 的 SHA-256 相符，權限維持 root 擁有的 644／755。沒有刪除檔案，舊版留下的 `static/js/app.js` 保留不動。依賴沒有變，`pip check` 通過。
+- **設定**：依 `deploy/.env.example` 只補線上缺少的 9 個鍵（`MULTIROOM_ENABLED=0`、`TURN_TTL_SECONDS=`、`TURN_RELAY_ONLY=0`、`COHOST_ENABLED=1`、`VIEWER_LIMIT=12`、`BROADCAST_RESUME_GRACE_SECONDS=20`、`CROWD_STRESS_ENABLED=0`、`CROWD_SIM_MAX=60`、`SOCKET_CAPACITY=100`），既有的值沒有改。實際行為只有觀眾上限從不限變成 12。
+- **結果**：服務 active、日誌沒有錯誤；`smoke.mjs` 12 項通過；網站送出的靜態檔與 `f262d3a` 相同。
+- **備份**（VM 上，只有 root 可讀）：
+  - `/var/lib/streamtogether/mysql-backups/streamtogether-20261203T202352Z.sql`
+  - `/var/lib/streamtogether/releases/source-20261203T202352Z.tar.gz`
+  - `/var/lib/streamtogether/config-backups/streamtogether.env.20261203T202352Z`
+  - 11/11 部署前的備份在 `/var/lib/streamtogether/backups/predeploy-20261111T091626Z-wF7cKM69/`。
+  - 暫存目錄 `/opt/streamtogether-staging-release-f262d3a-20261203T202352Z/` 保留，確認不需要後再移除。
 
-TURN 中繼（`feature/32-turn`）合併後的上線步驟見本文第 17 節。程式與設定範本已完成，撰寫時**沒有連線 Azure、安裝 coturn 或開放任何連接埠**；第 3 節與第 7 節寫的「不開 TURN」是還沒做第 17 節之前的狀態。
+### 2026/12/4 TURN 上線
 
-延遲量測模式與連線路徑（`feature/latency-final`，#124）見本文第 19 節：不需要新的環境變數或資料表，但伺服器與頁面要一起更新。Demo 當天的現場步驟在根目錄的 `DEMO-LATENCY.md`。
+- **前置**：使用者在 Azure 入口網站確認公用 IP 是 Standard、靜態指派，並在 NSG 新增四條輸入規則（UDP 3478、TCP 3478、TCP 5349、UDP 49160–49259）。VM 在 Japan East。
+- **coturn**：4.6.1（Ubuntu 套件 `4.6.1-1build4`）。安裝方式與範本的實際差異見 17.2、17.4；`max-bps` 改為 1000000。
+- **網站**：`TURN_ENABLED=1`；`/api/ice` 為 `all 14400` 加 STUN 與 UDP、TCP、TLS 三個 TURN 網址；`smoke.mjs --require-turn` 通過。
+- **部署電腦的額外檢查**：TCP 3478／5349 可連；UDP 3478 的 STUN Binding 有回應；TLS 5349 的憑證受信任；用網站產生的短效帳密在 UDP、TCP、TLS 都能完成 TURN Allocate（轉送埠在 49160–49259、位址是公用 IP），隨即釋放。
+- **重開機**：重開前 streamtogether、caddy、mysql、coturn 都是 enabled；重開後四個都自動 active、重啟次數 0，coturn 沒有綁定錯誤，`/health` 為 200，`smoke.mjs --require-turn` 再次通過。
+- **備份**：`/etc/turnserver.conf.bak-20261204020637`（套件原本的設定）、`/etc/streamtogether/streamtogether.env.bak-20261204020924`（17.6 寫入前的網站設定）。
+
+### 待人工驗收
+
+- **17.7 跨網路**：觀眾 `/watch` 與 `/watch?relay=1`，在手機 4G、RTLab1／RTLab2 與學校網路記錄連線類型、協定與延遲。
+- **第 19 節**：延遲量測模式開關、觀眾頁標示與「連線路徑」。
+- **HTTPS 上的功能**：原帳號登入與舊訊息、聊天、登出；主播刪留言與投票（`HOST-INTERACTIONS.md`）；禮物、領點與斗內留言。
+- **影音**：真實鏡頭與麥克風、連麥、停播與重連、觀眾上限 12。
+- **之前就待驗收的項目**：靜音、鏡頭開關、多觀眾、跨裝置、登出撤銷、有效 NSG 複核。
+
+下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。本文更新時（2026/12/4）VM 在執行中，之後是否停機以使用者回報為準。第 3 節與第 7 節寫的「不開 TURN」是做第 17 節之前的狀態。
+
+各功能的升級步驟：禮物（第 14 節）、每日領點與斗內留言（第 15 節）、主播聊天室管理與即時投票（第 16 節）、TURN（第 17 節）、連麥開關（第 18 節）、延遲量測模式與連線路徑（第 19 節；Demo 當天的現場步驟在根目錄的 `DEMO-LATENCY.md`）。第 16 節的順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。
 
 ## 0. 原始準備階段的範圍與執行界線
 
@@ -476,7 +509,9 @@ Caddy 有變更則先原生驗證再 `sudo systemctl reload caddy`。其 WebSock
 
 若有 Node.js：`node --test tests/test_webrtc_client.mjs tests/test_media_pages.mjs tests/test_chat_client.mjs`。本次使用工具內建 Node runtime 執行，沒有安裝全機 Node.js。
 
-## 14. 禮物功能升級與回復（feature/gifts，尚未執行）
+## 14. 禮物功能升級與回復（feature/gifts，2026/11/11 隨 c572e18 上線）
+
+> **正式環境（2026/12/4 確認）**：2026/11/11 部署 `c572e18` 時已建立 `users.points` 與 `gift_transactions`，當時的執行方式沒有留下紀錄。2026/12/4 唯讀檢查 `migrate_gifts --check` 為 `ready`。下文保留作為升級與回復的參考；正式環境的禮物功能**待人工驗收**。
 
 本節是 `feature/gifts` 合併後要用的正式升級步驟。**撰寫時沒有連線 Azure、沒有啟動 VM、沒有連線正式 MySQL，也沒有對任何資料庫執行遷移或回復。**實際執行前，須由葉典其確認 VM 狀態、維護時段與授權範圍；不得在沒有新授權時自行啟動 L12。
 
@@ -589,7 +624,9 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
 
   正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，設定 `STREAMTOGETHER_TEST_MYSQL=1` 執行整合測試，並演練一次升級與回復。
 
-## 15. 每日領點與斗內留言升級與回復（feature/points-superchat，尚未執行）
+## 15. 每日領點與斗內留言升級與回復（feature/points-superchat，2026/11/11 隨 c572e18 上線）
+
+> **正式環境（2026/12/4 確認）**：2026/11/11 部署 `c572e18` 時已建立 `daily_point_claims` 與 `gift_transactions.message`，當時的執行方式沒有留下紀錄。2026/12/4 唯讀檢查 `migrate_points_superchat --check` 為 `ready`，VM 時鐘已同步。下文保留作為升級與回復的參考；正式環境的領點與斗內留言**待人工驗收**。
 
 本節是 `feature/points-superchat` 合併後要用的正式升級步驟。**撰寫時沒有連線 Azure、沒有啟動 VM、沒有連線正式 MySQL，也沒有對任何資料庫（含本機 `instance/`）執行遷移或回復。**實際執行前，須由葉典其確認 VM 狀態、維護時段與授權範圍；不得在沒有新授權時自行啟動 L12。
 
@@ -711,7 +748,13 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
 
   正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，設定 `STREAMTOGETHER_TEST_MYSQL=1` 執行整合測試（含 `tests/test_points_superchat.py` 的選用 MySQL 測試），並演練一次升級與回復。
 
-## 16. 主播聊天室管理與即時投票升級與回復（尚未執行）
+## 16. 主播聊天室管理與即時投票升級與回復（2026/12/4 已執行）
+
+> **2026/12/4 實際執行（與 16.1 的差異）**：
+> - 第 4 步的清單只有 `message_moderations`、`poll_options`、`poll_votes`、`polls` 四張新表；§14、§15 的結構在 2026/11/11 已存在。
+> - 這次依當次指示，先把新版 release 解到暫存目錄，在那裡以 streamtogether 帳號執行 `--check` 與 `--apply --confirm-tables`，資料表升級完成後才更新 `/opt/streamtogether`（16.1 是先換程式再升級）。兩種順序都在新版啟動前完成升級。
+> - `--apply` 後既有 5 張表筆數不變、4 張新表是空的，再 `--check` 為 `ready`。第 7 步的唯讀檢查：`migrate_points_superchat`、`migrate_gifts` 為 `ready`，`init_mysql` 為 `schema_ok`。
+> - 刪留言與投票的人工驗收：**待人工驗收**。
 
 本節是主播刪留言與即時投票（功能說明見根目錄 `HOST-INTERACTIONS.md`）上線時要用的正式升級步驟。**撰寫時沒有連線 Azure、沒有啟動 VM、沒有連線正式 MySQL，也沒有對任何資料庫執行遷移。**實際執行前，須由葉典其確認 VM 狀態、維護時段與授權範圍；不得在沒有新授權時自行啟動 L12。
 
@@ -809,18 +852,19 @@ App 啟動時，也會以同一個只增不刪的 `initialize()` 補齊結構，
 - 自動測試只在 Windows 用暫存 SQLite 和 MySQL 替身執行。替身只接受 `SELECT`，用來確認檢查模式不執行 DDL、確認清單不符時不改資料庫。沒有對 L12、正式 MySQL 或本機 `instance/` 的資料庫執行升級。
 - MySQL 的變更清單只用替身驗證過；在真實 MySQL 8 引擎上，`information_schema` 查詢與 `initialize()` 的 DDL 尚未實測。正式升級前，建議先在名稱以 `streamtogether_test_` 開頭的獨立測試庫，以 Step 05 的結構演練一次 check → apply → check。
 
-## 17. TURN 上線步驟（feature/32-turn，尚未執行）
+## 17. TURN 上線步驟（feature/32-turn，2026/12/4 已執行 17.1～17.6）
 
 主播與觀眾在不同網路，直連與 STUN 都打不通時，由 TURN 伺服器（coturn）轉送影音。這一節寫給操作 VM 的組員照著做；每一步都先看「通過」再做下一步。**任何 Azure 操作都要在授權的維護時段進行。**
 
 ### 17.0 開始前
 
 - 網站已是包含 `turn.py` 的版本，`https://網域/health` 正常。先做完第 14～16 節的資料庫升級（如果還沒做）。
-- 準備三個值：`<APP_DOMAIN>`（網站網域）、`<PUBLIC_IP>`（VM 的固定公用 IP）、`<VM_PRIVATE_IP>`（VM 內執行 `ip -4 addr show` 看到的 10.x 位址）。
+- 準備三個值：`<APP_DOMAIN>`（網站網域）、`<PUBLIC_IP>`（VM 的固定公用 IP）、`<VM_PRIVATE_IP>`（VM 內執行 `ip -4 addr show` 看到的私有位址；L12 是 172.16.0.0/12 範圍內的位址，不是 10.x）。
 - 密鑰只在 VM 上產生，**不要貼進聊天、GitHub 或截圖**。
 - `TURN_ENABLED=0` 時 `TURN_URLS`、`TURN_SHARED_SECRET` 必須空白，否則啟動前檢查（`deploy.check_config`）不通過、網站起不來。所以密鑰先只寫進 coturn，最後一步才一次寫進網站設定。
 - **VM 的區域（#80）**：經 TURN 中繼時，影音會先繞到 VM 再到對方，延遲多出「主播→VM＋VM→觀眾」兩段。VM 要開在離台灣近的區域，例如 **East Asia（香港）或 Japan East（東京）**；開在美國或歐洲時，經中繼的來回時間會多 150～300 ms，直接超過延遲目標。部署前請林鼎翔確認現在的 VM 在哪個區域，記在這一節最後；不在東亞時，要另外評估是否在東亞另開一台只跑 coturn 的小 VM（需要另外授權）。
 - **UDP 優先（#80）**：`TURN_URLS` 三種都要寫（UDP 3478、TCP 3478、TLS 5349）。網站給瀏覽器時一律把 UDP 排第一，TCP／TLS 只在 UDP 被擋時當備用；TCP 遇到掉封包會整段等重送，延遲明顯變大。觀看頁「連線數據」的「連線類型」與「來回時間」會顯示目前走哪一種。
+- **2026/12/4 紀錄**：L12 在 **Japan East**（東京，由 VM 的 metadata 確認），公用 IP 是 Standard、靜態指派。
 
 ### 17.1 開放連接埠（Azure NSG）
 
@@ -832,17 +876,25 @@ sudo ufw status
 
 通過：NSG 只多這四條；`ufw` 是 inactive，或已放行同樣的埠。22、80、443 的規則不變。
 
+2026/12/4：四條 NSG 規則由使用者在入口網站新增；VM 內 `ufw` 是 inactive，iptables 的 INPUT 預設為 ACCEPT。
+
 ### 17.2 安裝 coturn（先不啟動）
 
 ```bash
 sudo apt-get update
-sudo apt-get install --yes coturn
+# 先模擬：清單裡不能有 mysql-server 等 MySQL 套件（原因見下方）
+apt-get -s -o APT::Get::Upgrade-By-Source-Package=false install coturn | grep -E 'upgraded|^Inst'
+sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o APT::Get::Upgrade-By-Source-Package=false install --yes coturn
 sudo systemctl disable --now coturn
 turnserver --version 2>&1 | head -n 1
 sudo test -f /etc/turnserver.conf && sudo cp -a /etc/turnserver.conf "/etc/turnserver.conf.bak-$(date +%Y%m%d%H%M%S)"
 ```
 
 通過：看到版本號；`systemctl is-active coturn` 是 `inactive`。記下版本。
+
+**為什麼不直接 `apt-get install coturn`（2026/12/4 實測）**：Ubuntu 24.04 的 APT（2.8）會把同一個原始套件的其他套件一起升級。coturn 需要的 `libmysqlclient21` 和 MySQL 伺服器出自同一個原始套件，直接安裝會連帶把 `mysql-server-8.0` 等 5 個 MySQL 套件升級，也就會重啟正式資料庫。`APT::Get::Upgrade-By-Source-Package=false` 關掉這個行為；`NEEDRESTART_SUSPEND=1` 避免 needrestart 自動重啟正在使用舊函式庫的服務（MySQL、網站）。
+
+這次實際只多升級三個函式庫的安全更新：`libsqlite3-0`、`libevent-core`、`libevent-pthreads`。新裝的 `sqlite3`、`libevent-extra`、`libevent-openssl` 要求相同版本，所以這三個無法避免。MySQL、網站、Caddy 都沒有被重啟，下一次重啟或重開機時才載入新的函式庫。版本：coturn 4.6.1（Ubuntu 套件 `4.6.1-1build4`）。
 
 ### 17.3 TLS 憑證
 
@@ -860,6 +912,8 @@ sudo openssl x509 -in /etc/coturn/certs/fullchain.pem -noout -subject -enddate
 ```
 
 通過：印出 `found`，subject 是網站網域，到期日在 Demo 之後。Caddy 大約在到期前 30 天更新憑證；更新後要重做這一步並 `sudo systemctl restart coturn`（會中斷正在轉送的連線，選沒有直播的時候）。
+
+2026/12/4：Let's Encrypt 的憑證，到期日 2027/2/7；Caddy 約在 2027/1 上旬更新，之後要重做這一步並重啟 coturn。複製的金鑰與憑證的公鑰相符。
 
 ### 17.4 coturn 設定
 
@@ -890,6 +944,12 @@ sudo stat -c '%a %U:%G' /etc/turnserver.conf
 
 通過：印出「已寫入密鑰」，權限是 `640 root:turnserver`。
 
+**2026/12/4 實際執行與範本的差異**：
+
+- **`max-bps`**：範本當時是 `max-bps=500000`，套用後改成 `max-bps=1000000`，範本也已同步修改。單位是每秒位元組，1000000 約 8 Mbps。舊值是依 2.5 Mbps 估算；低延遲 720p 上限 4 Mbps、一般 1080p 上限 6 Mbps，加上聲音與封包開銷都會超過每秒 500 KB，經 TURN 時超過的封包會被 coturn 丟掉。
+- **私有位址**：L12 在 172.16.0.0/12。`denied-peer-ip` 也包含這一段，但 `allowed-peer-ip` 另外允許 VM 自己的位址，coturn 以允許為準，範本不用改。
+- **檢查方式**：為了不把設定內容印到終端機，`grep` 改成用程式逐項比對。比對沒有角括號、網域與三個位址、`max-bps` 為 1000000、密鑰只有一行，全部通過。
+
 ### 17.5 啟動 coturn
 
 ```bash
@@ -909,6 +969,12 @@ Test-NetConnection <APP_DOMAIN> -Port 5349
 ```
 
 通過：兩個都是 `TcpTestSucceeded : True`。
+
+2026/12/4：
+
+- **監聽**：UDP 3478、TCP 3478、TCP 5349 都在聽，沒有 UDP 5349。
+- **日誌**：沒有憑證或綁定錯誤，只有「只有一個位址，不支援 STUN CHANGE_REQUEST」的一般警告。
+- **從部署電腦**：`Test-NetConnection` 3478、5349 都是 True。另外用 Node 內建的 `dgram` 送 STUN Binding Request 到 UDP 3478 有回應，用 `tls` 連 5349 時憑證受信任；這兩個是一次性的檢查，沒有提交。
 
 ### 17.6 網站設定
 
@@ -948,6 +1014,12 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 
 通過：`all 14400` 與 STUN 加三個 TURN 網址。最後一個指令只印網址，不印帳密。
 
+2026/12/4：
+
+- **重啟前**：先確認 `/api/live` 的 `live` 是 false。`check_config` 為 `[PASS]`，網站設定只有 `TURN_ENABLED`、`TURN_URLS`、`TURN_SHARED_SECRET` 改變（`TURN_RELAY_ONLY` 原本就是 0）。
+- **重啟後**：`/api/ice` 與上面的通過條件相同，`smoke.mjs --require-turn` 通過。
+- **額外檢查**：用 `/api/ice` 的短效帳密，從部署電腦在 UDP、TCP、TLS 各做一次 TURN Allocate，都成功（轉送埠在 49160–49259、位址是公用 IP），隨即釋放。帳密只在記憶體中，沒有顯示。
+
 ### 17.7 驗收
 
 1. 主播開播，觀眾開 `https://網域/watch`，看「連線數據」的「連線類型」：同一個網路通常是「直連」，不同網路是「穿透 NAT」或「經 TURN 中繼」。
@@ -957,6 +1029,8 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 5. 需要全站強制走 TURN 測試時，才把 `TURN_RELAY_ONLY` 改成 1 並重啟；**測完改回 0**。
 
 全部通過後，在 #32 記錄日期、coturn 版本、實際開放的埠、各網路的連線類型；不要貼出密鑰或 `/api/ice` 的帳密。
+
+2026/12/4：17.1～17.6 與重開機驗證已完成；本節 1～5 **待人工驗收**。
 
 ### 17.8 走 443 的評估（還沒做，建議順序）
 
@@ -982,6 +1056,12 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 
 - 自動化測試涵蓋：帳密計算（固定向量）、期限、網址與設定檢查、`/api/ice` 的內容不含共用密鑰、關閉時與原本完全相同、範本不含密鑰且與連接埠清單一致。
 - **沒有實測**：coturn 的安裝與設定（撰寫的電腦沒有 coturn）、NSG、TLS 憑證、真實的轉送與不同網路。本節的指令是依 Ubuntu 24.04 的 coturn 套件撰寫，實際執行時若版本不同，以 `man turnserver` 為準，並把差異補回本節。
+- **2026/12/4 已在 L12 實測**：
+  - 安裝、設定、TLS 憑證、NSG 四條規則。
+  - 從部署電腦的 STUN 與 TURN Allocate（UDP、TCP、TLS）。
+  - 重開機後 coturn 自動啟動、沒有綁定錯誤，所以不需要另外加 `network-online.target`。
+
+  coturn 4.6.1 不需要改本節的設定項目；實際差異只有安裝方式（17.2）、`max-bps` 與檢查方式（17.4）。不同網路的實際轉送仍待 17.7 人工驗收。
 - 帳密到期只影響之後新建立的轉送；前端在一半時間自動更新。已建立的轉送是否受影響，以部署後的長時間驗收為準。
 - `/api/ice` 對訪客開放（訪客觀眾同樣需要 TURN），目前沒有另外限流；以 coturn 的 `total-quota`、`max-bps` 限制用量。轉送會使用 VM 的對外流量，觀眾多時要留意費用。
 
