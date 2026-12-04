@@ -29,9 +29,9 @@ cert=/etc/coturn/certs/fullchain.pem
 pkey=/etc/coturn/certs/privkey.pem
 
 # ===== 限制 =====
-# 全站同時的轉送數；單一轉送每秒最多 500 KB（一路 720p 影像加聲音約 330 KB）。
+# 全站同時的轉送數；單一轉送每秒最多 1,000,000 位元組（約 8 Mbps）：低延遲 720p 上限 4 Mbps、一般 1080p 上限 6 Mbps，加上聲音與封包開銷都在範圍內，超過的封包會被 coturn 丟掉。
 total-quota=100
-max-bps=500000
+max-bps=1000000
 no-multicast-peers
 no-cli
 # 不讓中繼連到內部網路；同一台 coturn 上兩端都走中繼時，對方是自己的私有 IP，所以要另外允許。
