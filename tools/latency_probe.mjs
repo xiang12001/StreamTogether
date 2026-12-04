@@ -15,7 +15,13 @@
 //     @540p60（合成鏡頭改用這個解析度與幀率）、@read=4（觀眾端每 4 格讀一次方塊，其餘只記 captureTime）、
 //     @fakecam（改用 Chrome 假鏡頭，只看內建延遲測試）、@noise=0.035（感光雜訊強度）、
 //     @view=compact／element／native（觀眾端精簡顯示、播放器全螢幕、影片原生全螢幕；要有畫面的 Chrome）、
-//     @vp8（觀眾連上前讓主播改用 VP8）、@measure（觀眾連上前開延遲量測模式）。
+//     @vp8（觀眾連上前讓主播改用 VP8）、@measure（觀眾連上前開延遲量測模式）、
+//     @start=500（實驗用：把網站寫進 answer 的 x-google-start-bitrate 改成這個 kbps）、
+//     @degrade=resolution／framerate／balanced（實驗用：網站設定影像 sender 的 degradationPreference 時改成這個值）、
+//     @relay=keep／restamp（實驗用：主播送出的影像改經 MediaStreamTrackProcessor → Generator 中轉；restamp 時用交付當下重蓋時間戳記）。
+//   主播端每回合另外在 worker 讀一份複製的影像軌，記錄每格的時間戳記與實際交付時間（結果的 timing）。
+//   每回合從觀眾連線開始，兩邊每 250 ms 記一次 getStats（關鍵幀、解析度、位元率、接收緩衝），算出幾秒到 720p、
+//   位元率幾秒穩定、各關鍵幀的估計大小與每秒的接收緩衝目標，寫在結果的 timeline。
 //   其他：--headed=1（有畫面的 Chrome）、--viewer=1920x1080（觀看頁大小）、--host-real=1（主播用真的鏡頭，回合加 @fakecam）、
 //   --viewer-flags="…"（觀眾端 Chrome 的額外啟動旗標，例如實驗 2 的 --force-fieldtrials）。
 //   結果寫在 <結果資料夾>/<name>.json；用 tools/latency_summary.mjs 依回合分組列出中位數。
@@ -293,6 +299,73 @@ const HOST_INJECT = String.raw`(() => {
   ];
 })();`;
 
+// 主播頁的影格時間與中轉（裝在 HOST_INJECT 之後，真鏡頭與合成鏡頭都適用）：
+// - 診斷：每條影像軌另外複製一份，在 worker 用 MediaStreamTrackProcessor 讀，記下每格的時間戳記（鏡頭的時鐘，µs）
+//   與實際交付的時間（ms）。主執行緒忙的時候不影響記錄。
+// - @relay=keep／restamp（probe.config.relay）：送出的影像軌換成 MediaStreamTrackProcessor（maxBufferSize 1）→
+//   MediaStreamTrackGenerator 的中轉。keep 原樣轉送；restamp 用 new VideoFrame(frame, { timestamp: 交付當下 }) 重蓋時間戳記。
+//   輸出來不及時丟掉這一格，不排隊。applyConstraints、getSettings 等轉給原本的鏡頭軌。
+const HOST_RELAY = String.raw`(() => {
+  const config = (() => { try { return JSON.parse(localStorage.getItem('probe.config') || '{}'); } catch { return {}; } })();
+  const WORKER = 'const rows = []; onmessage = async ({ data }) => { if (data.readable) { const reader = data.readable.getReader();' +
+    ' for (;;) { const { value, done } = await reader.read(); if (done) break; rows.push([value.timestamp, performance.timeOrigin + performance.now()]);' +
+    ' value.close(); if (rows.length > 6000) rows.splice(0, rows.length - 6000); } } else if (data.take) { postMessage(rows.splice(0)); } };';
+  function watchTiming(track) {
+    try {
+      const clone = track.clone();
+      const readable = new MediaStreamTrackProcessor({ track: clone }).readable;
+      const worker = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' })));
+      worker.postMessage({ readable }, [readable]);
+      const stop = track.stop.bind(track);
+      track.stop = () => { clone.stop(); stop(); };
+      window.__probeTiming = { take: () => new Promise((resolve) => { worker.onmessage = (event) => resolve(event.data); worker.postMessage({ take: true }); }) };
+    } catch (error) {
+      window.__probeTiming = { error: String(error).slice(0, 200) };
+    }
+  }
+  function relay(source, restamp) {
+    const reader = new MediaStreamTrackProcessor({ track: source, maxBufferSize: 1 }).readable.getReader();
+    const generator = new MediaStreamTrackGenerator({ kind: 'video' });
+    const writer = generator.writable.getWriter();
+    const stats = { mode: restamp ? 'restamp' : 'keep', frames: 0, dropped: 0, error: null };
+    window.__probeRelay = stats;
+    let last = 0;
+    (async () => {
+      try {
+        for (;;) {
+          const { value: frame, done } = await reader.read();
+          if (done) break;
+          let out = frame;
+          if (restamp) {
+            const timestamp = Math.max(last + 1, Math.round(performance.now() * 1000));
+            last = timestamp;
+            try { out = new VideoFrame(frame, { timestamp }); } finally { frame.close(); }
+          }
+          if (writer.desiredSize !== null && writer.desiredSize <= 0) { out.close(); stats.dropped += 1; continue; }
+          stats.frames += 1;
+          writer.write(out).then(() => out.close(), () => out.close());
+        }
+      } catch (error) { stats.error = String(error).slice(0, 200); }
+    })();
+    for (const name of ['getSettings', 'getCapabilities', 'getConstraints', 'applyConstraints']) {
+      if (typeof source[name] === 'function') generator[name] = source[name].bind(source);
+    }
+    const stopGenerator = generator.stop.bind(generator);
+    generator.stop = () => { source.stop(); stopGenerator(); };
+    return generator;
+  }
+  const previous = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async (constraints = {}) => {
+    const stream = await previous(constraints);
+    const video = stream.getVideoTracks()[0];
+    if (!video) return stream;
+    watchTiming(video);
+    if (config.relay !== 'keep' && config.relay !== 'restamp') return stream;
+    const out = new MediaStream([relay(video, config.relay === 'restamp'), ...stream.getAudioTracks()]);
+    return out;
+  };
+})();`;
+
 // 觀眾頁：逐格讀時間碼；收到的聲音接偵測器。
 const VIEWER_INJECT = String.raw`(() => {
   const M = 2 ** 24;
@@ -370,6 +443,54 @@ const RTC_HOOK = String.raw`(() => {
   Object.setPrototypeOf(window.RTCPeerConnection, Native);
 })();`;
 
+// @degrade（主播頁）：網站設定影像 sender 的 degradationPreference 時改成 window.__probeDegradation。
+// 只改網站本來就有帶的欄位，不額外加上；網站在瀏覽器拒絕時改成只設位元率的那一輪不受影響。
+const HOST_OVERRIDES = String.raw`(() => {
+  const native = RTCRtpSender.prototype.setParameters;
+  window.__probeDegradation = null;
+  window.__probeDegradationApplied = 0;
+  RTCRtpSender.prototype.setParameters = function (parameters, ...rest) {
+    const want = window.__probeDegradation;
+    if (want && this.track?.kind === 'video' && parameters && typeof parameters === 'object' && 'degradationPreference' in parameters) {
+      parameters.degradationPreference = want;
+      window.__probeDegradationApplied += 1;
+    }
+    return native.call(this, parameters, ...rest);
+  };
+})();`;
+
+// 時間線（兩邊）：每隔一段時間記一次影像的 outbound／inbound getStats；Date.now() 是同一台電腦的時鐘。
+const SAMPLER = String.raw`(() => {
+  const OUT = ['frameWidth', 'frameHeight', 'framesEncoded', 'keyFramesEncoded', 'hugeFramesSent', 'bytesSent', 'targetBitrate',
+    'qualityLimitationReason', 'qualityLimitationResolutionChanges', 'pliCount', 'firCount'];
+  const IN = ['frameWidth', 'frameHeight', 'framesReceived', 'framesDecoded', 'keyFramesDecoded', 'bytesReceived', 'jitterBufferDelay',
+    'jitterBufferTargetDelay', 'jitterBufferEmittedCount', 'framesDropped', 'freezeCount'];
+  const pick = (stat, keys) => Object.fromEntries(keys.filter((key) => stat[key] !== undefined).map((key) => [key, stat[key]]));
+  const state = { timer: null, busy: false, samples: [] };
+  async function tick() {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const pc = (window.__pcs || []).filter((item) => item.connectionState !== 'closed').pop();
+      if (pc) {
+        const report = await pc.getStats();
+        const sample = { t: Date.now() };
+        report.forEach((stat) => {
+          if (stat.kind !== 'video') return;
+          if (stat.type === 'outbound-rtp') sample.out = pick(stat, OUT);
+          if (stat.type === 'inbound-rtp') sample.in = pick(stat, IN);
+        });
+        if (sample.out || sample.in) state.samples.push(sample);
+      }
+    } catch { /* 下一次再記 */ } finally { state.busy = false; }
+  }
+  window.__probeSampler = {
+    start(ms) { this.stop(); state.samples = []; state.timer = setInterval(tick, ms); void tick(); return true; },
+    stop() { if (state.timer) clearInterval(state.timer); state.timer = null; return state.samples.length; },
+    take() { const samples = state.samples; state.samples = []; return samples; },
+  };
+})();`;
+
 // getStats 摘要（在頁面內執行）。
 const STATS = String.raw`(async () => {
   const out = [];
@@ -378,9 +499,11 @@ const STATS = String.raw`(async () => {
     const report = await pc.getStats();
     const item = { state: pc.connectionState, stats: {} };
     report.forEach((s) => {
-      if (s.type === 'outbound-rtp' && s.kind === 'video') item.stats.outVideo = { frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond, framesEncoded: s.framesEncoded, totalEncodeTime: s.totalEncodeTime, encoderImplementation: s.encoderImplementation, qualityLimitationReason: s.qualityLimitationReason, codec: s.codecId && report.get(s.codecId)?.mimeType, bytesSent: s.bytesSent, totalPacketSendDelay: s.totalPacketSendDelay, packetsSent: s.packetsSent };
+      if (s.type === 'outbound-rtp' && s.kind === 'video') item.stats.outVideo = { frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond, framesEncoded: s.framesEncoded, totalEncodeTime: s.totalEncodeTime, encoderImplementation: s.encoderImplementation, qualityLimitationReason: s.qualityLimitationReason, codec: s.codecId && report.get(s.codecId)?.mimeType, bytesSent: s.bytesSent, totalPacketSendDelay: s.totalPacketSendDelay, packetsSent: s.packetsSent,
+        keyFramesEncoded: s.keyFramesEncoded, hugeFramesSent: s.hugeFramesSent, qualityLimitationResolutionChanges: s.qualityLimitationResolutionChanges, qualityLimitationDurations: s.qualityLimitationDurations, pliCount: s.pliCount, firCount: s.firCount, nackCount: s.nackCount, qpSum: s.qpSum };
       if (s.type === 'outbound-rtp' && s.kind === 'audio') item.stats.outAudio = { packetsSent: s.packetsSent, codec: s.codecId && report.get(s.codecId)?.sdpFmtpLine, bytesSent: s.bytesSent };
-      if (s.type === 'inbound-rtp' && s.kind === 'video') item.stats.inVideo = { frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond, framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, freezeCount: s.freezeCount, totalFreezesDuration: s.totalFreezesDuration, jitterBufferDelay: s.jitterBufferDelay, jitterBufferTargetDelay: s.jitterBufferTargetDelay, jitterBufferMinimumDelay: s.jitterBufferMinimumDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount, totalDecodeTime: s.totalDecodeTime, totalProcessingDelay: s.totalProcessingDelay, totalAssemblyTime: s.totalAssemblyTime, decoderImplementation: s.decoderImplementation, codec: s.codecId && report.get(s.codecId)?.mimeType, framesReceived: s.framesReceived };
+      if (s.type === 'inbound-rtp' && s.kind === 'video') item.stats.inVideo = { frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond, framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, freezeCount: s.freezeCount, totalFreezesDuration: s.totalFreezesDuration, jitterBufferDelay: s.jitterBufferDelay, jitterBufferTargetDelay: s.jitterBufferTargetDelay, jitterBufferMinimumDelay: s.jitterBufferMinimumDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount, totalDecodeTime: s.totalDecodeTime, totalProcessingDelay: s.totalProcessingDelay, totalAssemblyTime: s.totalAssemblyTime, decoderImplementation: s.decoderImplementation, codec: s.codecId && report.get(s.codecId)?.mimeType, framesReceived: s.framesReceived,
+        keyFramesDecoded: s.keyFramesDecoded, bytesReceived: s.bytesReceived, totalInterFrameDelay: s.totalInterFrameDelay, totalSquaredInterFrameDelay: s.totalSquaredInterFrameDelay, pliCount: s.pliCount, firCount: s.firCount, nackCount: s.nackCount };
       if (s.type === 'inbound-rtp' && s.kind === 'audio') item.stats.inAudio = { jitterBufferDelay: s.jitterBufferDelay, jitterBufferTargetDelay: s.jitterBufferTargetDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount, concealedSamples: s.concealedSamples, totalSamplesReceived: s.totalSamplesReceived, packetsReceived: s.packetsReceived };
       if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') { item.stats.rtt = s.currentRoundTripTime; item.stats.bwe = s.availableOutgoingBitrate; }
       if (s.type === 'outbound-rtp' && s.kind === 'video') item.stats.targetBitrate = s.targetBitrate;
@@ -410,6 +533,98 @@ function delta(after, before, key) {
   return Number.isFinite(a) && Number.isFinite(b) ? a - b : null;
 }
 
+// 時間線：時間都從這條連線編出第一格起算（秒）。measure 是量測期間 [開始, 結束]（Date.now()）。
+// 關鍵幀大小是估計值：關鍵幀所在的 250 ms 加上下一個 250 ms 送出的位元組，扣掉其他幀 × 附近一般幀大小的中位數
+// （送出端的 pacer 會把大的一格分散在兩個區間送）。
+function analyzeTimeline(hostSamples, viewerSamples, navigatedAt, measure) {
+  const host = hostSamples.filter((s) => s.out && Number.isFinite(s.out.framesEncoded));
+  const first = host.find((s) => s.out.framesEncoded > 0);
+  if (!first) return null;
+  // 第一次有 outbound 統計時可能已經編好第一格（含第一個關鍵幀）：前面補一個全為 0 的起點，才算得到它。
+  if (host[0].out.framesEncoded > 0) host.unshift({ t: host[0].t - 250, out: { ...host[0].out, framesEncoded: 0, keyFramesEncoded: 0, bytesSent: 0, pliCount: 0, firCount: 0 } });
+  const at = (t) => round((t - first.t) / 1000, 2);
+  const path = [];
+  for (const s of host) {
+    const size = s.out.frameWidth ? `${s.out.frameWidth}x${s.out.frameHeight}` : null;
+    if (size && path.at(-1)?.size !== size) path.push({ size, at: at(s.t) });
+  }
+  const rates = [];
+  const deltaFrames = [];
+  for (let i = 1; i < host.length; i += 1) {
+    const dt = (host[i].t - host[i - 1].t) / 1000;
+    const bytes = host[i].out.bytesSent - host[i - 1].out.bytesSent;
+    const frames = host[i].out.framesEncoded - host[i - 1].out.framesEncoded;
+    const keys = host[i].out.keyFramesEncoded - host[i - 1].out.keyFramesEncoded;
+    if (dt > 0 && Number.isFinite(bytes)) rates.push({ t: host[i].t, kbps: (8 * bytes) / dt / 1000 });
+    if (frames > 0 && keys === 0) deltaFrames.push({ i, t: host[i].t, bytes: bytes / frames });
+  }
+  const measureKbps = mean(rates.filter((r) => r.t > measure[0] && r.t <= measure[1]).map((r) => r.kbps));
+  const rolling = rates.map((r) => ({ t: r.t, kbps: mean(rates.filter((x) => x.t > r.t - 1000 && x.t <= r.t).map((x) => x.kbps)) }));
+  const stable = measureKbps ? rolling.find((r) => r.t - first.t >= 1000 && r.kbps >= 0.9 * measureKbps) : null;
+  const reached720 = host.find((s) => s.out.frameWidth === 1280 && s.out.frameHeight === 720);
+  const keyframes = [];
+  for (let i = 1; i < host.length; i += 1) {
+    const added = host[i].out.keyFramesEncoded - host[i - 1].out.keyFramesEncoded;
+    if (!(added > 0)) continue;
+    const j = Math.min(host.length - 1, i + 1);
+    const frames = host[j].out.framesEncoded - host[i - 1].out.framesEncoded;
+    const keys = host[j].out.keyFramesEncoded - host[i - 1].out.keyFramesEncoded;
+    const bytes = host[j].out.bytesSent - host[i - 1].out.bytesSent;
+    const typical = median(deltaFrames.filter((d) => Math.abs(d.t - host[i].t) <= 3000 && Math.abs(d.i - i) > 1).map((d) => d.bytes)) ?? 0;
+    const resized = host[i].out.frameWidth !== host[i - 1].out.frameWidth || host[i].out.frameHeight !== host[i - 1].out.frameHeight;
+    const requested = (host[i].out.pliCount ?? 0) + (host[i].out.firCount ?? 0) > (host[i - 1].out.pliCount ?? 0) + (host[i - 1].out.firCount ?? 0);
+    keyframes.push({ at: at(host[i].t), count: added, kb: keys === 1 ? round((bytes - (frames - 1) * typical) / 1024, 1) : null,
+      typicalKb: round(typical / 1024, 1), size: `${host[i].out.frameWidth}x${host[i].out.frameHeight}`, resized, requested });
+  }
+  // 觀眾端每秒的接收緩衝（實際與目標，ms／格）。
+  const view = viewerSamples.filter((s) => s.in && Number.isFinite(s.in.jitterBufferEmittedCount));
+  const perSecond = [];
+  let start = view.find((s) => s.in.jitterBufferEmittedCount > 0);
+  for (const s of view) {
+    if (!start || s.t - start.t < 1000) continue;
+    const emitted = s.in.jitterBufferEmittedCount - start.in.jitterBufferEmittedCount;
+    if (emitted > 0) {
+      perSecond.push({ at: at(s.t), delay: round(1000 * (s.in.jitterBufferDelay - start.in.jitterBufferDelay) / emitted),
+        target: round(1000 * (s.in.jitterBufferTargetDelay - start.in.jitterBufferTargetDelay) / emitted) });
+    }
+    start = s;
+  }
+  const last = host.at(-1).out;
+  const sized = keyframes.filter((k) => k.kb !== null);
+  return {
+    firstFrameAfterNavigate: round((first.t - navigatedAt) / 1000, 2), startSize: path[0]?.size ?? null, path,
+    t720: reached720 ? at(reached720.t) : null, tStableBitrate: stable ? at(stable.t) : null, measureKbps: round(measureKbps, 0),
+    keyFrames: last.keyFramesEncoded ?? null, hugeFrames: last.hugeFramesSent ?? null, resolutionChanges: last.qualityLimitationResolutionChanges ?? null,
+    keyframeRequests: (last.pliCount ?? 0) + (last.firCount ?? 0), keyframes,
+    firstKeyframeKb: sized[0]?.kb ?? null, maxKeyframeKb: sized.length ? Math.max(...sized.map((k) => k.kb)) : null, jitterPerSecond: perSecond,
+  };
+}
+
+// 主播端的影格時間（HOST_RELAY 的診斷）：rows 是 [時間戳記 µs, 交付時間 ms]，只取量測期間。
+// 交付延遲 ＝ 交付時間 − 時間戳記；先扣掉線性趨勢（鏡頭時鐘與系統時鐘的漂移），標準差就是交付的抖動。
+// 多出的延遲 ＝ 每格交付延遲 − 下緣（1 百分位）：WebRTC 對齊鏡頭時間戳記時大致貼著下緣，
+// 所以改用交付時間戳記（@relay=restamp）時，觀眾端算的 captureTime 延遲會少算這一段的平均。
+function deliveryStats(rows, window) {
+  if (!Array.isArray(rows)) return rows ? { error: String(rows) } : null;
+  const list = rows.filter(([, at]) => at >= window[0] && at <= window[1]);
+  if (list.length < 30) return { n: list.length };
+  const stamp = list.map(([us]) => us / 1000), at = list.map(([, ms]) => ms);
+  const intervals = (values) => values.slice(1).map((value, i) => value - values[i]);
+  const sd = (values) => { const m = mean(values); return Math.sqrt(mean(values.map((x) => (x - m) ** 2))); };
+  const delay = at.map((ms, i) => ms - stamp[i]);
+  const mx = mean(stamp), my = mean(delay);
+  const slope = stamp.reduce((s, x, i) => s + (x - mx) * (delay[i] - my), 0) / stamp.reduce((s, x) => s + (x - mx) ** 2, 0);
+  const residual = delay.map((d, i) => d - (my + slope * (stamp[i] - mx)));
+  const floor = pct(residual, 0.01);
+  const excess = residual.map((r) => r - floor);
+  const stampIntervals = intervals(stamp), deliveryIntervals = intervals(at);
+  return {
+    n: list.length, stampIntervalMs: round(mean(stampIntervals), 2), stampIntervalSd: round(sd(stampIntervals), 2),
+    deliveryIntervalMs: round(mean(deliveryIntervals), 2), deliveryIntervalSd: round(sd(deliveryIntervals), 2),
+    delaySd: round(sd(residual), 2), excessMean: round(mean(excess), 2), excessP95: round(pct(excess, 0.95), 2), driftPpm: round(slope * 1e6, 0),
+  };
+}
+
 // ===== 回合 =====
 // plan 項目：<mode>[@選項,...]，例如 ultra、low@540p60、ultra@capture=720p30。
 function parseRound(text) {
@@ -430,8 +645,8 @@ const results = { started: new Date().toISOString(), base, warm: WARM, measure: 
 const hostBrowser = await launch("host", 9411);
 const viewerBrowser = await launch("viewer", 9412);
 results.chrome = hostBrowser.version;
-const host = await openPage(hostBrowser, "host", [RTC_HOOK, HOST_INJECT], [1600, 900]);
-const viewer = await openPage(viewerBrowser, "viewer", [RTC_HOOK, VIEWER_INJECT], VIEWER_SIZE);
+const host = await openPage(hostBrowser, "host", [RTC_HOOK, HOST_OVERRIDES, SAMPLER, HOST_INJECT, HOST_RELAY], [1600, 900]);
+const viewer = await openPage(viewerBrowser, "viewer", [RTC_HOOK, SAMPLER, VIEWER_INJECT], VIEWER_SIZE);
 const stamp = Date.now().toString(36).slice(-5);
 await register(host, `lf_h_${stamp}`);
 await register(viewer, `lf_v_${stamp}`);
@@ -441,6 +656,7 @@ async function startBroadcast(spec) {
   const capture = spec.capture ? { width: sizes[spec.capture.height][0], height: sizes[spec.capture.height][1], fps: spec.capture.fps } : {};
   if (spec.viewer.fakecam) capture.fakecam = true;
   if (spec.viewer.noise) capture.noise = Number(spec.viewer.noise);
+  if (spec.viewer.relay) capture.relay = spec.viewer.relay;
   await navigate(host, "/broadcast");
   await evaluate(host, `(() => { localStorage.setItem('streamtogether.latencyMode', JSON.stringify({ mode: ${JSON.stringify(spec.mode)}, resolution: 'auto', fps: 'auto' }));
     localStorage.setItem('probe.config', ${JSON.stringify(JSON.stringify(capture))}); return true; })()`);
@@ -463,6 +679,17 @@ async function startBroadcast(spec) {
     await waitFor(host, "!!globalThis.StreamTogetherLatencyMode?.host?.live?.()", 15000);
     await evaluate(host, "(() => { const m = globalThis.StreamTogetherLatencyMode; if (m) m.h264 = false; return !!m; })()");
   }
+  // 每回合都記下 answer 實際帶的 x-google-start-bitrate；有 @start 時才改成指定的 kbps。
+  const startKbps = spec.viewer.start ? Number(spec.viewer.start) : null;
+  await evaluate(host, `(() => { const m = globalThis.StreamTogetherLatencyMode; if (!m || typeof m.answer !== 'function') return false;
+    const original = m.answer.bind(m); const kbps = ${JSON.stringify(startKbps)}; window.__probeStartSeen = [];
+    m.answer = (description, count) => { const out = original(description, count); if (!out?.sdp) return out;
+      const sdp = kbps ? out.sdp.replace(/x-google-start-bitrate=\\d+/g, 'x-google-start-bitrate=' + kbps) : out.sdp;
+      window.__probeStartSeen.push([...sdp.matchAll(/x-google-start-bitrate=(\\d+)/g)].map((m) => Number(m[1])));
+      return sdp === out.sdp ? out : { type: out.type, sdp }; };
+    return true; })()`);
+  const DEGRADE = { resolution: "maintain-resolution", framerate: "maintain-framerate", balanced: "balanced" };
+  if (spec.viewer.degrade) await evaluate(host, `window.__probeDegradation = ${JSON.stringify(DEGRADE[spec.viewer.degrade] ?? spec.viewer.degrade)}, true`);
 }
 
 async function stopBroadcast() {
@@ -488,7 +715,10 @@ for (const [index, spec] of plan.entries()) {
   try {
     await startBroadcast(spec);
     await evaluate(viewer, `localStorage.setItem('probe.readEvery', ${JSON.stringify(String(spec.viewer.read ?? 1))}), true`);
+    await evaluate(host, "window.__probeSampler.start(250)");
+    const navigatedAt = Date.now();
     await navigate(viewer, "/watch");
+    await evaluate(viewer, "window.__probeSampler.start(250)");
     for (const [key, value] of Object.entries(spec.viewer)) {
       if (key === "eval") await evaluate(viewer, decodeURIComponent(value));
     }
@@ -506,12 +736,27 @@ for (const [index, spec] of plan.entries()) {
     await evaluate(host, "window.__probe.started = true, window.__probe.emits = [], window.__probe.selfDetects = [], true");
     await evaluate(viewer, "(() => { const p = window.__probe; p.started = true; p.video = []; p.bad = 0; p.frames = 0; p.skipped = 0; p.detects = []; p.presentationLag = []; p.capture = []; return true; })()");
     const hostFramesBefore = await evaluate(host, "({ frames: window.__probe.frames, drawMs: window.__probe.drawMs })");
+    const measureStart = Date.now();
     await sleep(MEASURE);
+    const measureEnd = Date.now();
     await evaluate(viewer, "window.__probe.started = false, true");
     await evaluate(host, "window.__probe.started = false, true");
     const hostProbe = await evaluate(host, "({ gum: window.__probe.gum, applied: window.__probe.applied, emits: window.__probe.emits, self: window.__probe.selfDetects, frames: window.__probe.frames, drawMs: window.__probe.drawMs, width: window.__probe.width, height: window.__probe.height, fps: window.__probe.fps })");
     const viewerProbe = await evaluate(viewer, "({ video: window.__probe.video, bad: window.__probe.bad, frames: window.__probe.frames, skipped: window.__probe.skipped, detects: window.__probe.detects, lag: window.__probe.presentationLag, capture: window.__probe.capture, audioError: window.__probe.audioError || null })");
     const after = { host: await evaluate(host, STATS), viewer: await evaluate(viewer, STATS) };
+    const samples = {
+      host: await evaluate(host, "(window.__probeSampler.stop(), window.__probeSampler.take())"),
+      viewer: await evaluate(viewer, "(window.__probeSampler.stop(), window.__probeSampler.take())"),
+    };
+    const senderSettings = await evaluate(host, `(() => ({
+      degradationPreference: (window.__pcs || []).filter((pc) => pc.connectionState !== 'closed').flatMap((pc) => pc.getSenders())
+        .filter((s) => s.track?.kind === 'video').map((s) => s.getParameters().degradationPreference ?? null),
+      overridesApplied: window.__probeDegradationApplied ?? 0, startBitrateInAnswer: window.__probeStartSeen ?? null,
+      h264: globalThis.StreamTogetherLatencyMode?.h264 ?? null }))()`);
+    const timeline = analyzeTimeline(samples.host, samples.viewer, navigatedAt, [measureStart, measureEnd]);
+    const timingRows = await evaluate(host, "window.__probeTiming?.take ? window.__probeTiming.take() : (window.__probeTiming?.error ?? null)").catch((error) => String(error));
+    const timing = deliveryStats(timingRows, [measureStart, measureEnd]);
+    const relayStats = await evaluate(host, "window.__probeRelay ?? null").catch(() => null);
     const v = viewerProbe.video;
     const audioRaw = pairAudio(hostProbe.emits, viewerProbe.detects);
     const selfRaw = pairAudio(hostProbe.emits, hostProbe.self);
@@ -530,6 +775,12 @@ for (const [index, spec] of plan.entries()) {
         jitterTargetVideoMs: emitted ? round(1000 * delta(inV1, inV0, "jitterBufferTargetDelay") / emitted) : null,
         decodeMs: delta(inV1, inV0, "framesDecoded") ? round(1000 * delta(inV1, inV0, "totalDecodeTime") / delta(inV1, inV0, "framesDecoded"), 2) : null,
         framesDropped: delta(inV1, inV0, "framesDropped"), freezes: delta(inV1, inV0, "freezeCount"),
+        keyFramesDecoded: inV1?.keyFramesDecoded ?? null,
+        avgFrameKB: delta(inV1, inV0, "framesReceived") ? round(delta(inV1, inV0, "bytesReceived") / delta(inV1, inV0, "framesReceived") / 1024, 1) : null,
+        interFrameStdMs: (() => {
+          const n = delta(inV1, inV0, "framesDecoded"), sum = delta(inV1, inV0, "totalInterFrameDelay"), squares = delta(inV1, inV0, "totalSquaredInterFrameDelay");
+          return n > 1 && sum !== null && squares !== null ? round(1000 * Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2)), 2) : null;
+        })(),
         jitterAudioMs: audioEmitted ? round(1000 * delta(inA1, inA0, "jitterBufferDelay") / audioEmitted) : null,
         concealedPct: delta(inA1, inA0, "totalSamplesReceived") ? round(100 * delta(inA1, inA0, "concealedSamples") / delta(inA1, inA0, "totalSamplesReceived"), 2) : null,
         audioPacketsPerSecond: round(delta(inA1, inA0, "packetsReceived") / (MEASURE / 1000)),
@@ -543,13 +794,25 @@ for (const [index, spec] of plan.entries()) {
         synthFps: round((hostProbe.frames - hostFramesBefore.frames) / (MEASURE / 1000)), drawMs: round((hostProbe.drawMs - hostFramesBefore.drawMs) / Math.max(1, hostProbe.frames - hostFramesBefore.frames), 2),
         capture: `${hostProbe.width}x${hostProbe.height}@${hostProbe.fps}`, gum: hostProbe.gum, applied: hostProbe.applied,
         bweKbps: round((after.host.find((p) => p.stats.bwe)?.stats.bwe ?? NaN) / 1000, 0), targetKbps: round((after.host.find((p) => p.stats.targetBitrate)?.stats.targetBitrate ?? NaN) / 1000, 0),
+        keyFramesMeasure: delta(out1, out0, "keyFramesEncoded"), qp: encoded ? round(delta(out1, out0, "qpSum") / encoded, 1) : null,
+        limitSeconds: out1?.qualityLimitationDurations ? Object.fromEntries(Object.entries(out1.qualityLimitationDurations)
+          .map(([reason, seconds]) => [reason, round(seconds - (out0?.qualityLimitationDurations?.[reason] ?? 0), 1)]).filter(([, seconds]) => seconds > 0)) : null,
       },
     };
+    record.sender = senderSettings;
+    record.timeline = timeline;
+    record.samples = samples;
+    record.timing = timing;
+    record.relay = relayStats;
     if (RUN_TEST) {
       try { record.test = await runLatencyTest(); } catch (error) { record.test = { error: String(error).slice(0, 300) }; }
     }
     const r = record.result;
     console.log(`  video mean ${r.video.mean} median ${r.video.median} capT ${r.video.captureMedian}(${r.video.captureN}) p95 ${r.video.p95} n ${r.video.n} | audio ${r.audio.median} (raw ${r.audio.rawMedian}, self ${r.audio.selfMedian}, n ${r.audio.n}) | ${r.viewer.size} ${r.viewer.codec} ${r.viewer.fps}fps jb ${r.viewer.jitterVideoMs} | host ${r.host.capture} enc ${r.host.encodeMs}${record.test ? ` | test ${record.test.summary ?? record.test.error}` : ""}`);
+    if (timeline) {
+      console.log(`  jbT ${r.viewer.jitterTargetVideoMs} avgKB ${r.viewer.avgFrameKB} kf ${timeline.keyFrames} (first ${timeline.firstKeyframeKb}KB max ${timeline.maxKeyframeKb}KB) huge ${timeline.hugeFrames} resCh ${timeline.resolutionChanges} start ${timeline.startSize} t720 ${timeline.t720}s stable ${timeline.tStableBitrate}s ${r.host.kbps}kbps qp ${r.host.qp} drop ${r.viewer.framesDropped} frz ${r.viewer.freezes} | deg ${senderSettings.degradationPreference} startKbps ${JSON.stringify(senderSettings.startBitrateInAnswer)}`);
+    }
+    console.log(`  timing ${timing ? `n ${timing.n} delaySd ${timing.delaySd} excess ${timing.excessMean} stampSd ${timing.stampIntervalSd} deliverySd ${timing.deliveryIntervalSd}${timing.error ? ` error ${timing.error}` : ""}` : "none"}${relayStats ? ` | relay ${relayStats.mode} frames ${relayStats.frames} dropped ${relayStats.dropped}${relayStats.error ? ` error ${relayStats.error}` : ""}` : ""}`);
   } catch (error) {
     record.error = String(error?.stack || error).slice(0, 600);
     console.log("  ERROR", record.error);
