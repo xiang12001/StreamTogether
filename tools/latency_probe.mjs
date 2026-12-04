@@ -18,7 +18,8 @@
 //     @vp8（觀眾連上前讓主播改用 VP8）、@measure（觀眾連上前開延遲量測模式）、
 //     @start=500（實驗用：把網站寫進 answer 的 x-google-start-bitrate 改成這個 kbps）、
 //     @degrade=resolution／framerate／balanced（實驗用：網站設定影像 sender 的 degradationPreference 時改成這個值）、
-//     @relay=keep／restamp（實驗用：主播送出的影像改經 MediaStreamTrackProcessor → Generator 中轉；restamp 時用交付當下重蓋時間戳記）。
+//     @relay=keep／restamp（實驗用：主播送出的影像改經 MediaStreamTrackProcessor → Generator 中轉；restamp 時用交付當下重蓋時間戳記）、
+//     @maxkbps=6000（實驗用：網站設定影像 encodings 的 maxBitrate 時改成這個 kbps）。
 //   主播端每回合另外在 worker 讀一份複製的影像軌，記錄每格的時間戳記與實際交付時間（結果的 timing）。
 //   每回合從觀眾連線開始，兩邊每 250 ms 記一次 getStats（關鍵幀、解析度、位元率、接收緩衝），算出幾秒到 720p、
 //   位元率幾秒穩定、各關鍵幀的估計大小與每秒的接收緩衝目標，寫在結果的 timeline。
@@ -449,11 +450,18 @@ const HOST_OVERRIDES = String.raw`(() => {
   const native = RTCRtpSender.prototype.setParameters;
   window.__probeDegradation = null;
   window.__probeDegradationApplied = 0;
+  // @maxkbps：網站設定影像 encodings 的 maxBitrate 時改成 window.__probeMaxBitrate（bps）；同樣只改網站有帶的欄位。
+  window.__probeMaxBitrate = null;
+  window.__probeMaxBitrateApplied = 0;
   RTCRtpSender.prototype.setParameters = function (parameters, ...rest) {
     const want = window.__probeDegradation;
     if (want && this.track?.kind === 'video' && parameters && typeof parameters === 'object' && 'degradationPreference' in parameters) {
       parameters.degradationPreference = want;
       window.__probeDegradationApplied += 1;
+    }
+    const cap = window.__probeMaxBitrate;
+    if (cap && this.track?.kind === 'video' && Array.isArray(parameters?.encodings)) {
+      for (const encoding of parameters.encodings) if ('maxBitrate' in encoding) { encoding.maxBitrate = cap; window.__probeMaxBitrateApplied += 1; }
     }
     return native.call(this, parameters, ...rest);
   };
@@ -591,8 +599,16 @@ function analyzeTimeline(hostSamples, viewerSamples, navigatedAt, measure) {
   }
   const last = host.at(-1).out;
   const sized = keyframes.filter((k) => k.kb !== null);
+  // 解析度變化：依主播端送出的大小（每 250 ms 一筆）；量測期間另外計數。
+  let sizeChangesInMeasure = 0;
+  for (let i = 1; i < host.length; i += 1) {
+    const a = host[i - 1].out, b = host[i].out;
+    if (a.frameWidth && b.frameWidth && (a.frameWidth !== b.frameWidth || a.frameHeight !== b.frameHeight)
+      && host[i].t > measure[0] && host[i].t <= measure[1]) sizeChangesInMeasure += 1;
+  }
   return {
     firstFrameAfterNavigate: round((first.t - navigatedAt) / 1000, 2), startSize: path[0]?.size ?? null, path,
+    sizeChanges: Math.max(0, path.length - 1), sizeChangesInMeasure,
     t720: reached720 ? at(reached720.t) : null, tStableBitrate: stable ? at(stable.t) : null, measureKbps: round(measureKbps, 0),
     keyFrames: last.keyFramesEncoded ?? null, hugeFrames: last.hugeFramesSent ?? null, resolutionChanges: last.qualityLimitationResolutionChanges ?? null,
     keyframeRequests: (last.pliCount ?? 0) + (last.firCount ?? 0), keyframes,
@@ -690,6 +706,7 @@ async function startBroadcast(spec) {
     return true; })()`);
   const DEGRADE = { resolution: "maintain-resolution", framerate: "maintain-framerate", balanced: "balanced" };
   if (spec.viewer.degrade) await evaluate(host, `window.__probeDegradation = ${JSON.stringify(DEGRADE[spec.viewer.degrade] ?? spec.viewer.degrade)}, true`);
+  if (spec.viewer.maxkbps) await evaluate(host, `window.__probeMaxBitrate = ${Math.round(Number(spec.viewer.maxkbps) * 1000)}, true`);
 }
 
 async function stopBroadcast() {
@@ -751,7 +768,9 @@ for (const [index, spec] of plan.entries()) {
     const senderSettings = await evaluate(host, `(() => ({
       degradationPreference: (window.__pcs || []).filter((pc) => pc.connectionState !== 'closed').flatMap((pc) => pc.getSenders())
         .filter((s) => s.track?.kind === 'video').map((s) => s.getParameters().degradationPreference ?? null),
-      overridesApplied: window.__probeDegradationApplied ?? 0, startBitrateInAnswer: window.__probeStartSeen ?? null,
+      maxBitrate: (window.__pcs || []).filter((pc) => pc.connectionState !== 'closed').flatMap((pc) => pc.getSenders())
+        .filter((s) => s.track?.kind === 'video').flatMap((s) => (s.getParameters().encodings || []).map((e) => e.maxBitrate ?? null)),
+      overridesApplied: window.__probeDegradationApplied ?? 0, maxBitrateOverrides: window.__probeMaxBitrateApplied ?? 0, startBitrateInAnswer: window.__probeStartSeen ?? null,
       h264: globalThis.StreamTogetherLatencyMode?.h264 ?? null }))()`);
     const timeline = analyzeTimeline(samples.host, samples.viewer, navigatedAt, [measureStart, measureEnd]);
     const timingRows = await evaluate(host, "window.__probeTiming?.take ? window.__probeTiming.take() : (window.__probeTiming?.error ?? null)").catch((error) => String(error));
@@ -776,6 +795,8 @@ for (const [index, spec] of plan.entries()) {
         decodeMs: delta(inV1, inV0, "framesDecoded") ? round(1000 * delta(inV1, inV0, "totalDecodeTime") / delta(inV1, inV0, "framesDecoded"), 2) : null,
         framesDropped: delta(inV1, inV0, "framesDropped"), freezes: delta(inV1, inV0, "freezeCount"),
         keyFramesDecoded: inV1?.keyFramesDecoded ?? null,
+        freezeSeconds: round(delta(inV1, inV0, "totalFreezesDuration"), 2),
+        decodedFps: delta(inV1, inV0, "framesDecoded") !== null ? round(delta(inV1, inV0, "framesDecoded") / (MEASURE / 1000), 1) : null,
         avgFrameKB: delta(inV1, inV0, "framesReceived") ? round(delta(inV1, inV0, "bytesReceived") / delta(inV1, inV0, "framesReceived") / 1024, 1) : null,
         interFrameStdMs: (() => {
           const n = delta(inV1, inV0, "framesDecoded"), sum = delta(inV1, inV0, "totalInterFrameDelay"), squares = delta(inV1, inV0, "totalSquaredInterFrameDelay");
@@ -795,6 +816,7 @@ for (const [index, spec] of plan.entries()) {
         capture: `${hostProbe.width}x${hostProbe.height}@${hostProbe.fps}`, gum: hostProbe.gum, applied: hostProbe.applied,
         bweKbps: round((after.host.find((p) => p.stats.bwe)?.stats.bwe ?? NaN) / 1000, 0), targetKbps: round((after.host.find((p) => p.stats.targetBitrate)?.stats.targetBitrate ?? NaN) / 1000, 0),
         keyFramesMeasure: delta(out1, out0, "keyFramesEncoded"), qp: encoded ? round(delta(out1, out0, "qpSum") / encoded, 1) : null,
+        encodedFps: encoded ? round(encoded / (MEASURE / 1000), 1) : null,
         limitSeconds: out1?.qualityLimitationDurations ? Object.fromEntries(Object.entries(out1.qualityLimitationDurations)
           .map(([reason, seconds]) => [reason, round(seconds - (out0?.qualityLimitationDurations?.[reason] ?? 0), 1)]).filter(([, seconds]) => seconds > 0)) : null,
       },
@@ -812,6 +834,7 @@ for (const [index, spec] of plan.entries()) {
     if (timeline) {
       console.log(`  jbT ${r.viewer.jitterTargetVideoMs} avgKB ${r.viewer.avgFrameKB} kf ${timeline.keyFrames} (first ${timeline.firstKeyframeKb}KB max ${timeline.maxKeyframeKb}KB) huge ${timeline.hugeFrames} resCh ${timeline.resolutionChanges} start ${timeline.startSize} t720 ${timeline.t720}s stable ${timeline.tStableBitrate}s ${r.host.kbps}kbps qp ${r.host.qp} drop ${r.viewer.framesDropped} frz ${r.viewer.freezes} | deg ${senderSettings.degradationPreference} startKbps ${JSON.stringify(senderSettings.startBitrateInAnswer)}`);
     }
+    console.log(`  freeze ${r.viewer.freezes} (${r.viewer.freezeSeconds}s) sizeChanges ${timeline?.sizeChanges} (in measure ${timeline?.sizeChangesInMeasure}) fps ${r.viewer.decodedFps}/${r.host.encodedFps} limit ${r.host.limit} ${JSON.stringify(r.host.limitSeconds)} maxBitrate ${JSON.stringify(senderSettings.maxBitrate)}`);
     console.log(`  timing ${timing ? `n ${timing.n} delaySd ${timing.delaySd} excess ${timing.excessMean} stampSd ${timing.stampIntervalSd} deliverySd ${timing.deliveryIntervalSd}${timing.error ? ` error ${timing.error}` : ""}` : "none"}${relayStats ? ` | relay ${relayStats.mode} frames ${relayStats.frames} dropped ${relayStats.dropped}${relayStats.error ? ` error ${relayStats.error}` : ""}` : ""}`);
   } catch (error) {
     record.error = String(error?.stack || error).slice(0, 600);
