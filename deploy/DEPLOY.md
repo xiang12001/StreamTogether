@@ -11,6 +11,7 @@ L12 執行 main 的 `ee0f42a`（含 #125 延遲量測模式、#130 量測模式�
 | 2026/12/4 04:23～04:43 | 更新到 `f262d3a`，資料表升級（第 12、16 節） | 停站約 19 分鐘；資料表、設定與煙霧測試都通過 |
 | 2026/12/4 10:06～10:13 | TURN 上線（第 17 節 17.1～17.6），之後重開 VM 一次 | 全部通過；17.7 跨網路驗收**待人工驗收** |
 | 2026/12/4 17:32 | 更新到 `ee0f42a`（#130：延遲量測模式保持解析度，只有前端程式） | 重啟中斷約 1 秒；`smoke.mjs --require-turn` 通過 |
+| 2026/12/4 19:00 | 開啟壓力測試控制台：`CROWD_STRESS_ENABLED` 0 → 1（**演練用，Demo 後改回 0**） | 重啟中斷約 1 秒；`smoke.mjs --require-turn` 通過；開關已開 |
 
 ### 2026/11/10 Step 05 紀錄
 
@@ -59,10 +60,37 @@ B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成�
 - **備份**：`/var/lib/streamtogether/releases/source-20261204T093227Z.tar.gz`（只有 root 可讀）。
 - **暫存目錄**：`/opt/streamtogether-staging-release-ee0f42a-20261204T093157Z/` 保留，確認不需要後再移除。
 
+### 2026/12/4 開啟壓力測試控制台（演練用，Demo 後改回 0）
+
+- **目的**：經授權，讓組員驗收時在 Azure 演練應援燈海的壓力測試（`STRESS-TEST.md` 第 5 節）。
+- **開始前**：VM 在 18:19 由使用者重新啟動。四個服務自動恢復，`smoke.mjs --require-turn` 通過。
+- **範圍**：
+  - 只改 `/etc/streamtogether/streamtogether.env` 的 `CROWD_STRESS_ENABLED`（0 → 1）。
+  - `CROWD_SIM_MAX`（60）與 `SOCKET_CAPACITY`（100，對應 Gunicorn 的 100 threads）維持原值；模擬觀眾最多 60 人，連線超過 70 條時拒絕新的模擬連線，保留 30 條。
+  - Gunicorn、Caddy、coturn 與資料庫都沒有動。
+- **備份**：`/var/lib/streamtogether/config-backups/streamtogether.env.20261204T110045Z`（只有 root 可讀）。
+- **變更**：
+  - 19:00:45 只改上面這一行。比對備份，只有這個鍵改變。
+  - 設定檔維持 640 root:streamtogether。
+  - `check_config` 為 `[PASS]`。
+- **重啟**：確認 `/api/live` 是 false 後，19:00:53 重啟，19:00:54 `/health` 回 200，中斷約 1 秒。服務 active、重啟次數 0，日誌沒有錯誤或警告。
+- **驗證**：
+  - `smoke.mjs --require-turn` 12 項通過。
+  - 沒登入時開 `/stress/crowd`，開啟前後都是 302 轉到登入頁。程式先檢查登入，所以一般人拿不到控制台。
+  - 登入後的回應：開關關時 404；開著但不是開播中的主播時 403；開播中的主播時 200。
+  - 用訪客身分經 Socket.IO 送空的模擬觀眾憑證，回覆從 `STRESS_DISABLED` 變成 `INVALID_INPUT`，代表執行中的網站已經打開開關。這個回覆在碰到直播狀態或資料庫之前就送出。
+- **Demo 後改回 0**：
+  1. 把這一行改回 `CROWD_STRESS_ENABLED=0`，跑 `check_config`。
+  2. 確認 `/api/live` 是 false 再重啟。
+  3. 訪客的同一個檢查應回到 `STRESS_DISABLED`。
+
+  期間沒有改過其他設定時，也可以用上面的備份還原。
+
 ### 待人工驗收
 
 - **17.7 跨網路**：觀眾 `/watch` 與 `/watch?relay=1`，在手機 4G、RTLab1／RTLab2 與學校網路記錄連線類型、協定與延遲。
 - **第 19 節**：延遲量測模式開關、觀眾頁標示與「連線路徑」。
+- **壓力測試控制台（演練用）**：組員用自己的帳號確認登入但不是開播中的主播時是 403；主播開播並打開「應援棒人海」後，控制台能用；演練結果記在 `STRESS-TEST.md`。Demo 後改回 0。
 - **延遲量測模式保持解析度（#130）**：
   - 跨網路開量測模式時，畫面是否維持 720p、幀率接近 30。
   - 主播「連線數據」連線品質表的觀眾解析度是否不再跳動。
