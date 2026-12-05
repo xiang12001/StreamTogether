@@ -344,7 +344,10 @@ async function withPage(page, options, body) {
     async createOffer() { return { type: "offer", sdp: `v=0\r\noffer-${connections.indexOf(this)}` }; }
     async createAnswer() { return { type: "answer", sdp: "v=0\r\nanswer" }; }
     async setLocalDescription(description) { this.localDescription = description; }
-    async setRemoteDescription(description) { this.remoteDescription = description; }
+    async setRemoteDescription(description) {
+      if (options.beforeRemoteDescription) await options.beforeRemoteDescription(this, description);
+      this.remoteDescription = description;
+    }
     async addIceCandidate(candidate) {
       assert.ok(this.remoteDescription, "mock 也不允許在 remote SDP 前加入 candidate");
       this.candidates.push(candidate);
@@ -370,7 +373,7 @@ async function withPage(page, options, body) {
     connect() {
       if (this.connected) return this;
       this.connected = true;
-      this.id = `client-${++this.connectCount}`;
+      this.id = `${options.clientId || "client"}-${++this.connectCount}`;
       // 模擬後端 connect：先送現況，再完成 namespace connect。
       this.server("stream:state", this.state);
       this.server("connect");
@@ -471,7 +474,24 @@ async function withPage(page, options, body) {
       .replace('from "./studio-effects.js";', `from "${effectsUrl}";`) + `\n// isolated-test-${++moduleNumber}`;
     await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
     await settle();
-    await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners, audio, markerCanvases });
+    // 多分頁交錯時切換目前頁面自己的 DOM／timer／PeerConnection fake；不把不同頁面的 globals 混在一起。
+    // 各頁仍執行實際 production module；run 內的非同步工作須完成後才切換到另一頁。
+    const pageGlobals = new Map([...saved.keys()].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    const run = async (operation) => {
+      const previous = new Map([...saved.keys()].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+      for (const [name, descriptor] of pageGlobals) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else delete globalThis[name];
+      }
+      try { return await operation(); }
+      finally {
+        for (const [name, descriptor] of previous) {
+          if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+          else delete globalThis[name];
+        }
+      }
+    };
+    await body({ elements, socket, handlers, outgoing, connections, timers, windowListeners, audio, markerCanvases, run });
   } finally {
     socket.disconnect();
     await settle();
@@ -492,6 +512,231 @@ async function startHost(context, stream) {
   await settle();
   assert.equal(context.elements.get("local-video").srcObject, stream);
 }
+
+// 模擬不同分頁的獨立 controller，以明確的事件交錯驗證資源所有權；不代表真實瀏覽器／影音已驗收。
+async function withMediaPages(specifications, body, pages = []) {
+  if (!specifications.length) return body(pages);
+  const [specification, ...remaining] = specifications;
+  return withPage(specification.page, specification.options, async (context) => {
+    await withMediaPages(remaining, body, [...pages, context]);
+  });
+}
+
+test("PR20 雙主播各兩觀眾的實際影音 controller：獨立配對、停止 A 不影響 B、清除各自資源", async () => {
+  const streamA = makeStream();
+  const streamB = makeStream();
+  await withMediaPages([
+    { page: "broadcast", options: { channel: "ch-room-a", clientId: "host-a", capture: async () => streamA } },
+    { page: "broadcast", options: { channel: "ch-room-b", clientId: "host-b", capture: async () => streamB } },
+    ...["a1", "a2", "b1", "b2"].map((viewer) => ({
+      page: "watch", options: { channel: viewer.startsWith("a") ? "ch-room-a" : "ch-room-b", clientId: viewer },
+    })),
+  ], async ([a, b, a1, a2, b1, b2]) => {
+    const rooms = [
+      { host: a, viewers: [a1, a2], stream: streamA, streamId: "room-a-stream" },
+      { host: b, viewers: [b1, b2], stream: streamB, streamId: "room-b-stream" },
+    ];
+    for (const room of rooms) {
+      room.state = liveState(room.host.socket.id, room.streamId);
+      room.host.handlers.set("broadcast:start", (_payload, ack, socket) => {
+        socket.server("stream:state", room.state);
+        ack(null, { ok: true, state: room.state });
+      });
+      await room.host.run(async () => { room.host.elements.get("start-broadcast").click(); await settle(); });
+      for (const [index, viewer] of room.viewers.entries()) {
+        const connectionId = `${room.streamId}-viewer-${index}`;
+        await viewer.run(async () => {
+          viewer.socket.server("stream:state", room.state);
+          viewer.socket.server("peer:prepare", { peer_id: room.host.socket.id, stream_id: room.streamId, connection_id: connectionId });
+          await settle();
+        });
+        await room.host.run(async () => {
+          room.host.socket.server("viewer:joined", { viewer_id: viewer.socket.id, stream_id: room.streamId, connection_id: connectionId });
+          await settle();
+        });
+        const offer = room.host.outgoing.find((entry) => entry.event === "webrtc:offer" && entry.payload.target_id === viewer.socket.id);
+        assert.ok(offer, "每位觀眾都有自己的 offer");
+        assert.equal(offer.payload.stream_id, room.streamId);
+        await viewer.run(async () => {
+          viewer.socket.server("webrtc:offer", { ...offer.payload, sender_id: room.host.socket.id });
+          await settle();
+          viewer.connections[0].ontrack({ streams: [room.stream], track: room.stream.getVideoTracks()[0] });
+          await settle();
+        });
+        const answer = viewer.outgoing.find((entry) => entry.event === "webrtc:answer");
+        assert.equal(answer.payload.target_id, room.host.socket.id);
+        assert.equal(answer.payload.connection_id, connectionId);
+        await room.host.run(async () => {
+          room.host.socket.server("webrtc:answer", { ...answer.payload, sender_id: viewer.socket.id });
+          await settle();
+        });
+        assert.equal(viewer.elements.get("remote-video").srcObject, room.stream);
+      }
+      assert.equal(room.host.connections.length, 2);
+      const expectedTracks = room.stream.getTracks();
+      assert.ok(expectedTracks.length > 0, "測試來源必須包含實際 mock tracks");
+      for (const peer of room.host.connections) {
+        assert.ok(peer.tracks.length > 0, "每位觀眾的 peer 必須呼叫 addTrack，不能只靠測試注入 ontrack");
+        assert.equal(peer.tracks.length, expectedTracks.length);
+        assert.deepEqual(new Set(peer.tracks.map((entry) => entry.track)), new Set(expectedTracks));
+        assert.ok(peer.tracks.every((entry) => entry.stream === room.stream));
+      }
+      assert.ok(room.host.connections.every((peer) => peer.remoteDescription?.type === "answer"));
+    }
+    assert.notEqual(a.connections[0], b.connections[0]);
+    // A 下播的伺服器事件只送到 A 的分頁；B 的 controller 與 peer 必須保持原狀。
+    await a.run(async () => { a.elements.get("stop-broadcast").click(); await settle(); });
+    for (const viewer of [a1, a2]) {
+      await viewer.run(async () => { viewer.socket.server("stream:state", waitingState); await settle(); });
+      assert.equal(viewer.connections[0].closeCount, 1);
+      assert.equal(viewer.elements.get("remote-video").srcObject, null);
+      assert.equal(viewer.elements.get("channel-offline").hidden, false);
+      assert.equal(viewer.timers.size, 0);
+    }
+    assert.ok(a.connections.every((peer) => peer.closeCount === 1));
+    assert.ok(streamA.getTracks().every((track) => track.stopCount === 1));
+    assert.equal(a.timers.size, 0);
+    assert.ok(b.connections.every((peer) => peer.closeCount === 0));
+    assert.ok(streamB.getTracks().every((track) => track.stopCount === 0));
+    for (const viewer of [b1, b2]) {
+      assert.equal(viewer.connections[0].closeCount, 0);
+      assert.equal(viewer.elements.get("remote-video").srcObject, streamB);
+      assert.equal(viewer.elements.get("channel-offline").hidden, true);
+      assert.equal(viewer.socket.connectCount, 1);
+    }
+    // B 最後獨立離頁，不能再次釋放已停播 A 的 tracks。
+    await b.run(async () => { b.windowListeners.get("pagehide")({ persisted: true }); await settle(); });
+    assert.ok(b.connections.every((peer) => peer.closeCount === 1));
+    assert.ok(streamB.getTracks().every((track) => track.stopCount === 1));
+    assert.ok(streamA.getTracks().every((track) => track.stopCount === 1));
+    assert.equal(b.timers.size, 0);
+  });
+});
+
+test("PR20 配對替換及 BFCache 交錯：舊 track、ICE、連線回呼不能復活舊影音或排入重試", async () => {
+  await withPage("watch", { channel: "ch-room-a", state: liveState("host-a", "stream-a") }, async (page) => {
+    const { socket, connections, elements, outgoing, timers, windowListeners } = page;
+    const oldInfo = { peer_id: "host-a", stream_id: "stream-a", connection_id: "old-pair" };
+    socket.server("peer:prepare", oldInfo);
+    const oldPeer = connections[0];
+    const staleTrack = oldPeer.ontrack;
+    const staleState = oldPeer.onconnectionstatechange;
+    const staleIce = oldPeer.onicecandidate;
+    const oldTimers = [...timers.values()].map((timer) => timer.callback);
+    const oldStream = makeStream();
+    oldPeer.ontrack({ streams: [oldStream], track: oldStream.getVideoTracks()[0] });
+    await settle();
+    assert.equal(elements.get("remote-video").srcObject, oldStream);
+    windowListeners.get("pagehide")({ persisted: true });
+    await settle();
+    assert.equal(oldPeer.closeCount, 1);
+    assert.equal(oldPeer.ontrack, null);
+    assert.equal(oldPeer.onicecandidate, null);
+    assert.equal(elements.get("remote-video").srcObject, null);
+    assert.equal(timers.size, 0);
+    windowListeners.get("pageshow")({ persisted: true });
+    windowListeners.get("pageshow")({ persisted: true });
+    await settle();
+    assert.equal(socket.connectCount, 2, "重複 pageshow 不重複連線");
+    socket.server("peer:prepare", { ...oldInfo, connection_id: "current-pair" });
+    const currentPeer = connections[1];
+    const currentStream = makeStream();
+    currentPeer.ontrack({ streams: [currentStream], track: currentStream.getVideoTracks()[0] });
+    await settle();
+    const pendingTimerCount = timers.size;
+    const previousOutgoing = outgoing.length;
+    staleTrack({ streams: [oldStream], track: oldStream.getVideoTracks()[0] });
+    oldPeer.connectionState = "failed";
+    staleState();
+    staleIce({ candidate: { candidate: "candidate:old", toJSON() { return { candidate: this.candidate }; } } });
+    for (const callback of oldTimers) callback();
+    socket.server("webrtc:offer", { sender_id: "host-a", stream_id: "stream-a", connection_id: "old-pair",
+      description: { type: "offer", sdp: "v=0\r\nstale" } });
+    socket.server("webrtc:ice", { sender_id: "host-a", stream_id: "stream-a", connection_id: "old-pair",
+      candidate: { candidate: "candidate:old" } });
+    await settle();
+    assert.equal(outgoing.length, previousOutgoing, "舊回呼不能送訊號或要求重連");
+    assert.equal(timers.size, pendingTimerCount, "舊 timeout 不能替新配對排入重試");
+    assert.equal(elements.get("remote-video").srcObject, currentStream);
+    assert.equal(currentPeer.remoteDescription, null);
+    assert.equal(currentPeer.candidates.length, 0);
+    assert.equal(currentPeer.closeCount, 0);
+    assert.equal(elements.get("watch-error").textContent, "");
+    windowListeners.get("pagehide")({ persisted: true });
+    assert.equal(currentPeer.closeCount, 1);
+    assert.equal(oldPeer.closeCount, 1);
+    assert.equal(timers.size, 0);
+  });
+});
+
+test("PR20 主播只接受當前觀眾配對的 answer 與 ICE，重配後遲到的離開事件不關閉新 peer", async () => {
+  const stream = makeStream();
+  await withPage("broadcast", { channel: "ch-room-a", capture: async () => stream }, async (page) => {
+    await startHost(page, stream);
+    const { socket, connections, outgoing } = page;
+    const pair = { viewer_id: "viewer-a1", stream_id: "stream-one", connection_id: "pair-old" };
+    socket.server("viewer:joined", pair);
+    await settle();
+    socket.server("viewer:joined", { ...pair, connection_id: "pair-current" });
+    await settle();
+    assert.equal(connections.length, 2);
+    assert.equal(connections[0].closeCount, 1);
+    const peer = connections[1];
+    const signal = { sender_id: pair.viewer_id, stream_id: pair.stream_id, connection_id: "pair-current" };
+    for (const invalid of [
+      { sender_id: "viewer-b1" }, { stream_id: "room-b-stream" }, { connection_id: "pair-old" },
+    ]) {
+      socket.server("webrtc:answer", { ...signal, ...invalid, description: { type: "answer", sdp: "v=0\r\nwrong" } });
+      socket.server("webrtc:ice", { ...signal, ...invalid, candidate: { candidate: "candidate:wrong" } });
+    }
+    socket.server("viewer:left", pair);
+    await settle();
+    assert.equal(peer.remoteDescription, null);
+    assert.equal(peer.candidates.length, 0);
+    assert.equal(peer.closeCount, 0);
+    socket.server("webrtc:answer", { ...signal, description: { type: "answer", sdp: "v=0\r\ncurrent" } });
+    socket.server("webrtc:ice", { ...signal, candidate: { candidate: "candidate:current" } });
+    await settle();
+    assert.equal(peer.remoteDescription.sdp, "v=0\r\ncurrent");
+    assert.deepEqual(peer.candidates, [{ candidate: "candidate:current" }]);
+    assert.equal(outgoing.filter((entry) => entry.event === "webrtc:offer").length, 2);
+    socket.server("viewer:left", { ...pair, connection_id: "pair-current" });
+    await settle();
+    assert.equal(peer.closeCount, 1);
+    assert.ok(stream.getTracks().every((track) => track.stopCount === 0), "單位觀眾離開不停止主播擷取");
+  });
+});
+
+test("PR20 觀眾等待 SDP 時離頁，遲到的完成不送 answer；BFCache 新配對仍可完成", async () => {
+  const paused = deferred();
+  let shouldPause = true;
+  await withPage("watch", {
+    channel: "ch-room-a", state: liveState("host-a", "stream-a"),
+    beforeRemoteDescription: async () => { if (shouldPause) await paused.promise; },
+  }, async ({ socket, connections, outgoing, windowListeners, elements }) => {
+    const info = { peer_id: "host-a", stream_id: "stream-a", connection_id: "pair-old" };
+    socket.server("peer:prepare", info);
+    socket.server("webrtc:offer", { sender_id: info.peer_id, stream_id: info.stream_id, connection_id: info.connection_id,
+      description: { type: "offer", sdp: "v=0\r\nold" } });
+    await settle();
+    windowListeners.get("pagehide")({ persisted: true });
+    assert.equal(connections[0].closeCount, 1);
+    shouldPause = false;
+    windowListeners.get("pageshow")({ persisted: true });
+    await settle();
+    socket.server("peer:prepare", { ...info, connection_id: "pair-current" });
+    socket.server("webrtc:offer", { sender_id: info.peer_id, stream_id: info.stream_id, connection_id: "pair-current",
+      description: { type: "offer", sdp: "v=0\r\ncurrent" } });
+    await settle();
+    paused.resolve();
+    await settle();
+    const answers = outgoing.filter((entry) => entry.event === "webrtc:answer");
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0].payload.connection_id, "pair-current");
+    assert.equal(connections[1].closeCount, 0);
+    assert.equal(elements.get("watch-error").textContent, "");
+  });
+});
 
 test("主播與觀眾的影音 Socket 綁定各自模板頻道，離頁斷線釋放", async () => {
   for (const page of ["broadcast", "watch"]) {

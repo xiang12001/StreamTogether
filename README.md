@@ -1,5 +1,11 @@
 # StreamTogether
 
+## PR20：雙主播、四觀眾整合驗收（本機開發）
+
+沿用 PR17～PR19 的多房間架構，補上完整 `pages_v1` 應用的六身分整合、配對信號、即時投票、虛擬交易、停重播與資源清理回歸。自動測試使用全新 TEMP SQLite，不接正式 MySQL；不新增 Schema 或影音傳輸架構。
+
+PR19 的 Chrome 人工驗收延後與本階段一起執行。六身分分工、逐步預期結果、BFCache 證據、裝置與影音待驗收項目見 [PR19＋PR20 聯合驗收清單](PR20-ACCEPTANCE.md)。Socket.IO test client 與 JavaScript mock 的通過不能代替真實瀏覽器、Camera／Mic、Safari 或跨網路驗收。
+
 ## PR18：多直播間事件隔離（本機開發）
 
 `feature/multiroom-isolation` 以尚未合併的 PR17 為基礎，新增每頻道 Socket.IO／WebRTC／聊天／互動狀態隔離及 rooms_v1 安全遷移。
