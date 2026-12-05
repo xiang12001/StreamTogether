@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'">
+<title>StreamTogether 離線聲光事件</title>
+<style>
+  :root{color-scheme:dark light;font-family:system-ui,sans-serif}body{max-width:60rem;margin:auto;padding:2rem;line-height:1.65}button,input{font:inherit;padding:.7rem}button{cursor:pointer}.panel{border:2px solid #888;border-radius:1rem;padding:1rem;margin:1rem 0}#cue{min-height:14rem;display:grid;place-items:center;font-size:clamp(3rem,12vw,7rem);font-weight:bold;background:#111;color:#fff}#cue.lit{background:#fff;color:#000}#status{min-height:3rem}li{margin:.5rem 0}button:focus-visible,input:focus-visible{outline:3px solid #179bf0;outline-offset:3px}
+</style>
+<main>
+<h1>離線聲光事件產生器</h1>
+<p>先用小音量確認音效；本頁不使用網路、不讀取攝影機或麥克風。把此畫面的<strong>真正明暗變化</strong>拍進主播鏡頭，或把實際聲響收進主播麥克風。事件編號只協助辨識，沒有延遲測量結果。</p>
+<div class="panel"><label><input type="checkbox" id="sound"> 同時發出 120 ms 短音（先調低音量，避免回授）</label><br>
+<button id="fire" type="button">3 秒後產生一次事件</button> <button id="cancel" type="button" disabled>取消</button>
+<p id="status" role="status" aria-live="polite">等待操作。沒有採集或傳送任何資料。</p></div>
+<div id="cue" class="panel" aria-label="攝影機可見的事件區">READY</div>
+<ol>
+<li>影像：用同一台錄影裝置同框拍攝來源 cue 與觀眾螢幕；以兩處真正首次改變的影格差 / 錄影 fps 計算，至少 5 次。這不依賴兩台電腦時鐘。</li>
+<li>聲音：用同一支錄音裝置記錄來源實際聲響與觀眾喇叭輸出，辨認兩個波形起點；避開喇叭回授並記錄距離/聲音傳播條件。若分不清兩個起點，該次不要列入有效樣本。</li>
+<li>助教碼錶：從<strong>實際來源事件</strong>起錶，到觀眾端真正看到/聽到事件停錶；記錄人工反應誤差，與同框錄影結果並列。</li>
+</ol>
+<p>按鈕、倒數、JavaScript timer 或排程時間<strong>不是</strong>真正像素顯示/聲音輸出的時刻。瀏覽器背景節流、螢幕刷新、音效輸出延遲與 Web Audio 排程會產生誤差；不要拿它們相減宣稱端到端延遲。影像與聲音分開測量。</p>
+</main>
+<script>
+(() => {
+  "use strict";
+  const fire = document.querySelector("#fire"), cancel = document.querySelector("#cancel");
+  const cue = document.querySelector("#cue"), status = document.querySelector("#status");
+  const sound = document.querySelector("#sound");
+  let timer = null, reset = null, count = 0, context = null, oscillator = null, generation = 0;
+  function clearPending() {
+    generation += 1;
+    clearTimeout(timer); clearTimeout(reset); timer = reset = null;
+    if (oscillator) {try {oscillator.stop();} catch {} oscillator.disconnect(); oscillator = null;}
+    cue.classList.remove("lit"); cue.textContent = "READY"; fire.disabled = false; cancel.disabled = true;
+  }
+  cancel.addEventListener("click", () => {clearPending();status.textContent = "已取消；沒有量測結果。";});
+  fire.addEventListener("click", async () => {
+    clearPending(); const current = generation; fire.disabled = true; cancel.disabled = false;
+    if (sound.checked) {
+      try {
+        context ||= new (window.AudioContext || window.webkitAudioContext)();
+        await context.resume();
+      } catch {if (current !== generation) return;clearPending();status.textContent = "聲音無法啟用；可取消聲音勾選後只做視覺事件。";return;}
+    }
+    if (current !== generation) return;
+    if (document.hidden) {clearPending();return;}
+    status.textContent = "約 3 秒後產生事件；請以真正聲光起點量測。";
+    timer = setTimeout(() => {
+      timer = null;
+      if (document.hidden) {clearPending();return;}
+      count += 1; cue.textContent = "EVENT " + count; cue.classList.add("lit");
+      if (sound.checked && context) {
+        const tone = context.createOscillator(), gain = context.createGain(); oscillator = tone;
+        tone.frequency.value = 880; gain.gain.value = .08;
+        tone.connect(gain); gain.connect(context.destination);
+        const started = context.currentTime; tone.start(started); tone.stop(started + .12);
+        tone.onended = () => {tone.disconnect();if (oscillator === tone) oscillator = null;gain.disconnect();};
+      }
+      status.textContent = "事件 " + count + " 已觸發；這不是已量得的端到端延遲。";
+      reset = setTimeout(() => {reset = null;cue.classList.remove("lit");fire.disabled = false;cancel.disabled = true;}, 1500);
+    }, 3000);
+  });
+  document.addEventListener("visibilitychange", () => {if (document.hidden) {clearPending();status.textContent = "分頁進入背景，已取消事件。";}});
+  window.addEventListener("pagehide", () => {clearPending();if (context) {context.close().catch(() => {});context = null;}});
+})();
+</script>
+</html>
