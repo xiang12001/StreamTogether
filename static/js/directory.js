@@ -100,8 +100,14 @@ export function renderChannelCard(document, item, origin) {
 }
 
 export class DirectoryController {
-  constructor({ document, location, fetcher = globalThis.fetch, delay = 15000,
-                schedule = setTimeout, cancel = clearTimeout }) {
+  constructor({
+    document,
+    location,
+    fetcher = (...args) => globalThis.fetch(...args),
+    delay = 15000,
+    schedule = (callback, delay) => globalThis.setTimeout(callback, delay),
+    cancel = (id) => globalThis.clearTimeout(id),
+  }) {
     Object.assign(this, { document, location, fetcher, delay, schedule, cancel });
     this.active = false;
     this.pending = null;
