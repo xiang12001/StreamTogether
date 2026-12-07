@@ -1,11 +1,13 @@
 # PR18：多直播間 Socket.IO 與 WebRTC 隔離
 
+> **2026/12 更新**：正式 MySQL 也能開多房間了（PR #134）。設計與決定見 [docs/MULTIROOM-MYSQL.md](docs/MULTIROOM-MYSQL.md)，遷移、切換與退路見 `deploy/DEPLOY.md` 第 20 節。下文是當時的紀錄；其中「MySQL 多房間尚未實作」「啟用時拒絕 MySQL」的說法已不適用。
+
 2026/11/21。PR17 仍為 OPEN／MERGEABLE，沒有審查留言、沒有 GitHub CI 狀態檢查。PR17 的原 25 項頻道測試保留於完整回歸。本分支由 `feature/channel-schema-migration` 的 `5da6f4d` 建立；PR base 應為該分支，**先審／合併 PR17，再把本 PR base 調成 main，審查後才合併本 PR**。本次不自行合併、不部署、不連 Azure／正式 MySQL，也不對既有本機資料庫遷移。
 
 ## 已實作
 
 - `MULTIROOM_ENABLED=0` 預設維持單房間，既有路由、事件與資料庫初始化流程相容；不會自動執行本階段遷移。
-- 啟用時僅接受已完成 channels_v1＋rooms_v1 的 SQLite；MySQL 在 create_store 之前拒絕，未遷移／不存在的庫拒絕啟動，不建立來源檔案。
+- 啟用時僅接受已完成 channels_v1＋rooms_v1 的 SQLite；MySQL 在 create_store 之前拒絕，未遷移／不存在的庫拒絕啟動，不建立來源檔案。（2026/12 起 MySQL 改為檢查 `deploy.migrate_multiroom` 的遷移狀態，見 PR #134。）
 - 每個頻道有獨立 LiveRoom、viewer／pair／quality、pin、chat lock、互動 write lock／notifier／重試、gift lock、延遲／標題／縮圖及限流狀態。
 - `/chat` 與 `/webrtc` 連線以 `auth: {channel: slug}` 固定綁定。訪客可以選擇公開頻道觀看；登入才能寫入聊天／投票／送禮／主播操作。原本訪客 reaction 與畫質選擇保持相容。
 - 開播必須是頻道 owner；之後所有主播操作保留 sid＋登入 token＋user＋stream 世代檢查。其他主播／同帳號非開播分頁不能控制該次直播。

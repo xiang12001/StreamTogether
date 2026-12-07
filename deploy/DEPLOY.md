@@ -97,10 +97,11 @@ B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成�
 - **HTTPS 上的功能**：原帳號登入與舊訊息、聊天、登出；主播刪留言與投票（`HOST-INTERACTIONS.md`）；禮物、領點與斗內留言。
 - **影音**：真實鏡頭與麥克風、連麥、停播與重連、觀眾上限 12。
 - **之前就待驗收的項目**：靜音、鏡頭開關、多觀眾、跨裝置、登出撤銷、有效 NSG 複核。
+- **多房間（第 20 節，切換後）**：兩位主播同時開播，兩群觀眾的影音、聊天、禮物、投票互不串台（`docs/MULTIROOM-MYSQL.md` 7.3）。
 
 下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。本文更新時（2026/12/4）VM 在執行中，之後是否停機以使用者回報為準。第 3 節與第 7 節寫的「不開 TURN」是做第 17 節之前的狀態。
 
-各功能的升級步驟：禮物（第 14 節）、每日領點與斗內留言（第 15 節）、主播聊天室管理與即時投票（第 16 節）、TURN（第 17 節）、連麥開關（第 18 節）、延遲量測模式與連線路徑（第 19 節；Demo 當天的現場步驟在根目錄的 `DEMO-LATENCY.md`）。第 16 節的順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。
+各功能的升級步驟：禮物（第 14 節）、每日領點與斗內留言（第 15 節）、主播聊天室管理與即時投票（第 16 節）、TURN（第 17 節）、連麥開關（第 18 節）、延遲量測模式與連線路徑（第 19 節；Demo 當天的現場步驟在根目錄的 `DEMO-LATENCY.md`）、多房間的遷移、切換與退路（第 20 節）。第 16 節的順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。
 
 ## 0. 原始準備階段的範圍與執行界線
 
@@ -360,7 +361,7 @@ print('指定資料庫與專用帳號已準備；未顯示密碼。')
 PY
 ```
 
-不授權 `*.*`、`GRANT OPTION`、`DROP` 或 `DELETE`。現行 app 啟動仍會檢查結構、執行 `CREATE TABLE IF NOT EXISTS`，因此需指定 schema 的 CREATE／ALTER／INDEX／REFERENCES；不能只給 SELECT／INSERT 並假設可啟動。若要分離 schema 管理與執行帳號，須另外修改、測試啟動行為。參考 [MySQL 權限](https://dev.mysql.com/doc/refman/8.0/en/privileges-provided.html)。
+不授權 `*.*`、`GRANT OPTION`、`DROP` 或整個資料庫的 `DELETE`。唯一的例外是多房間：網站會刪除 `channel_active_polls`（結束投票）與 `channel_follows`（取消追蹤）的列，切換時由 root 只對這兩張表授權 `DELETE`（第 20 節）；其他表仍然不能刪。現行 app 啟動仍會檢查結構、執行 `CREATE TABLE IF NOT EXISTS`，因此需指定 schema 的 CREATE／ALTER／INDEX／REFERENCES；不能只給 SELECT／INSERT 並假設可啟動。若要分離 schema 管理與執行帳號，須另外修改、測試啟動行為。參考 [MySQL 權限](https://dev.mysql.com/doc/refman/8.0/en/privileges-provided.html)。
 
 ## 8. SQLite 到 MySQL 遷移（確認後）
 
@@ -1138,3 +1139,251 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
   2. 觀眾頁的播放器上方出現同樣的標示；「詳細統計資料」的「連線路徑」顯示直連或 TURN 中繼。
   3. 主播再按一次關閉，濾鏡等效果回到原本的設定，觀眾頁的標示消失。
 - **Demo 當天的現場步驟**：見根目錄的 `DEMO-LATENCY.md`。設計與實驗數字見 `LOW-LATENCY.md` 與 `docs/reports/latency-final-report.md`。
+
+## 20. 多房間（MySQL）的遷移、切換與退路（PR #134）
+
+設計見 `docs/MULTIROOM-MYSQL.md`（PR #133），程式見 PR #134。**本節撰寫時沒有連線 Azure 或正式 MySQL。** 演練（20.2）與正式切換（20.3）都要另經授權；決定的排程是 12/10 上午演練、中午檢查點、晚上切換。
+
+### 20.1 範圍與權限
+
+| 項目 | 內容 |
+| --- | --- |
+| 新表 | `channels`、`channel_active_polls`、`channel_profiles`、`channel_follows`，以及遷移帳本 `multiroom_schema_steps` |
+| 既有表 | `messages`、`gift_transactions`、`polls` 各加 `channel_id`、索引與外鍵；`polls` 另加一個唯一索引。既有資料不改寫，工具會比對遷移前後的原有欄位摘要與 AUTO_INCREMENT |
+| 不做的事 | 不建 trigger、不 DROP、不刪除資料；`schema.mysql.sql` 沒有改，網站啟動不會建立這些表 |
+| 遷移帳號 | §7 的 app 帳號（`sudo -u streamtogether …`）；CREATE、ALTER、INDEX、REFERENCES 已足夠 |
+| root | ① mysqldump 備份；② 只對 `channel_active_polls`、`channel_follows` 授權 DELETE；③ 只有最壞情況才需要的還原 |
+| 設定 | `MULTIROOM_ENABLED=1`、`DEFAULT_CHANNEL_SLUG=Demo 主播頻道的網址`；`check_config` 會檢查這兩個值 |
+| 啟動檢查 | 多房間在 MySQL 上啟動前，網站會確認遷移完成、資料都有頻道、兩張表已授權 DELETE、`sql_mode` 是嚴格模式；任何一項不成立就拒絕啟動，也不會自己補結構 |
+
+遷移工具 `deploy/migrate_multiroom.py` 有四個模式：
+
+- `--check`：唯讀。輸出 `status`、`plan`（計畫摘要）、`pending_steps`（待做步驟）、各表筆數與權限探測。
+- `--dry-run`：唯讀。另外列出每一步的 SQL 全文與預估筆數。
+- `--apply`：要提供 `--plan`、`--confirm-steps`、`--confirm-database`，三者都要和 `--check` 的結果相同。中斷後重跑，會從還沒完成的步驟繼續。
+- `--reconcile`：只補資料，替換回舊版程式期間寫入的資料補上頻道。
+
+`--slug 帳號=網址` 可以重複，只在建立頻道的那一步有效：替指定帳號設定好記的頻道網址。帳號和網址在切換時才提供，不寫進 Git。
+
+下面的指令用到幾個變數，執行前依實際值設定：
+
+```bash
+STAGE=/opt/streamtogether-staging-release-<commit>-<時間>   # 新版 release 解開的暫存目錄（同第 16 節的做法）
+PY=/opt/streamtogether/.venv/bin/python                     # 依賴沒有改，沿用現有虛擬環境
+summary() { "$PY" -c 'import json,sys; r=json.load(sys.stdin); print(r.get("status"), r.get("plan")); print(",".join(r.get("pending_steps", [])))'; }
+```
+
+### 20.2 演練：在 VM 上另開一個新的資料庫（需授權）
+
+正式網站照常運作，不必停站。演練庫名稱和正式庫不同，另建演練帳號，只授權演練庫；正式 app 帳號本來就只有正式庫的權限。VM 上既有的 `streamtogether_test_` 測試庫不動。
+
+1. **可改名還原的備份**（root）：不帶 `--databases`，檔案裡沒有 `USE`，才不會寫回正式庫。
+
+   ```bash
+   sudo bash <<'SH'
+   set -euo pipefail
+   umask 077
+   target="/var/lib/streamtogether/mysql-backups/streamtogether-portable-$(date -u +%Y%m%dT%H%M%SZ).sql"
+   set -o noclobber
+   mysqldump --single-transaction --hex-blob --no-tablespaces streamtogether > "$target"
+   if grep -qE '^(CREATE DATABASE|USE )' "$target"; then echo '備份含 USE 或 CREATE DATABASE，停止。' >&2; exit 1; fi
+   printf '%s\n' "$target"
+   SH
+   ```
+
+2. **演練庫、演練帳號與私有環境檔**（root；密碼只寫進 600 的環境檔，不顯示）：
+
+   ```bash
+   sudo "$PY" - <<'PY'
+   import os
+   import secrets
+   import pymysql
+   NAME = "streamtogether_rehearsal_mr_20261210"
+   ENV = "/etc/streamtogether/rehearsal.env"
+   if os.path.exists(ENV):
+       raise SystemExit("演練環境檔已存在；不覆蓋，請先確認。")
+   password = secrets.token_hex(24)
+   connection = pymysql.connect(user="root", unix_socket="/var/run/mysqld/mysqld.sock", autocommit=True)
+   try:
+       with connection.cursor() as cursor:
+           cursor.execute("SELECT 1 FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = %s", (NAME,))
+           if cursor.fetchone():
+               raise SystemExit("演練庫已存在；不覆蓋，請先確認。")
+           cursor.execute(f"CREATE DATABASE `{NAME}` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
+           cursor.execute("CREATE USER 'st_rehearsal'@'127.0.0.1' IDENTIFIED BY %s", (password,))
+           escaped = NAME.replace("_", "\\_")
+           cursor.execute(f"GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES ON `{escaped}`.* "
+                          "TO 'st_rehearsal'@'127.0.0.1'")
+   finally:
+       connection.close()
+   fd = os.open(ENV, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+   with os.fdopen(fd, "w", encoding="utf-8") as handle:
+       handle.write("\n".join(["DATABASE_BACKEND=mysql", "MYSQL_HOST=127.0.0.1", "MYSQL_PORT=3306",
+                               f"MYSQL_DATABASE={NAME}", "MYSQL_USER=st_rehearsal", f"MYSQL_PASSWORD={password}",
+                               f"SECRET_KEY={secrets.token_hex(32)}", ""]))
+   print("演練庫、演練帳號與私有環境檔已建立；未顯示密碼。")
+   PY
+   sudo chown root:streamtogether /etc/streamtogether/rehearsal.env
+   sudo chmod 0640 /etc/streamtogether/rehearsal.env
+   ```
+
+3. **還原到演練庫**（root）：`sudo bash -c 'mysql --database=streamtogether_rehearsal_mr_20261210 < /var/lib/streamtogether/mysql-backups/streamtogether-portable-<時間>.sql'`
+4. **演練遷移**（新版程式，演練帳號；`--apply` 用 `time` 計時）：
+
+   ```bash
+   cd "$STAGE"
+   E=/etc/streamtogether/rehearsal.env
+   sudo -u streamtogether "$PY" -m deploy.migrate_multiroom --env-file "$E" --check | tee /dev/stderr | summary
+   sudo -u streamtogether "$PY" -m deploy.migrate_multiroom --env-file "$E" --dry-run --slug '<帳號>=<網址>'
+   time sudo -u streamtogether "$PY" -m deploy.migrate_multiroom --env-file "$E" --apply --plan <plan> \
+       --confirm-steps <pending_steps> --confirm-database streamtogether_rehearsal_mr_20261210 --slug '<帳號>=<網址>'
+   ```
+
+   - `--check` 應為 `migration_needed`，`pending_steps` 是 16 個步驟，`other_connections` 是 0。
+   - `--dry-run` 的 `estimates` 要和各表筆數對得上，`custom_slugs` 是指定的網址。
+   - `--apply` 之後的 `status` 是 `needs_grant`，`versions` 三個都是 `ready`。
+5. **授權**（root）：
+
+   ```bash
+   sudo mysql -e "GRANT DELETE ON streamtogether_rehearsal_mr_20261210.channel_active_polls TO 'st_rehearsal'@'127.0.0.1';
+   GRANT DELETE ON streamtogether_rehearsal_mr_20261210.channel_follows TO 'st_rehearsal'@'127.0.0.1';"
+   ```
+
+   再跑一次 `--check`，`status` 應為 `ready`。
+6. **網站啟動檢查**：只建立 app、不對外開放，確認多房間與單房間都能在遷移過的庫上啟動：
+
+   ```bash
+   cd "$STAGE"
+   sudo -u streamtogether "$PY" - <<'PY'
+   import os
+   from dotenv import dotenv_values
+   os.environ.update({k: v for k, v in dotenv_values("/etc/streamtogether/rehearsal.env", interpolate=False).items() if v})
+   os.environ.update(MULTIROOM_ENABLED="1", DEFAULT_CHANNEL_SLUG="<網址>", TURN_ENABLED="0")
+   from app import create_app
+   print("多房間啟動通過；頻道頁：", create_app().config["CHANNEL_PAGES_ENABLED"])
+   os.environ["MULTIROOM_ENABLED"] = "0"
+   print("單房間啟動通過：", not create_app().config["MULTIROOM_ENABLED"])
+   PY
+   ```
+
+7. **舊版程式演練**（第 2 層退路）：
+   1. 用 `/opt/streamtogether`（目前的正式版）以單房間啟動。
+   2. 用舊版的資料層建立一個帳號，模擬換回舊版期間的寫入：
+
+      ```bash
+      cd /opt/streamtogether
+      sudo -u streamtogether "$PY" - <<'PY'
+      import os
+      from dotenv import dotenv_values
+      os.environ.update({k: v for k, v in dotenv_values("/etc/streamtogether/rehearsal.env", interpolate=False).items() if v})
+      os.environ.update(MULTIROOM_ENABLED="0", TURN_ENABLED="0")
+      from app import create_app
+      store = create_app().extensions["db_store"]
+      store.create_user("rehearsal_old_release", "rehearsal_old_release", "rehearsal-only-not-a-password-hash")
+      print("舊版程式在遷移過的庫上以單房間啟動，並寫入一個沒有頻道的帳號。")
+      PY
+      ```
+
+   3. 回到 `$STAGE` 跑 `--check`，應為 `needs_reconcile`。
+   4. 跑 `--reconcile --plan <plan> --confirm-database streamtogether_rehearsal_mr_20261210`，之後應為 `ready`。
+8. **紀錄**：輸出只有狀態、筆數與摘要，存到 VM 的私有目錄（600、root）。
+   - 記下：`--apply` 的時間、各步驟結果、演練中遇到的問題。
+   - 回報：只回報這些，不貼出輸出全文。
+9. **收尾**（要另經同意）：刪除演練庫、`st_rehearsal` 帳號與 `/etc/streamtogether/rehearsal.env`。可改名還原的備份照備份規則保留。
+
+### 20.3 正式切換（12/10 晚上，以中午的檢查點為準）
+
+0. **事前（不停站）**：
+   - 用 `package_release --production` 建立 PR #134 版本的 ZIP，上傳後核對 SHA-256，解到 `$STAGE`。
+   - 在 `$STAGE` 跑一次 `--check`（唯讀，網站照常運作），記下筆數，`status` 應為 `migration_needed`。
+   - 確認 Demo 主播的帳號與頻道網址。
+1. **停站**：告知停播，`sudo systemctl stop streamtogether`，確認是 `inactive`。
+2. **備份**（root）：
+   - §11 的標準 mysqldump；
+   - 20.2 第 1 步的可改名還原備份；
+   - §12 的原始碼；
+   - 環境檔：`sudo install -m 0600 -o root -g root /etc/streamtogether/streamtogether.env "/var/lib/streamtogether/config-backups/streamtogether.env.$(date -u +%Y%m%dT%H%M%SZ)"`。
+3. **遷移**（新版程式、app 帳號）：
+
+   ```bash
+   cd "$STAGE"
+   E=/etc/streamtogether/streamtogether.env
+   sudo -u streamtogether "$PY" -m deploy.migrate_multiroom --env-file "$E" --check | tee /dev/stderr | summary
+   sudo -u streamtogether "$PY" -m deploy.migrate_multiroom --env-file "$E" --dry-run --slug '<帳號>=<網址>'
+   sudo -u streamtogether "$PY" -m deploy.migrate_multiroom --env-file "$E" --apply --plan <plan> \
+       --confirm-steps <pending_steps> --confirm-database streamtogether --slug '<帳號>=<網址>'
+   ```
+
+4. **授權**（root；帳號與資料庫名稱以環境檔的 `MYSQL_USER`、`MYSQL_DATABASE` 為準）：
+
+   ```bash
+   sudo mysql -e "GRANT DELETE ON streamtogether.channel_active_polls TO 'streamtogether'@'127.0.0.1';
+   GRANT DELETE ON streamtogether.channel_follows TO 'streamtogether'@'127.0.0.1';"
+   ```
+
+   再跑 `--check`，`status` 應為 `ready`。
+5. **更新程式**：依 §12 的允許清單更新 `/opt/streamtogether`，跑 `pip check`。
+6. **設定**（root；改之前已在第 2 步備份）：
+
+   ```bash
+   sudo "$PY" - <<'PY'
+   from dotenv import set_key
+   path = "/etc/streamtogether/streamtogether.env"
+   set_key(path, "MULTIROOM_ENABLED", "1", quote_mode="never")
+   set_key(path, "DEFAULT_CHANNEL_SLUG", "<Demo 主播的網址>", quote_mode="never")
+   print("已設定 MULTIROOM_ENABLED 與 DEFAULT_CHANNEL_SLUG；未顯示其他設定。")
+   PY
+   sudo chown root:streamtogether /etc/streamtogether/streamtogether.env
+   sudo chmod 0640 /etc/streamtogether/streamtogether.env
+   sudo -u streamtogether "$PY" -m deploy.check_config --env-file /etc/streamtogether/streamtogether.env
+   ```
+
+7. **啟動**：`sudo systemctl start streamtogether`，`curl --fail http://127.0.0.1:5000/health`。
+   - 看日誌：沒有「多房間（MySQL）尚未就緒」。
+   - 在部署電腦跑 `node deploy/smoke.mjs --url https://<網域> --require-turn --channel <Demo 主播的網址>`。
+8. **驗收**：兩位主播的人工驗收（`docs/MULTIROOM-MYSQL.md` 7.3），結果記到本文件「最新狀態」。
+
+**停損規則**：第 3～6 步任何一步不通過，都不要設 `MULTIROOM_ENABLED=1`。
+
+- 可以改用新版程式、`MULTIROOM_ENABLED=0` 啟動：新版在遷移一半的資料庫上照常以單房間運作。
+- 也可以照 §12 換回舊版。
+
+保留備份與工具輸出，再決定下一步。
+
+### 20.4 退路（三層）
+
+1. **改回單房間，不必還原資料庫**（約 1 秒中斷）：
+   1. 先備份環境檔（同 20.3 第 2 步）。
+   2. 用 `set_key` 把 `MULTIROOM_ENABLED` 改成 `0`，重新 `chown`、`chmod`，跑 `check_config`。
+   3. 確認沒有人在直播，然後 `restart`，跑 smoke（不帶 `--channel`）。
+
+   使用者會看到的變化：
+   - 首頁回到一張直播卡片；
+   - 頻道頁回 404，資料保留；
+   - 單房間聊天室顯示全站最新 50 則；
+   - 分享 QR 回到 `/watch`。
+
+   之後再開多房間不必 `reconcile`：新版程式在單房間時，寫入的資料也帶頻道。
+2. **換回舊版程式**：
+   - 依 §12 換回上一份 release，`MULTIROOM_ENABLED` 必須是 0；舊版的 `check_config` 也只接受 0。
+   - 舊版程式不帶頻道寫入，所以再開多房間前要：停站 → 新版 `--check`（應為 `needs_reconcile`）→ `--reconcile --plan <plan> --confirm-database streamtogether` → 設定 → 啟動。
+   - 沒有跑 `reconcile` 時，網站會拒絕以多房間啟動。
+3. **最壞情況：還原 mysqldump**（要另經同意）：
+   - **適用時機**：只用在 `reconcile` 修不好的損壞。**備份之後的寫入都會遺失。**
+   - **步驟**：
+     1. 停站，另存一份目前狀態的 dump，供事後調查。
+     2. root 把**可改名還原**的備份還原到新的資料庫，例如 `streamtogether_restore_<時間>`。
+     3. 核對筆數，依 §7 授權 app 帳號。
+     4. 備份環境檔，把 `MYSQL_DATABASE` 改成新庫。
+     5. 換回與這份資料相容的 release，以單房間啟動。
+   - **不要匯回目前的資料庫**：
+     - 會留下不一致的結構：dump 裡有 `DROP TABLE IF EXISTS` 與 `SET FOREIGN_KEY_CHECKS=0`，基礎表會被重建，但新表與帳本還留著。
+     - §11 的標準備份帶 `USE streamtogether`，會直接寫回正式庫。
+
+### 20.5 驗證範圍
+
+- **GitHub Actions**：PR #134 的 `mysql` job 用 `mysql:8.0.46`（和正式機同版）跑全部回歸。
+  - 18 個多房間測試檔改在 MySQL 上跑。
+  - 遷移工具的檢查、拒絕、中斷續跑、`--slug`、`reconcile`、啟動檢查、權限模型（DELETE 只開兩張表、不能建 trigger）、兩個頻道同時開投票，以及第 1、2 層退路，都有自動測試。
+  - 測試帳號的權限和正式環境相同。
+- **沒有做的事**：沒有對 L12 或正式 MySQL 執行任何指令。20.2 的演練與 20.3 的切換**待授權後執行**。
