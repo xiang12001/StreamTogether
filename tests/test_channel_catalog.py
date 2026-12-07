@@ -212,10 +212,16 @@ class ChannelCatalogTests(unittest.TestCase):
         self.assertEqual(len(self.store.channel_directory()), 4)
 
     def test_schema_enforces_foreign_keys_image_mime_and_image_size(self):
-        for sql, values in (("INSERT INTO channel_follows VALUES (?, ?, ?)", (999999, self.a["id"], "now")),
-                            ("INSERT INTO channel_profiles (channel_id, avatar, avatar_mime) VALUES (?, ?, ?)",
-                             (self.a["id"], b"jpeg", None)),
-                            ("INSERT INTO channel_profiles (channel_id, avatar, avatar_mime) VALUES (?, ?, ?)",
-                             (self.a["id"], b"a" * (IMAGE_LIMIT + 1), "image/jpeg"))):
-            with self.subTest(sql=sql), self.assertRaises((sqlite3.IntegrityError, pymysql.MySQLError)):
+        avatar = "INSERT INTO channel_profiles (channel_id, avatar, avatar_mime) VALUES (?, ?, ?)"
+        cover = "INSERT INTO channel_profiles (channel_id, cover, cover_mime) VALUES (?, ?, ?)"
+        # CHECK 只擋結果為 FALSE 的資料；NULL 的組合（有圖片沒有 MIME、沒有圖片卻有 MIME）也要被擋下。
+        for label, sql, values in (
+                ("follow-unknown-user", "INSERT INTO channel_follows VALUES (?, ?, ?)", (999999, self.a["id"], "now")),
+                ("avatar-without-mime", avatar, (self.a["id"], b"jpeg", None)),
+                ("avatar-too-large", avatar, (self.a["id"], b"a" * (IMAGE_LIMIT + 1), "image/jpeg")),
+                ("avatar-wrong-mime", avatar, (self.a["id"], b"jpeg", "image/png")),
+                ("cover-mime-without-image", cover, (self.a["id"], None, "image/jpeg")),
+                ("cover-empty", cover, (self.a["id"], b"", "image/jpeg"))):
+            with self.subTest(case=label), self.assertRaises((sqlite3.IntegrityError, pymysql.MySQLError)):
                 self.db.execute_as_app(sql, values)
+        self.db.execute_as_app(avatar, (self.a["id"], b"jpeg", "image/jpeg"))  # 合法的組合可以寫入

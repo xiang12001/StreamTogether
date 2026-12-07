@@ -292,7 +292,11 @@ class MultiroomMySQLMigrationTests(unittest.TestCase):
                     "UPDATE channel_profiles SET stream_title = REPEAT('a', 41)",
                     "UPDATE channels SET slug = 'Bad Slug' WHERE id = 2",
                     "UPDATE channels SET owner_user_id = NULL WHERE id = 2",
-                    "UPDATE channel_profiles SET category = 'unknown'"):
+                    "UPDATE channel_profiles SET category = 'unknown'",
+                    # CHECK 遇到 NULL 會放行：有圖片沒有 MIME、沒有圖片卻有 MIME 都要被擋下。
+                    "UPDATE channel_profiles SET avatar_mime = NULL",
+                    "UPDATE channel_profiles SET cover_mime = 'image/jpeg'",
+                    "UPDATE channel_profiles SET avatar_mime = 'image/png'"):
             with self.subTest(sql=sql), self.assertRaises(pymysql.MySQLError):
                 self.db.execute_as_app(sql)
 

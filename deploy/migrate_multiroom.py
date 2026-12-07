@@ -114,10 +114,14 @@ PROFILES_SQL = f"""CREATE TABLE channel_profiles (
     CONSTRAINT chk_channel_profiles_category CHECK (category IN
         ('just-chatting', 'gaming', 'music', 'education', 'technology', 'other')),
     CONSTRAINT chk_channel_profiles_avatar CHECK ((avatar IS NULL AND avatar_mime IS NULL)
-        OR (LENGTH(avatar) BETWEEN 1 AND 262144 AND avatar_mime = 'image/jpeg')),
+        OR (avatar IS NOT NULL AND LENGTH(avatar) BETWEEN 1 AND 262144
+            AND avatar_mime IS NOT NULL AND avatar_mime = 'image/jpeg')),
     CONSTRAINT chk_channel_profiles_cover CHECK ((cover IS NULL AND cover_mime IS NULL)
-        OR (LENGTH(cover) BETWEEN 1 AND 262144 AND cover_mime = 'image/jpeg'))
+        OR (cover IS NOT NULL AND LENGTH(cover) BETWEEN 1 AND 262144
+            AND cover_mime IS NOT NULL AND cover_mime = 'image/jpeg'))
 ) {TABLE_OPTIONS}"""
+# CHECK 只有結果是 FALSE 才擋下，結果是 NULL（未知）會放行：每個比較都先排除 NULL，
+# 讓「有圖片沒有 MIME」「沒有圖片卻有 MIME」都得到 FALSE（對應 SQLite 版的 typeof／IS NOT NULL）。
 
 FOLLOWS_SQL = f"""CREATE TABLE channel_follows (
     user_id BIGINT UNSIGNED NOT NULL,
