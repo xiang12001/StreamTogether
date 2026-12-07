@@ -412,7 +412,8 @@ def _count(cursor, sql, parameters=()):
 def _integrity(cursor, facts):
     """多房間需要的資料條件；只算筆數，不讀內容。"""
     result = {}
-    if "channels" in facts["tables"]:
+    # 結構不符的 channels（例如人工建立的同名表）不查欄位：狀態已是 conflict，交給人工處理。
+    if _table_state(facts, "channels") == "present":
         result["users_without_channel"] = _count(
             cursor, "SELECT COUNT(*) AS n FROM users AS u LEFT JOIN channels AS c ON c.owner_user_id = u.id "
             "WHERE c.id IS NULL")
@@ -524,7 +525,7 @@ def _other_connections(connection, database):
 
 def _estimates(cursor, facts):
     """--dry-run 的預估影響（唯讀）。"""
-    has_channels = "channels" in facts["tables"]
+    has_channels = _table_state(facts, "channels") == "present"
     result = {"legacy_channel_to_create": 0 if has_channels and _count(
         cursor, "SELECT COUNT(*) AS n FROM channels WHERE id = 1") else 1}
     result["channels_to_create"] = _count(
@@ -536,7 +537,7 @@ def _estimates(cursor, facts):
         else:
             result[key] = _count(cursor, f"SELECT COUNT(*) AS n FROM {table}")
     open_polls = "SELECT COUNT(*) AS n FROM polls AS p WHERE p.closed_at IS NULL"
-    if "channel_active_polls" in facts["tables"]:
+    if _table_state(facts, "channel_active_polls") == "present":
         open_polls += " AND NOT EXISTS (SELECT 1 FROM channel_active_polls AS a WHERE a.poll_id = p.id)"
     result["open_polls_to_map"] = _count(cursor, open_polls)
     return result
