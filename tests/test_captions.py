@@ -12,12 +12,11 @@ import unittest
 from uuid import uuid4
 
 from app import create_app, socketio
-import channel_migration
 from deploy import package_release
 from interactions import SlidingWindowLimiter
-import room_migration
 from rooms import RoomSocketIO
 from tests.helpers import csrf_from, login_user
+from tests.room_db import RoomDatabase
 
 
 NS = "/webrtc"
@@ -95,6 +94,9 @@ class CaptionScenarios:
         return {"stream_id": state["stream_id"], "seq": seq, "text": text, "final": final}
 
     def schema(self):
+        # 多房間版本的資料庫由 tests/room_db.py 建立（CI 的 MySQL job 是真的 MySQL）。
+        if getattr(self, "db", None) is not None:
+            return self.db.schema()
         with closing(sqlite3.connect(self.path)) as connection:
             return connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall()
 
@@ -318,11 +320,8 @@ class MultiroomCaptionTests(CaptionScenarios, unittest.TestCase):
         config = {"TESTING": True, "SECRET_KEY": "captions-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
                   "SQLITE_PATH": str(self.path), "WEBRTC_STUN_URLS": "",
                   "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
-        create_app(config)
-        channel_migration.apply(self.path, plan=channel_migration.check(self.path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(self.path, plan=room_migration.check(self.path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, "rooms")
+        config = self.db.migrated_config(config)
         self.app = create_app({**config, "MULTIROOM_ENABLED": True})
         self.registry = self.app.extensions["room_registry"]
         self.host_http = login_user(self.app, HOST_NAME)

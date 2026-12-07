@@ -11,11 +11,9 @@ import tempfile
 import unittest
 
 from app import create_app
-import channel_migration
-import channel_page_migration
 from deploy import package_release
-import room_migration
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -76,17 +74,13 @@ class MultiroomShareTests(ShareTestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.folder = Path(directory.name)
-        self.path = self.folder / "rooms.sqlite3"
-        create_app(config(self.path))
-
-    def migrate(self, *migrations):
-        for index, migration in enumerate(migrations):
-            migration.apply(self.path, plan=migration.check(self.path)["plan"],
-                            backup=self.folder / f"before-{index}.sqlite3")
+        self.db = RoomDatabase(self, self.folder)
+        self.config = self.db.config(config(self.folder / "rooms.sqlite3"))
+        create_app(self.config)
 
     def test_channel_page_watch_and_studio_share_the_fixed_channel_path(self):
-        self.migrate(channel_migration, room_migration, channel_page_migration)
-        app = create_app(config(self.path, MULTIROOM_ENABLED=True))
+        self.db.migrate(pages=True)
+        app = create_app({**self.config, "MULTIROOM_ENABLED": True})
         self.assertTrue(app.config["CHANNEL_PAGES_ENABLED"])
         host = login_user(app, "ShareHost")
         slug = host.get("/api/channel/me").get_json()["slug"]
@@ -103,8 +97,8 @@ class MultiroomShareTests(ShareTestCase):
                 self.assertIn(f'data-share-path="/channels/{slug}"', page)
 
     def test_rooms_without_channel_pages_do_not_offer_share(self):
-        self.migrate(channel_migration, room_migration)
-        app = create_app(config(self.path, MULTIROOM_ENABLED=True))
+        self.db.migrate()
+        app = create_app({**self.config, "MULTIROOM_ENABLED": True})
         self.assertFalse(app.config["CHANNEL_PAGES_ENABLED"])
         host = login_user(app, "ShareHost")
         slug = host.get("/api/channel/me").get_json()["slug"]

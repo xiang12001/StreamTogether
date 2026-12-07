@@ -1,40 +1,37 @@
-"""隔離 SQLite 的頻道資料、追蹤權限、並行寫入與輸入驗證。"""
+"""頻道資料、追蹤權限、並行寫入與輸入驗證。
+
+資料庫預設暫存 SQLite；CI 的 MySQL job 以 STREAMTOGETHER_TEST_ROOM_BACKEND=mysql 改用真的 MySQL（tests/room_db.py）。
+"""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 
-import channel_migration
-import channel_page_migration
-import room_migration
+import pymysql
+
 from channel_catalog import CATEGORIES, IMAGE_LIMIT, validate_details
 from channel_store import ChannelAccessError
-from database import SQLiteStore
+from tests.room_db import RoomDatabase
 from tests.test_pinned_thumbnail import EXIF, jpeg
 from thumbnail import clean_jpeg
 
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class ChannelCatalogTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.path = Path(self.temp.name) / "catalog-test.sqlite3"
-        self.store = SQLiteStore(self.path)
-        self.store.initialize(ROOT / "schema.sql")
+        self.db = RoomDatabase(self, self.temp.name, "catalog-test")
+        self.store = self.db.store()
         self.host = self.store.create_user("主播 A", "host-a", "dummy-test-only-hash")
         self.other = self.store.create_user("主播 B", "host-b", "dummy-test-only-hash")
         self.viewer = self.store.create_user("觀眾", "viewer", "dummy-test-only-hash")
         for key, user in (("a", self.host), ("b", self.other), ("v", self.viewer)):
             self.store.create_login_session(user["id"], key * 64, 9999999999)
-        for index, migration in enumerate((channel_migration, room_migration, channel_page_migration)):
-            migration.apply(self.path, plan=migration.check(self.path)["plan"],
-                            backup=Path(self.temp.name) / f"backup-{index}.sqlite3")
+        self.db.migrate(pages=True)
+        # MySQL 遷移完成後重新建立資料層，新帳號才會由程式建立頻道（SQLite 由 trigger 處理）。
+        self.store = self.db.store()
         self.a = self.store.own_channel("a" * 64)
         self.b = self.store.own_channel("b" * 64)
 
@@ -220,7 +217,5 @@ class ChannelCatalogTests(unittest.TestCase):
                              (self.a["id"], b"jpeg", None)),
                             ("INSERT INTO channel_profiles (channel_id, avatar, avatar_mime) VALUES (?, ?, ?)",
                              (self.a["id"], b"a" * (IMAGE_LIMIT + 1), "image/jpeg"))):
-            with closing(sqlite3.connect(self.path)) as connection:
-                connection.execute("PRAGMA foreign_keys = ON")
-                with self.assertRaises(sqlite3.IntegrityError):
-                    connection.execute(sql, values)
+            with self.subTest(sql=sql), self.assertRaises((sqlite3.IntegrityError, pymysql.MySQLError)):
+                self.db.execute_as_app(sql, values)

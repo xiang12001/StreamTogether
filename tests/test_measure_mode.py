@@ -5,14 +5,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import channel_migration
-import room_migration
 from app import create_app, socketio
 from deploy import package_release
 from live_info import (MEASURE_RECONNECT_LIMIT, MEASURE_RECONNECT_WINDOW_SECONDS, MEASURE_STATE_LIMIT,
                        MEASURE_STATE_WINDOW_SECONDS)
 from rooms import RoomSocketIO
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -193,11 +192,8 @@ class MeasureStateMultiroomTests(SocketHelpers, unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         path = Path(self.temp.name) / "rooms.sqlite3"
         base = config(path)
-        create_app(base)
-        channel_migration.apply(path, plan=channel_migration.check(path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(path, plan=room_migration.check(path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, "rooms")
+        base = self.db.migrated_config(base)
         self.app = create_app({**base, "MULTIROOM_ENABLED": True})
         self.registry = self.app.extensions["room_registry"]
         self.clients = []
