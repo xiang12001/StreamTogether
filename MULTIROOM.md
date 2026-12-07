@@ -1,5 +1,7 @@
 # 多直播間開發盤點與 PR1 驗收
 
+> **2026/12 更新**：正式 MySQL 也能開多房間了（PR #134）。設計與決定見 [docs/MULTIROOM-MYSQL.md](docs/MULTIROOM-MYSQL.md)，遷移、切換與退路見 `deploy/DEPLOY.md` 第 20 節。下文是當時的紀錄；其中「MySQL 多房間尚未實作」「啟用時拒絕 MySQL」的說法已不適用。
+
 以下保留 PR17 完成時的盤點。PR18 已新增可選用的 SQLite 多房間事件隔離、投票遷移及自動化驗收；最新實作與限制見 [ROOM-ISOLATION.md](ROOM-ISOLATION.md)，完整頻道介面仍由 PR19 接續。
 
 日期：2026/11/21。fetch 後確認遠端 main 為 `02c0df6`（PR #16）。本機原 main 為 `4d9fd04`；由最新 origin/main 建立 `feature/channel-schema-migration`，未移動 main、改寫歷史或合併。新增測試全部使用 TemporaryDirectory 中的 SQLite，沒有對既有 `instance/streamtogether.sqlite3` 套用遷移，沒有連線 Azure／正式 MySQL。

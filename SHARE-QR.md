@@ -21,10 +21,11 @@
 
 | 模式 | 觀看路徑 |
 |---|---|
-| 單房間（`MULTIROOM_ENABLED=0`，Demo 與正式環境） | `/watch` |
+| 單房間（`MULTIROOM_ENABLED=0`） | `/watch` |
 | 多房間，頻道頁已啟用（`CHANNEL_PAGES_ENABLED`） | `/channels/<slug>`（頻道固定網址） |
 | 多房間，頻道頁還沒啟用（只有 PR18 的房間） | 不顯示分享。這時只有 `/watch?channel=<slug>` 這種帶查詢參數的網址 |
 
+- 正式環境切換成多房間後（`deploy/DEPLOY.md` 第 20 節），分享的是頻道固定網址；已經印出或投影過的 `/watch` QR 會開到 `DEFAULT_CHANNEL_SLUG` 的頻道。
 - 用 `location.origin`，不用伺服器組的完整網址：經過 Caddy 反向代理時，瀏覽器網址列上的 `https://` 網域才是手機要開的網址。
 - 本機測試時 origin 是 `http://127.0.0.1:5004`，手機打不開是預期結果，提醒文字說的就是這件事。
 

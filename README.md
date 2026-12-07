@@ -1,5 +1,10 @@
 # StreamTogether
 
+## 多房間上正式 MySQL（PR #134）
+
+正式 MySQL 也能開多房間：以 `deploy/migrate_multiroom.py` 明確遷移（不建 trigger、可續跑、記錄版本與校驗），root 只對 `channel_active_polls`、`channel_follows` 授權 DELETE，再設定 `MULTIROOM_ENABLED=1` 與 `DEFAULT_CHANNEL_SLUG`。
+設計與決定見 [docs/MULTIROOM-MYSQL.md](docs/MULTIROOM-MYSQL.md)，切換步驟與三層退路見 `deploy/DEPLOY.md` 第 20 節。CI 的 `mysql` job 以 MySQL 8.0.46 跑全部多房間、遷移與退路的測試。本機開發仍用 SQLite 的三個遷移工具。
+
 ## PR18：多直播間事件隔離（本機開發）
 
 `feature/multiroom-isolation` 以尚未合併的 PR17 為基礎，新增每頻道 Socket.IO／WebRTC／聊天／互動狀態隔離及 rooms_v1 安全遷移。
