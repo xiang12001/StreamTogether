@@ -192,15 +192,31 @@ async function timeSamples(fetcher, count = 5) {
   return samples;
 }
 
-async function checkWebsocket(io) {
+// 多房間（docs/MULTIROOM-MYSQL.md）：網址的 ?channel= 指定頻道；沒有時由伺服器的預設頻道（DEFAULT_CHANNEL_SLUG）決定。
+// 規則與 channel_identity.canonicalize_slug 相同（保留字由伺服器拒絕）；不合規則的值當作沒有指定。
+const CHANNEL_SLUG = /^(?=.{3,48}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function channelFromLocation(location) {
+  try {
+    const value = new URLSearchParams(location?.search || "").get("channel");
+    return value && CHANNEL_SLUG.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkWebsocket(io, channel = null) {
   if (typeof io !== "function") return result(FAIL, "即時連線的程式沒有載入。");
-  const socket = io("/webrtc", { autoConnect: true, reconnection: false });
+  const socket = io("/webrtc", { autoConnect: true, reconnection: false, ...(channel ? { auth: { channel } } : {}) });
   try {
     const connected = await withTimeout(new Promise((resolve) => {
       socket.on("connect", () => resolve(true));
       socket.on("connect_error", () => resolve(false));
     }), 6000, false);
-    if (!connected) return result(FAIL, "連不上即時連線（Socket.IO）：聊天與直播都不能用。");
+    if (!connected) {
+      return result(FAIL, channel ? "連不上這個頻道的即時連線（Socket.IO）：請確認網址的 channel 是正確的頻道。"
+        : "連不上即時連線（Socket.IO）：聊天與直播都不能用。多房間時可以在網址加上 ?channel=頻道網址 再檢查一次。");
+    }
     // 先用 polling 連上，約 0.1～1 秒內升級成 WebSocket。
     await new Promise((resolve) => setTimeout(resolve, 1500));
     const transport = socket.io?.engine?.transport?.name;
@@ -369,7 +385,7 @@ export class ConnectionCheck {
       rtt = measured.rtt;
       return judgeServer(measured);
     });
-    await this.step("websocket", () => checkWebsocket(this.io));
+    await this.step("websocket", () => checkWebsocket(this.io, channelFromLocation(location)));
     let configuration = { iceServers: [] };
     let candidates = [];
     let relay = null;

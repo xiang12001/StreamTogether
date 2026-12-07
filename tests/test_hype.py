@@ -5,10 +5,9 @@ import tempfile
 import unittest
 
 from app import create_app, socketio
-import channel_migration
 from hype import DECAY_AFTER, DECAY_PER_SECOND, GAINS, MAX_LEVEL, THRESHOLDS, HypeState, gift_gain
-import room_migration
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 NS = "/webrtc"
@@ -170,11 +169,8 @@ class MultiroomHypeTests(HypeScenarios, unittest.TestCase):
         config = {"TESTING": True, "SECRET_KEY": "hype-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
                   "SQLITE_PATH": str(path), "WEBRTC_STUN_URLS": "",
                   "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
-        create_app(config)
-        channel_migration.apply(path, plan=channel_migration.check(path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(path, plan=room_migration.check(path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, "rooms")
+        config = self.db.migrated_config(config)
         app = create_app({**config, "MULTIROOM_ENABLED": True})
         self.registry = app.extensions["room_registry"]
         return app

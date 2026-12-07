@@ -9,11 +9,10 @@ import time
 import unittest
 
 from app import create_app, socketio
-import channel_migration
 from crowd import ACTIONS, CROWD_COLORS, MAX_LISTED, MAX_SIM_CHEERS, STATE_LIMIT, CrowdState, crowd_color
-import room_migration
 from rooms import using_room
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 NS = "/webrtc"
@@ -391,6 +390,9 @@ class CrowdScenarios:
         self.assertEqual(self.row_counts(), rows, "開關與統計都不寫資料庫")
 
     def row_counts(self):
+        # 多房間版本的資料庫由 tests/room_db.py 建立（CI 的 MySQL job 是真的 MySQL）。
+        if getattr(self, "db", None) is not None:
+            return self.db.table_counts()
         import sqlite3
         connection = sqlite3.connect(self.app.config["SQLITE_PATH"])
         try:
@@ -457,11 +459,8 @@ class MultiroomCrowdTests(CrowdScenarios, unittest.TestCase):
     def make_app(self):
         path = Path(self.temp.name) / "rooms.sqlite3"
         config = self.config(path)
-        create_app(config)
-        channel_migration.apply(path, plan=channel_migration.check(path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(path, plan=room_migration.check(path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, "rooms")
+        config = self.db.migrated_config(config)
         app = create_app({**config, "MULTIROOM_ENABLED": True})
         self.registry = app.extensions["room_registry"]
         return app

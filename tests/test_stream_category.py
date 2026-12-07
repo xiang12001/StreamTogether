@@ -6,12 +6,10 @@ import tempfile
 import unittest
 
 from app import create_app, socketio
-import channel_migration
-import channel_page_migration
-import room_migration
 from live_info import CATEGORY_LIMIT, CATEGORY_WINDOW_SECONDS, TITLE_LIMIT, TITLE_WINDOW_SECONDS
 from stream_categories import DEFAULT_STREAM_CATEGORY, STREAM_CATEGORIES, STREAM_CATEGORY_CODES, stream_category
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 NS = "/webrtc"
@@ -177,10 +175,9 @@ class MultiroomCategoryTests(unittest.TestCase):
         config = {"TESTING": True, "SECRET_KEY": "category-rooms-test-only-key", "DATABASE_BACKEND": "sqlite",
                   "SQLITE_PATH": str(path), "WEBRTC_STUN_URLS": "", "POLL_CHANGE_DELAY": None,
                   "STALE_POLL_RETRY_DELAY": None}
-        create_app(config)
-        # 頻道頁（/api/channels、頻道目錄）要另外套用 channel_page_migration。
-        for index, migration in enumerate((channel_migration, room_migration, channel_page_migration)):
-            migration.apply(path, plan=migration.check(path)["plan"], backup=Path(temp.name) / f"before-{index}.sqlite3")
+        # 頻道頁（/api/channels、頻道目錄）要另外完成 pages_v1。
+        self.db = RoomDatabase(self, temp.name)
+        config = self.db.migrated_config(config, pages=True)
         self.app = create_app({**config, "MULTIROOM_ENABLED": True, "CHANNEL_PAGES_ENABLED": True})
         self.http = [login_user(self.app, name) for name in ("HostA", "HostB")]
         self.channels = [client.get("/api/channel/me").get_json()["slug"] for client in self.http]

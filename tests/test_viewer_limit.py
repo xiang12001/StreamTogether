@@ -6,9 +6,8 @@ import tempfile
 import unittest
 
 from app import create_app, socketio
-import channel_migration
-import room_migration
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 from tools import stress_signaling
 
 
@@ -87,11 +86,8 @@ class MultiroomLimitTests(LimitScenarios, unittest.TestCase):
     def make_app(self, limit):
         path = Path(self.temp.name) / f"rooms{limit}.sqlite3"
         config = {**BASE, "SQLITE_PATH": str(path)}
-        create_app(config)
-        channel_migration.apply(path, plan=channel_migration.check(path)["plan"],
-                                backup=Path(self.temp.name) / f"before-channels{limit}.sqlite3")
-        room_migration.apply(path, plan=room_migration.check(path)["plan"],
-                             backup=Path(self.temp.name) / f"before-rooms{limit}.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, f"rooms{limit}")
+        config = self.db.migrated_config(config)
         app = create_app({**config, "MULTIROOM_ENABLED": True, "VIEWER_LIMIT": str(limit)})
         self.registry = app.extensions["room_registry"]
         owner = login_user(app, f"頻道{limit}")

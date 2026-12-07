@@ -1,19 +1,19 @@
-"""雙主播／雙群觀眾：真實 Socket.IO 事件，隔離 SQLite，不開實體影音。"""
+"""雙主播／雙群觀眾：真實 Socket.IO 事件，不開實體影音。
+
+資料庫預設是暫存 SQLite；CI 的 MySQL job 以 STREAMTOGETHER_TEST_ROOM_BACKEND=mysql 改用真的 MySQL（tests/room_db.py）。
+"""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
-import sqlite3
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 from app import create_app, socketio
-import channel_migration
-import room_migration
 from rooms import active_room, using_room
 from tests.helpers import csrf_from, login_user
+from tests.room_db import RoomDatabase
 from tests.test_pinned_thumbnail import jpeg
 
 
@@ -26,15 +26,10 @@ class MultiroomTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.path = Path(self.temp.name) / "rooms.sqlite3"
-        self.config = {"TESTING": True, "SECRET_KEY": "rooms-test-only-dummy-key",
-                       "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(self.path),
-                       "WEBRTC_STUN_URLS": "", "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
-        create_app(self.config)
-        channel_migration.apply(self.path, plan=channel_migration.check(self.path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(self.path, plan=room_migration.check(self.path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name)
+        self.config = self.db.migrated_config({
+            "TESTING": True, "SECRET_KEY": "rooms-test-only-dummy-key",
+            "WEBRTC_STUN_URLS": "", "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None})
         self.app = create_app({**self.config, "MULTIROOM_ENABLED": True})
         self.registry = self.app.extensions["room_registry"]
         self.http = [login_user(self.app, name) for name in ("HostA", "HostB", "ViewerA", "ViewerB")]
@@ -205,9 +200,8 @@ class MultiroomTests(unittest.TestCase):
         self.assertEqual(self.received(chats[1], namespace=CHAT), [])
         self.assertEqual(self.send(self.viewers[1], "gift:sync")["balance"], 1000)
         self.assertEqual(self.send(self.viewers[1], "gift:sync")["leaderboard"]["entries"], [])
-        with closing(sqlite3.connect(self.path)) as connection:
-            row = connection.execute("SELECT channel_id, receiver_id, price FROM gift_transactions").fetchone()
-            self.assertEqual(row, (self.context(0).channel_id, self.context(0).owner_user_id, 10))
+        row = self.db.rows("SELECT channel_id, receiver_id, price FROM gift_transactions")[0]
+        self.assertEqual(row, (self.context(0).channel_id, self.context(0).owner_user_id, 10))
         same_account_other_room = self.connect(1, 2)
         first = self.send(self.viewers[0], "points:claim")
         second = self.send(same_account_other_room, "points:claim")
@@ -344,10 +338,9 @@ class MultiroomTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             gifts = list(pool.map(lambda i: self.send(self.viewers[i], "gift:send", {"gift": "rose"}), range(2)))
         self.assertTrue(all(result["ok"] for result in gifts), gifts)
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM channel_active_polls").fetchone()[0], 2)
-            self.assertEqual(connection.execute("SELECT COUNT(DISTINCT channel_id) FROM gift_transactions").fetchone()[0], 2)
-            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(self.db.rows("SELECT COUNT(*) FROM channel_active_polls")[0][0], 2)
+        self.assertEqual(self.db.rows("SELECT COUNT(DISTINCT channel_id) FROM gift_transactions")[0][0], 2)
+        self.assertEqual(self.db.foreign_key_problems(), [])
 
     def test_queued_operation_after_disconnect_is_rejected(self):
         client = self.connect(0, 2, CHAT)
@@ -425,7 +418,9 @@ class MultiroomTests(unittest.TestCase):
         self.connect(1)
 
     def test_startup_refuses_mysql_and_unmigrated_database_before_store_creation(self):
-        for config in ({"DATABASE_BACKEND": "mysql"}, {"SQLITE_PATH": str(Path(self.temp.name) / "missing.sqlite3")}):
+        # 沒有連線設定的 MySQL、不存在的 SQLite：都在建立 store 之前拒絕（不會順便補結構）。
+        for config in ({"DATABASE_BACKEND": "mysql", "MYSQL_USER": "", "MYSQL_PASSWORD": ""},
+                       {"DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(Path(self.temp.name) / "missing.sqlite3")}):
             with self.subTest(config=config), patch("app.create_store", side_effect=AssertionError("must not initialize")):
                 with self.assertRaises(RuntimeError):
                     create_app({**self.config, "MULTIROOM_ENABLED": True, **config})

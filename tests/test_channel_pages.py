@@ -18,6 +18,7 @@ import channel_migration
 import channel_page_migration
 import room_migration
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 from tests.test_pinned_thumbnail import jpeg
 
 
@@ -160,16 +161,12 @@ class ChannelPagesTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.path = Path(self.temp.name) / "pages.sqlite3"
-        self.config = {"TESTING": True, "SECRET_KEY": "pages-test-only-dummy-key",
-                       "DATABASE_BACKEND": "sqlite", "SQLITE_PATH": str(self.path),
-                       "MULTIROOM_ENABLED": False, "DEFAULT_CHANNEL_SLUG": None,
-                       "WEBRTC_STUN_URLS": "", "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
-        create_app(self.config)
-        for name, migration in (("channels", channel_migration), ("rooms", room_migration),
-                                ("pages", channel_page_migration)):
-            migration.apply(self.path, plan=migration.check(self.path)["plan"],
-                            backup=Path(self.temp.name) / ("before-" + name + ".sqlite3"))
+        # 資料庫預設暫存 SQLite；CI 的 MySQL job 改用真的 MySQL（tests/room_db.py）。
+        self.db = RoomDatabase(self, self.temp.name, "pages")
+        self.config = self.db.migrated_config({
+            "TESTING": True, "SECRET_KEY": "pages-test-only-dummy-key", "MULTIROOM_ENABLED": False,
+            "DEFAULT_CHANNEL_SLUG": None, "WEBRTC_STUN_URLS": "", "POLL_CHANGE_DELAY": None,
+            "STALE_POLL_RETRY_DELAY": None}, pages=True)
         self.app = create_app({**self.config, "MULTIROOM_ENABLED": True})
         self.registry = self.app.extensions["room_registry"]
         self.http = [login_user(self.app, name) for name in ("PageHostA", "PageHostB", "PageViewer")]
@@ -548,10 +545,8 @@ class ChannelPagesTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 token_hash = self.login_hash(self.http[user])
                 if reason == "expired":
-                    with closing(sqlite3.connect(self.path)) as connection:
-                        connection.execute("UPDATE auth_sessions SET expires_at = 0 WHERE token_hash = ?",
+                    self.db.execute_as_app("UPDATE auth_sessions SET expires_at = 0 WHERE token_hash = ?",
                                            (token_hash,))
-                        connection.commit()
                 else:
                     store.revoke_login_session(token_hash)
                 original = store.channel_details(self.channels[user])
@@ -722,14 +717,12 @@ class ChannelPagesTests(unittest.TestCase):
             self.assertEqual(self.guest.get("/channels/" + slug + "/media/avatar").status_code, 404)
 
     def test_old_account_chat_and_point_rows_survive_profile_and_follow_updates(self):
-        with closing(sqlite3.connect(self.path)) as connection:
-            before = connection.execute("SELECT id, username, password_hash, points FROM users ORDER BY id").fetchall()
+        users = "SELECT id, username, password_hash, points FROM users ORDER BY id"
+        before = self.db.rows(users)
         self.update_profile()
         self.assertEqual(self.follow().status_code, 302)
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("SELECT id, username, password_hash, points FROM users ORDER BY id")
-                             .fetchall(), before)
-            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(self.db.rows(users), before)
+        self.assertEqual(self.db.foreign_key_problems(), [])
 
 
 if __name__ == "__main__":

@@ -6,12 +6,11 @@ import re
 import tempfile
 import unittest
 
-import channel_migration
-import room_migration
 from app import create_app, socketio
 from live_info import AR_STATE_LIMIT, AR_STATE_WINDOW_SECONDS
 from rooms import RoomSocketIO
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -215,11 +214,8 @@ class ArStateMultiroomTests(SocketHelpers, unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         path = Path(self.temp.name) / "rooms.sqlite3"
         config = page_config(path)
-        create_app(config)
-        channel_migration.apply(path, plan=channel_migration.check(path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(path, plan=room_migration.check(path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, "rooms")
+        config = self.db.migrated_config(config)
         self.app = create_app({**config, "MULTIROOM_ENABLED": True})
         self.registry = self.app.extensions["room_registry"]
         self.clients = []

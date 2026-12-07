@@ -500,3 +500,24 @@ test("頭像備援不依賴頻道名稱第一個字元是否可見", () => {
     assert.equal(nodes(card).some((node) => node.tag === "img"), false);
   }
 });
+
+test("預設的計時器以原生方式呼叫：瀏覽器的 setTimeout／clearTimeout 不能掛在別的物件上", () => {
+  const original = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const calls = [];
+  // 模擬瀏覽器：this 是其他物件時丟出 Illegal invocation（Node 的計時器不檢查，所以原本的測試抓不到）。
+  const strict = (name) => function strictTimer() {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+    calls.push(name);
+    return name === "setTimeout" ? 1 : undefined;
+  };
+  globalThis.setTimeout = strict("setTimeout");
+  globalThis.clearTimeout = strict("clearTimeout");
+  try {
+    const controller = new DirectoryController({ document: { visibilityState: "visible" }, location: { search: "" } });
+    controller.start();
+    controller.stop();
+  } finally {
+    Object.assign(globalThis, original);
+  }
+  assert.deepEqual(calls, ["clearTimeout", "setTimeout", "clearTimeout"]);
+});

@@ -19,6 +19,7 @@ ROOT_FILES = ("AGENTS.md", "README.md", "app.py", "auth.py", "chat.py", "databas
               "live_info.py", "LIVE-INFO.md", "thumbnail.py", "PINNED-THUMBNAIL.md",
               "PIP-CAMERA.md",
               "channel_identity.py", "channel_store.py", "channel_migration.py", "MULTIROOM.md",
+              "storage_errors.py",
               "rooms.py", "room_migration.py", "ROOM-ISOLATION.md",
               "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "CHANNEL-PAGES.md",
               "captions.py", "CAPTIONS.md",
@@ -45,13 +46,15 @@ DEPLOY_FILES = ("__init__.py", "README.md", "DEPLOY.md", "setup.sh", "Caddyfile"
                 "backup_sqlite.py", "init_mysql.py", "migrate_sqlite_to_mysql.py",
                 "coturn/turnserver.conf.example", "coturn/PORTS.md",
                 "migrate_gifts.py", "rollback_gifts.py",
-                "migrate_points_superchat.py", "rollback_points_superchat.py", "migrate_interactions.py")
+                "migrate_points_superchat.py", "rollback_points_superchat.py", "migrate_interactions.py",
+                # 多房間 MySQL 遷移（docs/MULTIROOM-MYSQL.md）。
+                "migrate_multiroom.py")
 
 # 正式封裝不攜帶測試、開發指南或重新封裝工具；新增網站資源時須同步維護清單。
 PRODUCTION_ROOT_FILES = ("app.py", "auth.py", "chat.py", "database.py", "check.py", "gifts.py", "webrtc.py", "turn.py",
                          "interactions.py", "interaction_store.py", "latency.py", "quality.py",
                          "live_info.py", "thumbnail.py", "channel_identity.py", "channel_store.py", "rooms.py",
-                         "room_migration.py", "channel_migration.py",
+                         "room_migration.py", "channel_migration.py", "storage_errors.py",
                          "channel_catalog.py", "channel_pages.py", "channel_page_migration.py", "captions.py",
                          "cohost.py", "connection_stats.py", "audience.py", "songs.py", "hype.py", "stream_categories.py", "latency_modes.py",
                          "crowd.py",

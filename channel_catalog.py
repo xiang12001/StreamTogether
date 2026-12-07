@@ -7,6 +7,7 @@ import unicodedata
 
 from channel_identity import canonicalize_slug, validate_display_name
 from channel_store import ChannelAccessError
+from storage_errors import retry_conflicts
 
 
 CATEGORIES = ("just-chatting", "gaming", "music", "education", "technology", "other")
@@ -103,6 +104,7 @@ class CatalogStoreMixin:
         if cursor.fetchone() is None:
             self._execute(cursor, "INSERT INTO channel_profiles (channel_id) VALUES (?)", (channel_id,))
 
+    @retry_conflicts
     def update_channel_details(self, token_hash, slug, display_name, description,
                                stream_title, stream_description, category, tags):
         slug = canonicalize_slug(slug)
@@ -120,6 +122,7 @@ class CatalogStoreMixin:
                           (token_hash, int(time.time()), channel_id))
             return self._catalog_row(cursor.fetchone())
 
+    @retry_conflicts
     def set_channel_image(self, token_hash, slug, kind, data, mime):
         slug = canonicalize_slug(slug)
         if not isinstance(kind, str) or kind not in {"avatar", "cover"}:
@@ -149,6 +152,7 @@ class CatalogStoreMixin:
             row = cursor.fetchone()
             return (bytes(row[kind]), row[kind + "_mime"]) if row is not None and row[kind] is not None else None
 
+    @retry_conflicts
     def set_channel_follow(self, token_hash, slug, following):
         slug = canonicalize_slug(slug)
         if not isinstance(following, bool):

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  ConnectionCheck, FAIL, ITEMS, OK, WARN, checkDevice, clockOffset, detectBrowser, judgeBandwidth, judgeBrowser, judgeCandidates, judgeRtt, judgeSecure,
+  ConnectionCheck, FAIL, ITEMS, OK, WARN, channelFromLocation, checkDevice, clockOffset, detectBrowser, judgeBandwidth, judgeBrowser, judgeCandidates, judgeRtt, judgeSecure,
   judgeServer, judgeTransport, parseCandidate, summary,
 } from "../static/js/check.js";
 
@@ -138,4 +138,37 @@ test("整體結論：有紅燈先處理；只有黃燈說明；全綠可以開�
   const failed = summary([{ level: FAIL }, { level: WARN }, { level: OK }]);
   assert.equal(failed.level, FAIL);
   assert.match(failed.text, /1 項不通過、1 項要注意/);
+});
+
+test("多房間：網址的 ?channel= 讓即時連線檢查綁定那個頻道；沒有時交給伺服器的預設頻道", async () => {
+  assert.equal(channelFromLocation({ search: "?channel=demo-host" }), "demo-host");
+  assert.equal(channelFromLocation({ search: "?x=1&channel=ch-0123456789abcdef" }), "ch-0123456789abcdef");
+  for (const search of ["", "?channel=", "?channel=Demo", "?channel=-demo", "?channel=de", "?channel=a%2Fb",
+    "?channel=" + "a".repeat(49)]) {
+    assert.equal(channelFromLocation({ search }), null, search);
+  }
+  assert.equal(channelFromLocation(undefined), null);
+  const calls = [];
+  const io = (path, options) => {
+    calls.push({ path, options });
+    const handlers = {};
+    queueMicrotask(() => handlers.connect_error?.());
+    return { on: (event, handler) => { handlers[event] = handler; }, disconnect() {} };
+  };
+  const canvas = { getContext: () => ({}), captureStream: () => ({ getTracks: () => [] }) };
+  const video = { async play() { throw new Error("play unavailable"); } };
+  const doc = { createElement: (tag) => tag === "canvas" ? canvas : video };
+  for (const [search, auth] of [["?channel=demo-host", { channel: "demo-host" }], ["", undefined]]) {
+    calls.length = 0;
+    const check = new ConnectionCheck({}, {
+      doc, io, fetcher: async () => { throw new Error("unavailable"); },
+      location: { protocol: "https:", hostname: "example.test", search },
+    });
+    await check.run();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].path, "/webrtc");
+    assert.deepEqual(calls[0].options.auth, auth);
+    assert.equal(check.results.get("websocket").level, FAIL);
+    assert.match(check.results.get("websocket").text, auth ? /這個頻道/ : /\?channel=/);
+  }
 });

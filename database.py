@@ -8,9 +8,12 @@ import time
 
 import pymysql
 
+from channel_identity import new_channel_slug, validate_display_name
 from interaction_store import InteractionStoreMixin, REMOVED_MESSAGE
 from channel_store import ChannelStoreMixin
 from channel_catalog import CatalogStoreMixin
+# StorageError 定義在 storage_errors.py；這裡重新匯出，既有的 from database import StorageError 照常可用。
+from storage_errors import StorageConflict, StorageError, retry_conflicts
 
 
 HISTORY_LIMIT = 50
@@ -39,10 +42,6 @@ MYSQL_ADD_GIFT_MESSAGE = (
     "ADD CONSTRAINT chk_gift_transactions_message "
     "CHECK (message IS NULL OR CHAR_LENGTH(message) BETWEEN 1 AND 50)"
 )
-
-
-class StorageError(RuntimeError):
-    """對外只回傳不含連線憑證的儲存錯誤。"""
 
 
 class DuplicateUsername(ValueError):
@@ -87,9 +86,16 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
     # SQLite 的 BEGIN IMMEDIATE 已鎖住整個資料庫寫入；MySQL 需要逐列鎖。
     row_lock = ""
     errors = (sqlite3.Error,)
+    # 多房間的 MySQL 不建 trigger（docs/MULTIROOM-MYSQL.md 3.4）：channels_v1 完成後由程式建立新帳號的頻道，
+    # 並替沒帶頻道的禮物、投票補上收禮者／主播的頻道。SQLite 由 channel_migration 的 trigger 處理，維持 False。
+    provisions_channels = False
 
     def _sql(self, statement):
         return statement.replace("?", self.placeholder)
+
+    def _is_retryable(self, error):
+        """可以整筆重試的鎖衝突；SQLite 以 BEGIN IMMEDIATE 排隊，沒有這種情況。"""
+        return False
 
     @contextmanager
     def _connection(self, write=False, snapshot=False):
@@ -111,9 +117,12 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 connection.commit()
             elif snapshot:
                 connection.rollback()
-        except self.errors:
+        except self.errors as error:
             if transaction:
                 connection.rollback()
+            if self._is_retryable(error):
+                # 交易已整筆回滾；寫入方法以 retry_conflicts 整筆重試（storage_errors.py）。
+                raise StorageConflict("資料庫暫時忙碌，請稍後再試。") from None
             # 不讓驅動程式的錯誤訊息／例外鏈洩漏主機、帳密或 SQL 參數。
             raise StorageError("資料庫操作失敗，請檢查本機資料庫設定。") from None
         except BaseException:
@@ -134,20 +143,29 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
     def _execute(self, cursor, statement, parameters=()):
         return cursor.execute(self._sql(statement), parameters)
 
+    @retry_conflicts
     def create_user(self, username, username_key, password_hash):
+        created_at = _timestamp()
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             try:
                 self._execute(
                     cursor,
                     "INSERT INTO users (username, username_key, password_hash, created_at) "
                     "VALUES (?, ?, ?, ?)",
-                    (username, username_key, password_hash, _timestamp()),
+                    (username, username_key, password_hash, created_at),
                 )
             except self.errors as error:
                 if self._is_duplicate(error):
                     raise DuplicateUsername("此帳號名稱已被使用。") from None
                 raise
-            return {"id": cursor.lastrowid, "username": username}
+            user_id = cursor.lastrowid
+            if self.provisions_channels:
+                # 取代 SQLite 的 channels_provision_user trigger：同一交易建立頻道，失敗則整筆註冊回滾。
+                # 帳號名稱只有文字、數字與底線，一定是合法的頻道名稱；slug 是隨機公開代號。
+                self._execute(cursor, "INSERT INTO channels (owner_user_id, slug, display_name, created_at) "
+                              "VALUES (?, ?, ?, ?)",
+                              (user_id, new_channel_slug(), validate_display_name(username), created_at))
+            return {"id": user_id, "username": username}
 
     def find_user_by_key(self, username_key):
         with self._connection() as connection, self._cursor(connection) as cursor:
@@ -158,6 +176,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
             row = cursor.fetchone()
             return dict(row) if row is not None else None
 
+    @retry_conflicts
     def create_login_session(self, user_id, token_hash, expires_at):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             self._execute(
@@ -182,6 +201,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
             row = cursor.fetchone()
             return dict(row) if row is not None else None
 
+    @retry_conflicts
     def revoke_login_session(self, token_hash):
         if not token_hash:
             return
@@ -215,6 +235,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 result.append(message)
             return result
 
+    @retry_conflicts
     def save_message(self, token_hash, content, *, channel_id=None):
         """以資料庫驗證有效登入，再原子寫入帳號名稱，避免登出後沿用舊 socket。"""
         if not token_hash:
@@ -291,6 +312,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
             return None
         return {"id": row["id"], "username": row["username"], "points": int(row["points"])}
 
+    @retry_conflicts
     def claim_daily_points(self, token_hash, *, claim_date, amount=DAILY_CLAIM_POINTS, now=None):
         """同一筆交易內：驗證登入 → 寫入領點紀錄 → 加點，只 commit 一次。
 
@@ -331,6 +353,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 "balance": balance, "created_at": created_at,
             }
 
+    @retry_conflicts
     def spend_points(self, token_hash, amount, now=None):
         """點歌（#57）：同一筆交易內驗證登入、條件式扣點，與送禮相同的做法；不寫紀錄表、不改資料表結構。
 
@@ -351,6 +374,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 raise GiftError("INSUFFICIENT_POINTS", "餘額不足。", user["points"])
             return {"user_id": user["id"], "username": user["username"], "balance": user["points"] - amount}
 
+    @retry_conflicts
     def refund_points(self, user_id, amount):
         """點歌被跳過或停播沒唱到時退點（#57）；回傳退點後的餘額，帳號不存在時回傳 None。"""
         if type(user_id) is not int or type(amount) is not int or amount <= 0:
@@ -362,6 +386,7 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
             self._execute(cursor, "SELECT points FROM users WHERE id = ?", (user_id,))
             return int(cursor.fetchone()["points"])
 
+    @retry_conflicts
     def send_gift(self, token_hash, *, gift_code, price, stream_id, receiver_id, message=None, now=None,
                   channel_id=None):
         """同一筆交易內：驗證登入 → 條件式扣點 → 寫入送禮紀錄（含留言），只 commit 一次。
@@ -400,13 +425,19 @@ class DatabaseStore(ChannelStoreMixin, InteractionStoreMixin, CatalogStoreMixin)
                 raise GiftError("INSUFFICIENT_POINTS", "餘額不足，無法送出這個禮物。", sender["points"])
             self._execute(cursor, "SELECT points FROM users WHERE id = ?", (sender["id"],))
             balance = int(cursor.fetchone()["points"])
+            columns, values = "", ""
+            extra = ()
+            if channel_id is not None:
+                columns, values, extra = ", channel_id", ", ?", (channel_id,)
+            elif self.provisions_channels:
+                # 單房間寫入（MULTIROOM_ENABLED=0）也記錄收禮者的頻道，取代 SQLite 的 channels_scope trigger。
+                columns, values = ", channel_id", ", (SELECT id FROM channels WHERE owner_user_id = ?)"
+                extra = (receiver_id,)
             self._execute(
                 cursor,
                 "INSERT INTO gift_transactions (stream_id, sender_id, receiver_id, gift_code, "
-                "price, balance_after, created_at, message" + (", channel_id" if channel_id is not None else "")
-                + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?" + (", ?" if channel_id is not None else "") + ")",
-                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at, message)
-                + ((channel_id,) if channel_id is not None else ()),
+                "price, balance_after, created_at, message" + columns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?" + values + ")",
+                (stream_id, sender["id"], receiver_id, gift_code, price, balance, created_at, message) + extra,
             )
             return {
                 "id": cursor.lastrowid, "sender_id": sender["id"], "username": sender["username"],
@@ -582,6 +613,21 @@ class MySQLStore(DatabaseStore):
     def _is_duplicate(self, error):
         return isinstance(error, pymysql.IntegrityError) and error.args[0] == 1062
 
+    def _is_retryable(self, error):
+        # 1213：死鎖；1205：等鎖逾時。InnoDB 已回滾（或由 _connection 回滾）整筆交易，可以整筆重試。
+        return bool(error.args) and error.args[0] in (1205, 1213)
+
+    def _channels_migrated(self):
+        """channels_v1 是否已由 deploy.migrate_multiroom 完成（帳本有完成紀錄）；只讀。"""
+        with self._connection() as connection, self._cursor(connection) as cursor:
+            self._execute(cursor, "SELECT COUNT(*) AS total FROM INFORMATION_SCHEMA.TABLES "
+                          "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'multiroom_schema_steps'",
+                          (self.options["database"],))
+            if not cursor.fetchone()["total"]:
+                return False
+            self._execute(cursor, "SELECT step FROM multiroom_schema_steps WHERE step = 'channels_v1'")
+            return cursor.fetchone() is not None
+
     def initialize(self, schema_path):
         # MySQL DDL 會隱式 commit，先驗證全部已存在的表，才進行只增不刪的 DDL。
         with self._connection() as connection, self._cursor(connection) as cursor:
@@ -631,6 +677,8 @@ class MySQLStore(DatabaseStore):
                 # 舊送禮紀錄的留言維持 NULL；只新增欄位與 CHECK。
                 cursor.execute(MYSQL_ADD_GIFT_MESSAGE)
             connection.commit()
+        # 不論 MULTIROOM_ENABLED 是多少：遷移完成後，單房間的寫入也要帶頻道，之後再開多房間就不必 reconcile。
+        self.provisions_channels = self._channels_migrated()
 
 
 def create_store(config, base_dir):

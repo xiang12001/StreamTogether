@@ -100,8 +100,11 @@ export function renderChannelCard(document, item, origin) {
 }
 
 export class DirectoryController {
-  constructor({ document, location, fetcher = globalThis.fetch, delay = 15000,
-                schedule = setTimeout, cancel = clearTimeout }) {
+  // 預設值包一層再呼叫：瀏覽器的 setTimeout／clearTimeout 掛在別的物件上呼叫（this.schedule(...)）
+  // 會丟出 Illegal invocation，自動更新就不會發生（Node 不檢查，所以只有瀏覽器會出錯）。
+  constructor({ document, location, fetcher = (...args) => globalThis.fetch(...args), delay = 15000,
+                schedule = (callback, ms) => globalThis.setTimeout(callback, ms),
+                cancel = (timer) => globalThis.clearTimeout(timer) }) {
     Object.assign(this, { document, location, fetcher, delay, schedule, cancel });
     this.active = false;
     this.pending = null;

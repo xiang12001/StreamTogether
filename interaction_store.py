@@ -3,6 +3,8 @@
 import time
 from datetime import datetime, timezone
 
+from storage_errors import retry_conflicts
+
 
 REMOVED_MESSAGE = "此留言已由主播移除"
 
@@ -32,6 +34,7 @@ class InteractionStoreMixin:
             raise InteractionError("AUTH_REQUIRED", "登入已失效，請重新登入。")
         return user
 
+    @retry_conflicts
     def moderate_message(self, token_hash, moderator_id, message_id, *, channel_id=None):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             self._interaction_user(cursor, token_hash, moderator_id)
@@ -71,6 +74,7 @@ class InteractionStoreMixin:
             raise InteractionError("MESSAGE_DELETED", "這則留言已被移除，不能置頂。")
         return message
 
+    @retry_conflicts
     def create_poll(self, token_hash, host_id, stream_id, question, options, *, channel_id=None):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             self._interaction_user(cursor, token_hash, host_id)
@@ -78,25 +82,37 @@ class InteractionStoreMixin:
             if channel_id is None:
                 self._execute(cursor, "SELECT id FROM polls WHERE active_slot = 1" + self.row_lock)
             else:
-                self._execute(cursor, "SELECT poll_id FROM channel_active_polls WHERE channel_id = ?"
-                              + self.row_lock, (channel_id,))
+                # 加鎖順序固定：上面的 _channel_owner 已鎖住這個頻道的列，同一頻道的建立會依序執行。
+                # 這裡不對「可能不存在的列」加鎖：MySQL 會改鎖間隙，兩個頻道同時開投票時可能互相等待而死鎖。
+                # 萬一仍有重複，channel_active_polls 的主鍵會擋下，下面回報 POLL_ACTIVE。
+                self._execute(cursor, "SELECT poll_id FROM channel_active_polls WHERE channel_id = ?", (channel_id,))
             if cursor.fetchone() is not None:
                 raise InteractionError("POLL_ACTIVE", "請先結束目前的投票。")
             if channel_id is None:
-                self._execute(cursor, "INSERT INTO polls (stream_id, host_user_id, question, created_at, active_slot) "
-                              "VALUES (?, ?, ?, ?, 1)", (stream_id, host_id, question, timestamp()))
+                # MySQL 遷移後的單房間寫入也記錄主播的頻道（取代 SQLite 的 channels_scope trigger）。
+                fill = self.provisions_channels
+                self._execute(cursor, "INSERT INTO polls (stream_id, host_user_id, question, created_at, active_slot"
+                              + (", channel_id" if fill else "") + ") VALUES (?, ?, ?, ?, 1"
+                              + (", (SELECT id FROM channels WHERE owner_user_id = ?)" if fill else "") + ")",
+                              (stream_id, host_id, question, timestamp()) + ((host_id,) if fill else ()))
             else:
                 self._execute(cursor, "INSERT INTO polls (stream_id, host_user_id, question, created_at, active_slot, channel_id) "
                               "VALUES (?, ?, ?, ?, NULL, ?)", (stream_id, host_id, question, timestamp(), channel_id))
             poll_id = cursor.lastrowid
             if channel_id is not None:
-                self._execute(cursor, "INSERT INTO channel_active_polls (channel_id, poll_id) VALUES (?, ?)",
-                              (channel_id, poll_id))
+                try:
+                    self._execute(cursor, "INSERT INTO channel_active_polls (channel_id, poll_id) VALUES (?, ?)",
+                                  (channel_id, poll_id))
+                except self.errors as error:
+                    if self._is_duplicate(error):
+                        raise InteractionError("POLL_ACTIVE", "請先結束目前的投票。") from None
+                    raise
             for index, label in enumerate(options, 1):
                 self._execute(cursor, "INSERT INTO poll_options (poll_id, option_id, label) VALUES (?, ?, ?)",
                               (poll_id, index, label))
         return poll_id
 
+    @retry_conflicts
     def vote_poll(self, token_hash, poll_id, option_id, stream_id, *, channel_id=None):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             user = self._interaction_user(cursor, token_hash)
@@ -121,6 +137,7 @@ class InteractionStoreMixin:
                           "VALUES (?, ?, ?, ?)", (poll_id, user["id"], option_id, timestamp()))
             self._execute(cursor, "UPDATE polls SET version = version + 1 WHERE id = ?", (poll_id,))
 
+    @retry_conflicts
     def close_poll(self, token_hash, host_id, poll_id, stream_id, *, channel_id=None):
         with self._connection(write=True) as connection, self._cursor(connection) as cursor:
             self._interaction_user(cursor, token_hash, host_id)
@@ -137,6 +154,7 @@ class InteractionStoreMixin:
                 self._execute(cursor, "DELETE FROM channel_active_polls WHERE channel_id = ? AND poll_id = ?",
                               (channel_id, poll_id))
 
+    @retry_conflicts
     def close_stale_polls(self, active_stream_id=None, *, channel_id=None, all_channels=False):
         """停播、主播斷線或程式重啟時結束舊題目，結果保留，不清空任何投票紀錄；回傳結束的題數。"""
         if all_channels and channel_id is not None:

@@ -43,6 +43,93 @@ jobs:
           python -m pip check
           timeout --signal=TERM --kill-after=10s 15m python -m unittest discover -s tests -v
 
+  mysql:
+    # 多房間、遷移與退路的測試在真的 MySQL 上執行（docs/MULTIROOM-MYSQL.md 7.1）；版本與正式機相同。
+    # 只使用這個 job 的暫時容器與這次執行才產生的測試帳號，不放任何正式資料，也不使用 GitHub Secrets。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          # 只在這次 job 的暫時容器內有效的測試值，不是任何部署可用的密碼。
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-only-root-password --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      TEST_MYSQL_HOST: 127.0.0.1
+      TEST_MYSQL_PORT: '3306'
+      TEST_MYSQL_ADMIN_USER: root
+      TEST_MYSQL_ADMIN_PASSWORD: ci-only-root-password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Show the MySQL server settings
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import pymysql
+          connection = pymysql.connect(host="127.0.0.1", port=3306, user=os.environ["TEST_MYSQL_ADMIN_USER"],
+                                       password=os.environ["TEST_MYSQL_ADMIN_PASSWORD"])
+          with connection.cursor() as cursor:
+              cursor.execute("SELECT VERSION(), @@GLOBAL.sql_mode, @@GLOBAL.log_bin, @@GLOBAL.binlog_format, "
+                             "@@GLOBAL.log_bin_trust_function_creators, @@GLOBAL.transaction_isolation, "
+                             "@@GLOBAL.character_set_server, @@GLOBAL.collation_server")
+              names = ("version", "sql_mode", "log_bin", "binlog_format", "log_bin_trust_function_creators",
+                       "transaction_isolation", "character_set_server", "collation_server")
+              for name, value in zip(names, cursor.fetchone()):
+                  print(f"{name}: {value}")
+          PY
+      - name: Create the dedicated database for the existing optional MySQL tests
+        shell: bash
+        run: |
+          password="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          echo "::add-mask::$password"
+          python - "$password" <<'PY'
+          import os
+          import sys
+          import pymysql
+          connection = pymysql.connect(host="127.0.0.1", port=3306, user=os.environ["TEST_MYSQL_ADMIN_USER"],
+                                       password=os.environ["TEST_MYSQL_ADMIN_PASSWORD"], autocommit=True)
+          with connection.cursor() as cursor:
+              cursor.execute("CREATE DATABASE streamtogether_test_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
+              cursor.execute("CREATE USER 'st_ci_app'@'%%' IDENTIFIED BY %s", (sys.argv[1],))
+              # 與 DEPLOY.md §7 的 app 帳號相同的權限；授權時跳脫底線。
+              cursor.execute("GRANT SELECT, INSERT, UPDATE, CREATE, ALTER, INDEX, REFERENCES "
+                             "ON `streamtogether\\_test\\_ci`.* TO 'st_ci_app'@'%'")
+          PY
+          {
+            echo "TEST_MYSQL_DATABASE=streamtogether_test_ci"
+            echo "TEST_MYSQL_USER=st_ci_app"
+            echo "TEST_MYSQL_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+      - name: Run the regression with multiroom on MySQL 8.0
+        shell: bash
+        env:
+          STREAMTOGETHER_TEST_MYSQL: '1'
+          STREAMTOGETHER_TEST_ROOM_BACKEND: mysql
+          DATABASE_BACKEND: sqlite
+          MULTIROOM_ENABLED: '0'
+          TURN_ENABLED: '0'
+          WEBRTC_STUN_URLS: ''
+          PYTHON_DOTENV_DISABLED: 'true'
+        run: |
+          test ! -e .env
+          test ! -L .env
+          export TMPDIR="$(mktemp -d "$RUNNER_TEMP/streamtogether-mysql.XXXXXX")"
+          export SQLITE_PATH="$TMPDIR/ci.sqlite3"
+          timeout --signal=TERM --kill-after=10s 30m python -m unittest discover -s tests -v
+
   javascript:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

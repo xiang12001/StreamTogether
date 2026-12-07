@@ -10,10 +10,9 @@ import unittest
 from uuid import uuid4
 
 from app import create_app, socketio
-import channel_migration
-import room_migration
 from rooms import RoomSocketIO
 from tests.helpers import login_user
+from tests.room_db import RoomDatabase
 
 
 NS = "/webrtc"
@@ -339,11 +338,8 @@ class MultiroomSignalingLimitTests(SignalingScenarios, unittest.TestCase):
         config = {"TESTING": True, "SECRET_KEY": "stability-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
                   "SQLITE_PATH": str(path), "WEBRTC_STUN_URLS": "",
                   "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None}
-        create_app(config)
-        channel_migration.apply(path, plan=channel_migration.check(path)["plan"],
-                                backup=Path(temp.name) / "before-channels.sqlite3")
-        room_migration.apply(path, plan=room_migration.check(path)["plan"],
-                             backup=Path(temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, temp.name, "rooms")
+        config = self.db.migrated_config(config)
         self.app = create_app({**config, "MULTIROOM_ENABLED": True})
         self.registry = self.app.extensions["room_registry"]
         self.host_http = login_user(self.app, "StabilityHost")

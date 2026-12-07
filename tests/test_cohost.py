@@ -10,10 +10,9 @@ import tempfile
 import unittest
 
 from app import create_app, socketio
-import channel_migration
 from cohost import COOLDOWN_SECONDS, INVITE_SECONDS, CONNECT_SECONDS, MAX_REQUESTS
-import room_migration
 from tests.helpers import csrf_from, login_user
+from tests.room_db import RoomDatabase
 
 
 NS = "/webrtc"
@@ -650,11 +649,8 @@ class MultiroomCohostTests(CohostScenarios, unittest.TestCase):
         config = {"TESTING": True, "SECRET_KEY": "cohost-test-only-dummy-key", "DATABASE_BACKEND": "sqlite",
                   "SQLITE_PATH": str(self.path), "WEBRTC_STUN_URLS": "",
                   "POLL_CHANGE_DELAY": None, "STALE_POLL_RETRY_DELAY": None, **extra}
-        create_app(config)
-        channel_migration.apply(self.path, plan=channel_migration.check(self.path)["plan"],
-                                backup=Path(self.temp.name) / "before-channels.sqlite3")
-        room_migration.apply(self.path, plan=room_migration.check(self.path)["plan"],
-                             backup=Path(self.temp.name) / "before-rooms.sqlite3")
+        self.db = RoomDatabase(self, self.temp.name, "rooms")
+        config = self.db.migrated_config(config)
         app = create_app({**config, "MULTIROOM_ENABLED": True})
         self.registry = app.extensions["room_registry"]
         return app
