@@ -277,10 +277,13 @@ CREATE TABLE channel_profiles (
     CONSTRAINT fk_channel_profiles_channel FOREIGN KEY (channel_id) REFERENCES channels(id),
     CONSTRAINT chk_channel_profiles_category CHECK (category IN
         ('just-chatting', 'gaming', 'music', 'education', 'technology', 'other')),
+    -- CHECK 只擋結果為 FALSE 的資料，NULL 會放行：每個比較都先排除 NULL（對應 SQLite 版的 typeof／IS NOT NULL）。
     CONSTRAINT chk_channel_profiles_avatar CHECK ((avatar IS NULL AND avatar_mime IS NULL)
-        OR (LENGTH(avatar) BETWEEN 1 AND 262144 AND avatar_mime = 'image/jpeg')),
+        OR (avatar IS NOT NULL AND LENGTH(avatar) BETWEEN 1 AND 262144
+            AND avatar_mime IS NOT NULL AND avatar_mime = 'image/jpeg')),
     CONSTRAINT chk_channel_profiles_cover CHECK ((cover IS NULL AND cover_mime IS NULL)
-        OR (LENGTH(cover) BETWEEN 1 AND 262144 AND cover_mime = 'image/jpeg'))
+        OR (cover IS NOT NULL AND LENGTH(cover) BETWEEN 1 AND 262144
+            AND cover_mime IS NOT NULL AND cover_mime = 'image/jpeg'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE channel_follows (
@@ -294,11 +297,12 @@ CREATE TABLE channel_follows (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ```
 
-CI 要特別確認的幾點：
+CI 要特別確認的幾點（PR #134 的 mysql job 已在 MySQL 8.0.46 上確認）：
 
 - 複合外鍵在 `channel_id` 為 NULL 時不檢查（InnoDB 的規則）。
 - `REGEXP_LIKE` 可以用在 CHECK 裡。
 - 外鍵不寫 `ON DELETE` 時，CHECK 引用 `owner_user_id` 不會被拒絕。
+- CHECK 的結果是 NULL 時會放行：條件裡的每個比較都要先排除 NULL。最早的版本漏了這一點，「有頭像沒有 MIME」在 MySQL 上沒被擋下，CI 發現後已修正。
 
 ### 3.3 型別對照
 
