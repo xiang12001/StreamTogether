@@ -4,6 +4,7 @@ import time
 import unicodedata
 
 from channel_identity import canonicalize_slug, validate_display_name
+from storage_errors import retry_conflicts
 
 
 class ChannelAccessError(ValueError):
@@ -31,6 +32,7 @@ class ChannelStoreMixin:
             row = cursor.fetchone()
             return dict(row) if row is not None else None
 
+    @retry_conflicts
     def update_channel_profile(self, token_hash, slug, display_name, description=""):
         """同一交易重新驗證登入與所有權；固定 slug 不隨顯示名稱變動。
 
