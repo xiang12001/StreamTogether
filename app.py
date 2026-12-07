@@ -132,9 +132,24 @@ def create_app(test_config=None):
     # 置頂訊息只在記憶體、只屬於目前這一場；由 interactions.py 的主播管理設定，停播時清除。
     app.extensions["chat_pinned"] = PinnedMessage()
     if app.config["MULTIROOM_ENABLED"]:
-        # 必須在 create_store 之前拒絕 MySQL／未遷移的庫，避免啟動順便補結構。
-        if str(app.config["DATABASE_BACKEND"]).strip().lower() != "sqlite":
-            raise RuntimeError("多房間本階段僅支援明確遷移的本機 SQLite。")
+        # 必須在 create_store 之前拒絕未遷移的庫，避免啟動順便補結構；遷移只由工具明確執行。
+        backend = str(app.config["DATABASE_BACKEND"]).strip().lower()
+        if backend == "mysql":
+            # 正式 MySQL（docs/MULTIROOM-MYSQL.md）：deploy.migrate_multiroom 完成 channels_v1、rooms_v1，
+            # 資料都有頻道，且 root 已授權兩張表的 DELETE；pages_v1 決定是否開頻道頁。只讀，不寫入。
+            import pymysql
+            from deploy.migrate_multiroom import startup_readiness
+            from deploy.migrate_sqlite_to_mysql import MigrationError
+            try:
+                app.config["CHANNEL_PAGES_ENABLED"] = startup_readiness(app.config)
+            except (MigrationError, StorageError) as error:
+                raise RuntimeError("多房間（MySQL）尚未就緒：" + str(error)) from None
+            except pymysql.MySQLError:
+                raise RuntimeError("多房間（MySQL）尚未就緒：無法讀取遷移狀態，請以 deploy.migrate_multiroom --check 確認。") from None
+        elif backend != "sqlite":
+            raise RuntimeError("DATABASE_BACKEND 只支援 sqlite 或 mysql。")
+    if app.config["MULTIROOM_ENABLED"] and str(app.config["DATABASE_BACKEND"]).strip().lower() == "sqlite":
+        # 本機 SQLite：三個階段由 channel_migration、room_migration、channel_page_migration 明確套用。
         from room_migration import check
         path = Path(app.config["SQLITE_PATH"])
         if not path.is_absolute():
