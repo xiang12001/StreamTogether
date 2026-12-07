@@ -1,8 +1,8 @@
 # StreamTogether：Azure Ubuntu 24.04 部署作業手冊
 
-## 最新狀態（2026/12/4）
+## 最新狀態（2026/12/7）
 
-L12 執行 main 的 `ee0f42a`（含 #125 延遲量測模式、#130 量測模式保持解析度），TURN（coturn）已上線。時間都是台灣時間（UTC+8）。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
+L12 執行 main 的 `64b6bc8`，**多房間（MySQL）已開啟**（第 20 節）；TURN（coturn）已上線；**自動更新暫停到 Demo 結束**。時間都是台灣時間（UTC+8）。**已完成的 SQLite → MySQL 正式遷移不得重新執行。** 保留原始 SQLite、備份及既有正式資料，覆寫任何設定前先備份。
 
 | 日期 | 內容 | 結果 |
 | --- | --- | --- |
@@ -12,6 +12,11 @@ L12 執行 main 的 `ee0f42a`（含 #125 延遲量測模式、#130 量測模式�
 | 2026/12/4 10:06～10:13 | TURN 上線（第 17 節 17.1～17.6），之後重開 VM 一次 | 全部通過；17.7 跨網路驗收**待人工驗收** |
 | 2026/12/4 17:32 | 更新到 `ee0f42a`（#130：延遲量測模式保持解析度，只有前端程式） | 重啟中斷約 1 秒；`smoke.mjs --require-turn` 通過 |
 | 2026/12/4 19:00 | 開啟壓力測試控制台：`CROWD_STRESS_ENABLED` 0 → 1（**演練用，Demo 後改回 0**） | 重啟中斷約 1 秒；`smoke.mjs --require-turn` 通過；開關已開 |
+| 2026/12/4 14:46 | unattended-upgrades 在網站運作中把 MySQL 套件自動升到 `8.0.46-0ubuntu0.24.04.5`，MySQL 重啟一次 | 當時沒有發現；2026/12/7 查套件的安裝時間才確認 |
+| 2026/12/7 22:19～22:31 | 多房間演練（第 20.2 節）：另開演練庫，正式網站照常運作 | 全部符合預期；`--apply` 1.35 秒 |
+| 2026/12/7 22:52 | 暫停自動更新（`apt-daily`、`apt-daily-upgrade` 兩個 timer），**Demo 後恢復** | 已停用 |
+| 2026/12/7 22:54～22:56 | 多房間切換（第 20.3 節）：更新到 `64b6bc8`、遷移、授權、設定 | 停站約 1 分 28 秒；`smoke.mjs --require-turn --channel` 16 項通過；沒有用到退路 |
+| 2026/12/7 22:57 | 刪除演練庫、演練帳號與演練環境檔 | 完成；備份與紀錄保留 |
 
 ### 2026/11/10 Step 05 紀錄
 
@@ -86,6 +91,80 @@ B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成�
 
   期間沒有改過其他設定時，也可以用上面的備份還原。
 
+### 2026/12/7 多房間演練（第 20.2 節）
+
+- **版本**：main `64b6bc8`，`package_release --production`，196 個檔，SHA-256 `93e1f7dc814626160dd29f93895e423bdb57e8e5d54a5260ac86cd849b965e1d`。上傳後在 VM 核對 SHA-256，檔案清單與允許清單、manifest 一致，解到暫存目錄。和線上的 `ee0f42a` 比，只有 2 個新檔、9 個改過的檔。
+- **演練庫**：
+  - 可改名還原的備份沒有 `USE`、`CREATE DATABASE`（0.10 秒），還原到 `streamtogether_rehearsal_mr_20261210`（0.70 秒）。
+  - 9 張表的筆數與 AUTO_INCREMENT 都和正式庫相同。
+  - 演練帳號只有演練庫的 §7 權限。
+- **結果**（全部符合預期）：
+
+  | 步驟 | 結果 |
+  | --- | --- |
+  | `--check` | `migration_needed`，16 步 |
+  | `--dry-run --slug` | 預估和筆數相符：5 個頻道、34 筆禮物、1 個 legacy 頻道、0 筆投票 |
+  | `--apply` | 1.35 秒；`needs_grant`，三個版本都是 `ready`；原有欄位與 AUTO_INCREMENT 不變 |
+  | 授權兩張表的 DELETE | `ready` |
+  | 網站啟動檢查 | 多房間、單房間都通過；授權前與 `--reconcile` 前，多房間都拒絕啟動 |
+  | 舊版程式（第 2 層退路） | `ee0f42a` 以單房間寫入一個沒有頻道的帳號 → `needs_reconcile` → `--reconcile`（0.26 秒）→ `ready` → 多房間啟動通過 |
+
+- **正式網站**：照常運作、沒有重啟。正式庫只做了唯讀匯出與唯讀 `--check`，plan 和演練庫 `--apply` 前相同。
+- **觀察**：
+  - 遷移工具的 `other_connections` 在網站運作中也可能是 0，因為網站每次操作才連線。停站要以 `systemctl is-active` 為準。
+  - VM 開機後，自動更新的 timer 會在幾分鐘內補跑（這次在 22:26，沒有重啟服務）。12/4 那次則在網站運作中更新並重啟了 MySQL。所以切換前先暫停自動更新（見下方）。
+- **紀錄**：`/var/lib/streamtogether/migration-reports/rehearsal-20261207/`（只有 root 可讀；內容只有狀態、筆數與摘要）。
+- **收尾**：切換成功後，已刪除演練庫、演練帳號與演練環境檔。可改名還原的備份 `/var/lib/streamtogether/mysql-backups/streamtogether-portable-20261207T142049Z.sql` 保留。
+
+### 2026/12/7 多房間切換（第 20.3 節）
+
+- **開始前**：組員確認 VM 開機、沒有人在直播。main 仍是 `64b6bc8`，所以沿用演練時核對過的暫存目錄（再核對一次 SHA-256）。不停站的預檢：
+  - 自動更新的補跑已結束；22:52 暫停自動更新。
+  - `check_config`：在記憶體裡加上兩個新值，通過。
+  - 啟動：正式設定加上多房間，連到已遷移的演練庫，啟動通過，各頁都回 200。
+- **時間**：22:54:28 停站（`inactive`），22:55:56 `/health` 回 200，停站約 1 分 28 秒。中途有一次 SSH 連線逾時，重試後繼續；VM 與資料都沒有異常。
+- **備份**（只有 root 可讀）：
+  - `/var/lib/streamtogether/mysql-backups/streamtogether-20261207T145428Z.sql`（第 11 節的標準備份）
+  - `/var/lib/streamtogether/mysql-backups/streamtogether-portable-20261207T145428Z.sql`（可改名還原，沒有 `USE`）
+  - `/var/lib/streamtogether/releases/source-20261207T145428Z.tar.gz`（切換前的 `ee0f42a` 程式）
+  - `/var/lib/streamtogether/config-backups/streamtogether.env.20261207T145428Z`
+- **遷移**：
+  - `--check` 與 `--dry-run` 的 plan 相同（`57791d3a2f9d…`），共 16 步，`--apply` 1.35 秒。
+  - 建立 5 個帳號的頻道與 legacy 頻道（Demo 主播的頻道網址用 `--slug` 指定），補上 34 筆禮物的頻道。
+  - 原有欄位與 AUTO_INCREMENT 不變，沒有刪除資料。
+- **授權**：root 只對 `channel_active_polls`、`channel_follows` 授權 DELETE 給 app 帳號，之後 `--check` 為 `ready`。
+- **程式**：依 manifest 更新 `/opt/streamtogether`：
+  - 新增 2 個、更新 10 個（含 `_release_manifest.json`），其餘 185 個相同。
+  - 全部和 manifest 的 SHA-256 相符，權限維持 root 擁有的 644／755。
+  - 沒有刪除檔案，`pip check` 通過。
+- **設定**：只設 `MULTIROOM_ENABLED=1` 與 `DEFAULT_CHANNEL_SLUG`（Demo 主播的頻道網址）。比對備份，只有這兩個鍵改變；設定檔維持 640 root:streamtogether；`check_config` 為 `[PASS]`。
+- **驗證**：
+  - 服務 active、重啟次數 0；日誌沒有錯誤、警告或「多房間（MySQL）尚未就緒」。
+  - `smoke.mjs --require-turn --channel <Demo 主播的網址>` 16 項通過。
+  - 無頭 Chrome（訪客，不登入）：
+    - 首頁是頻道目錄：沒有直播時是空的，「全部」有 5 個頻道，含 Demo 主播的頻道。
+    - 頻道頁正常。
+    - `/check?channel=` 沒有不通過的項目：頻道的即時連線與 TURN（UDP）都正常；只有部署電腦到 VM 的延遲約 112 ms，列為「注意」。
+    - 各頁都沒有 JavaScript 例外（含首頁每 15 秒的自動更新）。
+  - 正式庫的 `--check` 為 `ready`。
+- **退路**：沒有用到（做法見 20.4）。
+- **紀錄**：`/var/lib/streamtogether/migration-reports/cutover-20261207/`（只有 root 可讀）。
+- **暫存目錄**：`/opt/streamtogether-staging-release-64b6bc8-20261207T141602Z/` 保留，確認不需要後再移除。
+
+### 2026/12/7 暫停自動更新（Demo 後恢復）
+
+- **原因**：VM 從停止狀態開機後，`apt-daily-upgrade.timer` 會在幾分鐘內補跑。12/4 那次在網站運作中自動更新並重啟了 MySQL。為了避免 Demo 前後被更新或重啟，暫停到 Demo 結束。
+- **做法**：
+  - 先確認補跑已結束（22:26:37～22:26:39，成功），而且沒有 apt／dpkg 在執行。
+  - 22:52 執行 `sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer`。
+  - 暫停前兩個都是 enabled、active，記在 `/var/lib/streamtogether/config-backups/apt-timers-before-pause.20261207T145213Z`（只有 root 可讀）。
+  - `unattended-upgrades` 的設定沒有改。
+- **影響**：暫停期間不會自動下載套件清單，也不會安裝安全更新。
+- **Demo 後恢復**：
+  1. 執行 `sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer`。
+  2. `systemctl list-timers apt-daily.timer apt-daily-upgrade.timer` 要看得到下一次執行的時間。
+  3. 恢復後會依排程補跑（時間不固定），可能自動安裝更新並重啟 MySQL 或其他服務，所以要避開直播時段再恢復。
+
 ### 待人工驗收
 
 - **17.7 跨網路**：觀眾 `/watch` 與 `/watch?relay=1`，在手機 4G、RTLab1／RTLab2 與學校網路記錄連線類型、協定與延遲。
@@ -97,9 +176,15 @@ B1～B9（含 SQLite → MySQL 遷移及資料核對）由使用者回報完成�
 - **HTTPS 上的功能**：原帳號登入與舊訊息、聊天、登出；主播刪留言與投票（`HOST-INTERACTIONS.md`）；禮物、領點與斗內留言。
 - **影音**：真實鏡頭與麥克風、連麥、停播與重連、觀眾上限 12。
 - **之前就待驗收的項目**：靜音、鏡頭開關、多觀眾、跨裝置、登出撤銷、有效 NSG 複核。
-- **多房間（第 20 節，切換後）**：兩位主播同時開播，兩群觀眾的影音、聊天、禮物、投票互不串台（`docs/MULTIROOM-MYSQL.md` 7.3）。
+- **多房間（2026/12/7 切換後）**：照 `docs/MULTIROOM-MYSQL.md` 7.3，由兩位主播與各自的觀眾實測：
+  - 兩位主播（含 Demo 主播）從首頁的「開始直播」或 `/studio` 同時開播；首頁目錄出現兩張卡片，觀看人數只算自己的觀眾。
+  - 影音、聊天（含重新整理後的歷史、獨立聊天室）、置頂、刪留言、禁言、投票、禮物與 3D 特效都不串台；一位停播不影響另一位。
+  - 分享 QR 開到各自的頻道頁；舊的 `/watch` 與已印出的 QR 開到 Demo 主播的頻道。
+  - 追蹤、取消追蹤，以及頻道資訊與圖片設定。
+  - 手機、實體鏡頭與麥克風（含 `/check` 的鏡頭、麥克風檢查）、跨網路經 TURN、斷線重連；登出只影響自己的頻道。
+- **Demo 後**：壓力測試控制台改回 0（見上），恢復自動更新（見上）。
 
-下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。本文更新時（2026/12/4）VM 在執行中，之後是否停機以使用者回報為準。第 3 節與第 7 節寫的「不開 TURN」是做第 17 節之前的狀態。
+下文保留**原始新機部署指南與當時測試紀錄**，不是現階段待執行工作，不得整份重跑。已部署環境的重新啟動、更新或回滾須另確認範圍及前置條件。本文更新時（2026/12/7）VM 在執行中，之後是否停機以使用者回報為準。第 3 節與第 7 節寫的「不開 TURN」是做第 17 節之前的狀態。
 
 各功能的升級步驟：禮物（第 14 節）、每日領點與斗內留言（第 15 節）、主播聊天室管理與即時投票（第 16 節）、TURN（第 17 節）、連麥開關（第 18 節）、延遲量測模式與連線路徑（第 19 節；Demo 當天的現場步驟在根目錄的 `DEMO-LATENCY.md`）、多房間的遷移、切換與退路（第 20 節）。第 16 節的順序固定為**先備份 → `migrate_interactions --check` 核對清單 → `--apply --confirm-tables` → 最後才啟動新版**，因為新版網站一啟動就會自己補齊所有資料表。
 
@@ -1142,7 +1227,7 @@ curl --silent http://127.0.0.1:5000/api/ice | /opt/streamtogether/.venv/bin/pyth
 
 ## 20. 多房間（MySQL）的遷移、切換與退路（PR #134）
 
-設計見 `docs/MULTIROOM-MYSQL.md`（PR #133），程式見 PR #134。**本節撰寫時沒有連線 Azure 或正式 MySQL。** 演練（20.2）與正式切換（20.3）都要另經授權；決定的排程是 12/10 上午演練、中午檢查點、晚上切換。
+設計見 `docs/MULTIROOM-MYSQL.md`（PR #133），程式見 PR #134。**本節撰寫時沒有連線 Azure 或正式 MySQL。** 演練（20.2）與正式切換（20.3）都要另經授權；原定 12/10 上午演練、中午檢查點、晚上切換。**2026/12/7 經授權執行了 20.2 演練與 20.3 切換**（檢查點提前通過），結果見本文件「最新狀態」。
 
 ### 20.1 範圍與權限
 
@@ -1386,4 +1471,4 @@ summary() { "$PY" -c 'import json,sys; r=json.load(sys.stdin); print(r.get("stat
   - 18 個多房間測試檔改在 MySQL 上跑。
   - 遷移工具的檢查、拒絕、中斷續跑、`--slug`、`reconcile`、啟動檢查、權限模型（DELETE 只開兩張表、不能建 trigger）、兩個頻道同時開投票，以及第 1、2 層退路，都有自動測試。
   - 測試帳號的權限和正式環境相同。
-- **沒有做的事**：沒有對 L12 或正式 MySQL 執行任何指令。20.2 的演練與 20.3 的切換**待授權後執行**。
+- **L12**：撰寫本節時沒有對 L12 或正式 MySQL 執行任何指令。2026/12/7 經授權執行了 20.2 的演練與 20.3 的切換，結果見「最新狀態」。
