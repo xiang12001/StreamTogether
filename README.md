@@ -102,7 +102,7 @@ Demo 時助教用碼表量延遲：主播先開「延遲量測模式」（#124�
 本機啟動新版會只增不刪地建立四張表，已有資料先備份；沒有部署／升級 Azure 或正式 MySQL。
 使用方式、資料表、事件及逐步驗收見 [HOST-INTERACTIONS.md](HOST-INTERACTIONS.md)。
 
-電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。coturn 尚未實作；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收；每日免費領點與斗內留言語音（`feature/points-superchat`）已通過自動測試及本機基本人工驗收。
+電子工程綜整課程三人直播平台專題。固定使用 HTML／CSS／Vanilla JavaScript、Python 3.11+、Flask、Flask-SocketIO、WebRTC、SQLite（本機）／MySQL（正式環境）。Azure L12 已完成 Step 05 基本部署及影音／聊天初步驗收；GitHub 私有儲存庫已完成初次匯入，目前進入 12/13 Demo 前的功能開發，每項功能在自己的分支開發並以 Pull Request 合併。TURN（coturn）已在 2026/12/4 上線（[DEPLOY.md](deploy/DEPLOY.md) 第 17 節）；表情反應（`feature/reactions`）已通過自動測試及本機基本人工驗收；虛擬禮物斗內（`feature/gifts`，只用 Demo 點數、不接真實金流）已通過自動測試及本機基本人工驗收；訪客唯讀聊天室、彈幕、觀看人數、直播標題與聊天限流（`feature/danmaku`）已通過自動測試及本機基本人工驗收；主播後台的濾鏡、背景音樂與預覽彈幕開關（`feature/studio-effects`）已通過自動測試及本機部分人工驗收；主播螢幕分享（`feature/screen-share`）已通過自動測試及本機基本人工驗收；每日免費領點與斗內留言語音（`feature/points-superchat`）已通過自動測試及本機基本人工驗收。
 
 ## 目前範圍與驗收狀態
 
@@ -120,7 +120,7 @@ Demo 時助教用碼表量延遲：主播先開「延遲量測模式」（#124�
 | Step 05 B1～B9 | 使用者回報完成，包含 SQLite → MySQL 正式遷移及資料驗證 |
 | Step 05 B10～B11 | 截圖確認 Caddyfile 備份／原生驗證、三服務 active／enabled，管理連接埠僅監聽 loopback |
 | Step 05 B12 外部自動檢查 | 34 通過、0 失敗，包含 HTTPS、HTTP 轉址、WebSocket、訪客權限與私密路徑封鎖 |
-| 跨裝置／跨網路、TURN、NSG 複核、VM 重開機恢復 | **尚未完成本輪驗收**；TURN 尚未部署 |
+| 跨裝置／跨網路、TURN、NSG 複核、VM 重開機恢復 | **尚未完成本輪驗收**；TURN 已在 2026/12/4 上線（[DEPLOY.md](deploy/DEPLOY.md) 第 17 節） |
 | 觀眾頁連線數據、主播擷取預設、每位觀眾位元率上限（`feature/latency-stats`） | 自動測試通過；使用者回報本機單一觀眾通過（2026/11/11）。多觀眾位元率分配、鏡頭不支援時退回、碼表實測與跨網路**尚未人工驗收** |
 | 表情反應（`feature/reactions`） | 自動測試通過；使用者回報本機通過（2026/11/11）：開播前按鈕停用、主播與觀眾頁都顯示、連按限流、停播後清除。同時 20 個上限、兩位觀眾各自限流、手機版面、跨網路**尚未人工驗收** |
 | 虛擬禮物斗內（`feature/gifts`） | 自動測試通過，MySQL 只以替身驗證。使用者回報本機通過（2026/11/11）：送火箭後剩 800 點，動畫、聊天室通知、排行榜正常；送皇冠後剩 300 點、按鈕變灰；停播後排行榜清空。第 5 節第 11 步其餘項目**尚未人工驗收**。正式環境升級（[DEPLOY.md](deploy/DEPLOY.md) 第 14 節）已在 2026/11/11 隨 `c572e18` 執行，之後在正式的 MySQL 上運作（2026/12/4 比對 VM 上的程式才確認） |
