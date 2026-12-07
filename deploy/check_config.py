@@ -10,6 +10,7 @@ import stat
 
 from dotenv import dotenv_values
 
+from channel_identity import canonicalize_slug
 from turn import turn_urls_from_setting, valid_turn_secret, valid_turn_ttl
 
 
@@ -25,6 +26,16 @@ def load_settings(env_file=None, environ=None):
         settings.update(dotenv_values(path, interpolate=False))
     settings.update(os.environ if environ is None else environ)
     return settings
+
+
+def valid_default_channel(value):
+    """多房間的預設頻道：必須已是正規的頻道網址（不能是保留字，也不能依賴大小寫轉換）。"""
+    if not isinstance(value, str):
+        return False
+    try:
+        return canonicalize_slug(value) == value
+    except ValueError:
+        return False
 
 
 def valid_domain(value):
@@ -90,8 +101,12 @@ def validate_settings(settings):
         errors.append("SESSION_COOKIE_SECURE：HTTPS 正式環境必須為 1。")
     if str(settings.get("DATABASE_BACKEND", "")).lower() != "mysql":
         errors.append("DATABASE_BACKEND：此正式部署範本使用 mysql，本機 SQLite 設定不需更改。")
-    elif settings.get("MULTIROOM_ENABLED") != "0":
-        errors.append("MULTIROOM_ENABLED：正式 MySQL 部署必須明確設定為 0（單房間）。")
+    elif settings.get("MULTIROOM_ENABLED") not in ("0", "1"):
+        errors.append("MULTIROOM_ENABLED：正式 MySQL 部署必須明確設定為 0（單房間）或 1（多房間）。")
+    elif settings.get("MULTIROOM_ENABLED") == "1" and not valid_default_channel(settings.get("DEFAULT_CHANNEL_SLUG")):
+        # 遷移是否完成由網站啟動時檢查（deploy.migrate_multiroom）；這裡只看設定，不連資料庫。
+        errors.append("DEFAULT_CHANNEL_SLUG：多房間必須指定 Demo 主播頻道的網址（小寫英數與連字號，3～48 字）；"
+                      "舊的 /watch、QR、/check 與 smoke 都會用到。")
     if settings.get("MYSQL_HOST") != "127.0.0.1":
         errors.append("MYSQL_HOST：此單機範本只允許 127.0.0.1，不對外連線 MySQL。")
     if str(settings.get("MYSQL_PORT", "3306")) != "3306":

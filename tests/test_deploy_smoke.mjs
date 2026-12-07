@@ -61,7 +61,8 @@ function fakeWebSocket(state, mode = "pass") {
     }
     send(packet) {
       state.sends.push(packet);
-      if (packet !== "40/webrtc,") return;
+      // 單房間送 "40/webrtc,"；多房間的 --channel 另外帶 {"channel": slug}。
+      if (!packet.startsWith("40/webrtc,")) return;
       if (mode === "reject") {
         this.reply('44/webrtc,{"message":"' + fixtureSecret + '"}');
       } else {
@@ -147,4 +148,52 @@ test("loopback HTTP reports skipped TLS and closes a timed-out WebSocket", async
   assert.equal(state.closed, true);
   assert.ok(logs.some((line) => line.startsWith("SKIP HTTPS")));
   assert.ok(logs.some((line) => line.includes("WebSocket handshake timed out")));
+});
+
+test("--channel accepts only a lowercase channel slug", () => {
+  assert.equal(parseArgs(local).channel, null);
+  assert.equal(parseArgs([...local, "--channel", "demo-host"]).channel, "demo-host");
+  assert.equal(parseArgs([...local, "--channel", "ch-0123456789abcdef"]).channel, "ch-0123456789abcdef");
+  for (const bad of ["Demo-Host", "-demo", "demo-", "de", "demo--host", "demo host", "demo/../x", "a".repeat(49), ""]) {
+    assert.throws(() => parseArgs([...local, "--channel", bad]), /--channel must be/, bad);
+  }
+  assert.throws(() => parseArgs([...local, "--channel"]), /--channel must be/);
+  assert.throws(() => parseArgs([...local, "--channel", "demo-host", "--channel", "other-host"]), /Duplicate option/);
+});
+
+test("--channel checks the fixed channel page, its live status, the public list and a bound Socket.IO connection", async () => {
+  const calls = [];
+  const state = {};
+  const logs = [];
+  const status = await runChecks(parseArgs([...local, "--channel", "demo-host"]), {
+    fetchImpl: fakeFetcher(calls, {
+      "/api/channels": () => response(JSON.stringify({ items: [{ slug: "other" }, { slug: "demo-host" }] }), "application/json"),
+    }),
+    WebSocketImpl: fakeWebSocket(state), log: (line) => logs.push(line),
+  });
+  assert.equal(status, 0, logs.join(" | "));
+  for (const label of ["GET /watch", "GET /api/live", "GET /channels/demo-host", "GET /api/live?channel=demo-host",
+    "GET /api/channels?view=all", "WebSocket and Socket.IO /webrtc", "WebSocket and Socket.IO /webrtc (channel)"]) {
+    assert.ok(logs.includes("PASS " + label), label);
+  }
+  // 最後一次握手是綁定頻道的那一次。
+  assert.deepEqual(state.sends, ['40/webrtc,{"channel":"demo-host"}', "3"]);
+  assert.ok(calls.some(([url]) => url === "http://127.0.0.1:5004/api/live?channel=demo-host"));
+  assert.ok(calls.some(([url]) => url === "http://127.0.0.1:5004/api/channels?view=all"));
+});
+
+test("--channel fails when the channel is not public or Socket.IO refuses it, without exposing payloads", async () => {
+  const logs = [];
+  const status = await runChecks(parseArgs([...local, "--channel", "demo-host"]), {
+    fetchImpl: fakeFetcher([], {
+      "/channels/demo-host": () => response(fixtureSecret, "text/html", 404),
+      "/api/channels": () => response(JSON.stringify({ items: [{ slug: fixtureSecret }] }), "application/json"),
+    }),
+    WebSocketImpl: fakeWebSocket({}, "reject"), log: (line) => logs.push(line),
+  });
+  assert.equal(status, 1);
+  assert.ok(logs.includes("FAIL GET /channels/demo-host - Expected HTTP 200, got 404"));
+  assert.ok(logs.includes("FAIL GET /api/channels?view=all - The channel is not in the public channel list"));
+  assert.ok(logs.some((line) => line.startsWith("FAIL WebSocket and Socket.IO /webrtc (channel)")));
+  assert.ok(logs.every((line) => !line.includes(fixtureSecret)));
 });

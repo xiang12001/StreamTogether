@@ -70,17 +70,32 @@ class DeploymentConfigTests(unittest.TestCase):
                 self.assertNotIn(DUMMY_SETTINGS["MYSQL_PASSWORD"], " ".join(errors))
                 self.assertNotIn("dummy-hidden-turn-secret", " ".join(errors))
 
-    def test_production_mysql_requires_explicit_single_room(self):
+    def test_production_mysql_requires_explicit_room_mode(self):
         omitted = {key: value for key, value in DUMMY_SETTINGS.items() if key != "MULTIROOM_ENABLED"}
         variants = [omitted] + [
             {**DUMMY_SETTINGS, "MULTIROOM_ENABLED": value}
-            for value in ("", "1", "invalid", " 0")
+            for value in ("", "2", "invalid", " 0", "1 ")
         ]
         for settings in variants:
             with self.subTest(flag=settings.get("MULTIROOM_ENABLED")):
                 self.assertEqual(len(check_config.validate_settings(settings)), 1)
                 self.assertIn("MULTIROOM_ENABLED", check_config.validate_settings(settings)[0])
         self.assertEqual(check_config.validate_settings(DUMMY_SETTINGS), [])
+
+    def test_production_multiroom_requires_a_canonical_default_channel(self):
+        """多房間（docs/MULTIROOM-MYSQL.md）：預設頻道給舊網址、QR、/check、smoke 用；遷移狀態由網站啟動時檢查。"""
+        multiroom = {**DUMMY_SETTINGS, "MULTIROOM_ENABLED": "1"}
+        for slug in (None, "", "Demo-Host", "legacy-room", "watch", "-demo", "de", "demo host", "示範"):
+            with self.subTest(slug=slug):
+                settings = {**multiroom, "DEFAULT_CHANNEL_SLUG": slug} if slug is not None else multiroom
+                errors = check_config.validate_settings(settings)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("DEFAULT_CHANNEL_SLUG", errors[0])
+        for slug in ("demo-host", "ch-0123456789abcdef"):
+            with self.subTest(slug=slug):
+                self.assertEqual(check_config.validate_settings({**multiroom, "DEFAULT_CHANNEL_SLUG": slug}), [])
+        # 單房間不需要預設頻道，填了也不影響。
+        self.assertEqual(check_config.validate_settings({**DUMMY_SETTINGS, "DEFAULT_CHANNEL_SLUG": ""}), [])
 
     def test_domain_validation_rejects_caddy_injection_and_nonpublic_placeholders(self):
         for domain in ("https://stream.example.net", "example.com", "localhost", "127.0.0.1", "::1",

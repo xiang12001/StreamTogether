@@ -1,7 +1,9 @@
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const USAGE = "node deploy/smoke.mjs --url https://YOUR_CONFIRMED_DOMAIN [--timeout-ms 5000] [--require-turn]";
+const USAGE = "node deploy/smoke.mjs --url https://YOUR_CONFIRMED_DOMAIN [--timeout-ms 5000] [--require-turn] [--channel CHANNEL_SLUG]";
+// 多房間（docs/MULTIROOM-MYSQL.md）的頻道網址規則，與 channel_identity.canonicalize_slug 相同（不含保留字檢查）。
+const CHANNEL_SLUG = /^(?=.{3,48}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_BODY_BYTES = 256 * 1024;
 const REDIRECT_CODES = [301, 302, 307, 308];
 
@@ -16,10 +18,12 @@ export function parseArgs(args) {
   let timeoutMs = 5_000;
   let loopbackHttp = false;
   let requireTurn = false;
+  let channel = null;
   const seen = new Set();
   for (let i = 0; i < args.length; i += 1) {
     const flag = args[i];
-    requireCheck(["--url", "--timeout-ms", "--allow-loopback-http", "--require-turn"].includes(flag), "Unknown option");
+    requireCheck(["--url", "--timeout-ms", "--allow-loopback-http", "--require-turn", "--channel"].includes(flag),
+      "Unknown option");
     requireCheck(!seen.has(flag), "Duplicate option");
     seen.add(flag);
     if (flag === "--url") rawUrl = args[++i];
@@ -31,6 +35,10 @@ export function parseArgs(args) {
     }
     if (flag === "--allow-loopback-http") loopbackHttp = true;
     if (flag === "--require-turn") requireTurn = true;
+    if (flag === "--channel") {
+      channel = args[++i] ?? "";
+      requireCheck(CHANNEL_SLUG.test(channel), "--channel must be a lowercase channel slug (3-48 letters, digits and single hyphens)");
+    }
   }
   requireCheck(/^https?:\/\/[^/?#@\s\\]+\/?$/.test(rawUrl ?? ""),
     "--url must be an explicit HTTP(S) origin without credentials, a path, a query, or a fragment");
@@ -45,7 +53,7 @@ export function parseArgs(args) {
     requireCheck(loopbackHttp && ["127.0.0.1", "[::1]"].includes(base.hostname),
       "HTTP requires a numeric loopback target and --allow-loopback-http");
   }
-  return { base, timeoutMs, requireTurn };
+  return { base, timeoutMs, requireTurn, channel };
 }
 
 async function readBoundedBody(response) {
@@ -89,7 +97,7 @@ export function isIceConfiguration(value, requireTurn) {
     && turnUrls.some((url) => /^turns:.*\?transport=tcp$/i.test(url));
 }
 
-function socketIoHandshake(base, timeoutMs, WebSocketImpl) {
+function socketIoHandshake(base, timeoutMs, WebSocketImpl, channel = null) {
   const url = new URL("/socket.io/?EIO=4&transport=websocket", base);
   url.protocol = base.protocol === "https:" ? "wss:" : "ws:";
   return new Promise((resolve, reject) => {
@@ -113,7 +121,8 @@ function socketIoHandshake(base, timeoutMs, WebSocketImpl) {
           requireCheck(typeof packet?.sid === "string" && packet.sid.length > 0 &&
             Number.isFinite(packet.pingInterval) && Number.isFinite(packet.pingTimeout), "Invalid Engine.IO open packet");
           engineOpened = true;
-          ws.send("40/webrtc,");
+          // 多房間：以 auth.channel 綁定頻道；不帶時由伺服器的 DEFAULT_CHANNEL_SLUG 決定。
+          ws.send(channel ? "40/webrtc," + JSON.stringify({ channel }) : "40/webrtc,");
         } else if (data === "2") {
           ws.send("3");
         } else if (data.startsWith("40/webrtc,")) {
@@ -140,7 +149,7 @@ function safeError(error) {
   return "Request or response processing failed";
 }
 
-export async function runChecks({ base, timeoutMs, requireTurn }, {
+export async function runChecks({ base, timeoutMs, requireTurn, channel = null }, {
   fetchImpl = globalThis.fetch, WebSocketImpl = globalThis.WebSocket, log = console.log,
 } = {}) {
   let failed = 0;
@@ -223,6 +232,21 @@ export async function runChecks({ base, timeoutMs, requireTurn }, {
     requireCheck(isIceConfiguration(await json("/api/ice"), requireTurn), "Unexpected ICE settings shape or missing required TURN transport");
   });
   await check("WebSocket and Socket.IO /webrtc", () => socketIoHandshake(base, timeoutMs, WebSocketImpl));
+  if (channel) {
+    // 多房間：指定頻道的固定網址、直播狀態、公開頻道目錄，以及綁定該頻道的 Socket.IO。
+    const path = "/channels/" + channel;
+    await check("GET " + path, () => html(path));
+    await check("GET /api/live?channel=" + channel, async () => {
+      requireCheck(typeof (await json("/api/live?channel=" + channel))?.live === "boolean", "Missing boolean live status");
+    });
+    await check("GET /api/channels?view=all", async () => {
+      const value = await json("/api/channels?view=all");
+      requireCheck(Array.isArray(value?.items), "Missing channel list");
+      requireCheck(value.items.some((item) => item?.slug === channel), "The channel is not in the public channel list");
+    });
+    await check("WebSocket and Socket.IO /webrtc (channel)",
+      () => socketIoHandshake(base, timeoutMs, WebSocketImpl, channel));
+  }
   log(failed === 0 ? "PASS read-only smoke checks" : "FAIL " + failed + " check(s)");
   return failed === 0 ? 0 : 1;
 }
