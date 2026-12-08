@@ -19,7 +19,9 @@
 //     @start=500（實驗用：把網站寫進 answer 的 x-google-start-bitrate 改成這個 kbps）、
 //     @degrade=resolution／framerate／balanced（實驗用：網站設定影像 sender 的 degradationPreference 時改成這個值）、
 //     @relay=keep／restamp（實驗用：主播送出的影像改經 MediaStreamTrackProcessor → Generator 中轉；restamp 時用交付當下重蓋時間戳記）、
-//     @maxkbps=6000（實驗用：網站設定影像 encodings 的 maxBitrate 時改成這個 kbps）。
+//     @maxkbps=6000（實驗用：網站設定影像 encodings 的 maxBitrate 時改成這個 kbps）、
+//     @mcap=720p60（實驗用，要和 @measure 一起用：量測模式開啟後，經網站的 setMeasure 把量測模式的擷取改成這個解析度與幀率，
+//     等於 measure-mode.js 的 MEASURE_CAPTURE 換成這個值）。
 //   主播端每回合另外在 worker 讀一份複製的影像軌，記錄每格的時間戳記與實際交付時間（結果的 timing）。
 //   每回合從觀眾連線開始，兩邊每 250 ms 記一次 getStats（關鍵幀、解析度、位元率、接收緩衝），算出幾秒到 720p、
 //   位元率幾秒穩定、各關鍵幀的估計大小與每秒的接收緩衝目標，寫在結果的 timeline。
@@ -653,6 +655,9 @@ function parseRound(text) {
     if (match) spec.capture = { height: Number(match[1]), fps: Number(match[2]) };
     else { const [key, value] = part.split("="); spec.viewer[key] = value ?? true; }
   }
+  if (spec.viewer.mcap !== undefined && (!spec.viewer.measure || !/^(1080|720|540|360)p\d+$/.test(String(spec.viewer.mcap)))) {
+    throw new Error(`回合「${text}」的 @mcap 要寫成例如 mcap=720p60，並和 @measure 一起用。`);
+  }
   return spec;
 }
 
@@ -689,6 +694,13 @@ async function startBroadcast(spec) {
     await evaluate(host, "document.getElementById('measure-toggle').click(), true");
     await waitFor(host, "document.getElementById('measure-toggle').textContent === '延遲量測模式：開'", 20000);
     await sleep(1500);
+  }
+  // @mcap：觀眾連上前，用網站自己的 setMeasure（鏡頭 applyConstraints、重新套用每位觀眾的 sender 參數）改量測模式的擷取。
+  if (spec.viewer.mcap) {
+    const [, height, fps] = String(spec.viewer.mcap).match(/^(\d+)p(\d+)$/);
+    const [width] = sizes[height];
+    await evaluate(host, `globalThis.StreamTogetherLatencyMode.setMeasure({ width: ${width}, height: ${Number(height)}, fps: ${Number(fps)} }).then(() => true)`);
+    await sleep(500);
   }
   // 要等主播頁真的進入直播（live() 有值）才設定；開播中呼叫的 sync() 會把它重設回 H.264。
   if (spec.viewer.vp8) {
