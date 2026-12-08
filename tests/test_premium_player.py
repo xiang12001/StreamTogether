@@ -390,7 +390,9 @@ class ReviewFollowupTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotIn("WebRTC", brand)
                 self.assertNotIn("主播與觀眾以", brand)
-                self.assertIn("<strong>低延遲</strong>", brand)
+                self.assertNotIn("低延遲", brand, "品牌區不再列「低延遲」")
+                for word in ("即時互動", "表情與禮物"):
+                    self.assertIn(f"<strong>{word}</strong>", brand)
         register = self.app.test_client().get("/register").get_data(as_text=True)
         self.assertIn('<p id="username-help" class="auth-help">1～30 字，限文字、數字或底線。英文字母不分大小寫；聊天室顯示此名稱。</p>',
                       register)

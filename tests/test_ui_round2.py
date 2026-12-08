@@ -211,8 +211,8 @@ class HomeAndAuthTests(unittest.TestCase):
                 self.assertIn('class="auth-page auth-split"', page)
                 brand = page.split('class="auth-brand"', 1)[1].split("</section>", 1)[0]
                 self.assertIn("StreamTogether", brand)
-                self.assertEqual(brand.count("<li>"), 3)
-                for word in ("低延遲", "即時互動", "表情與禮物"):
+                self.assertEqual(brand.count("<li>"), 2)
+                for word in ("即時互動", "表情與禮物"):
                     self.assertIn(word, brand)
                 self.assertLess(page.index('class="auth-brand"'), page.index('class="auth-card"'), "品牌區在表單左邊（前面）")
                 toggles = re.findall(r'<button class="secondary-button password-toggle" type="button" aria-controls="([\w-]+)" aria-pressed="false" hidden>', page)
